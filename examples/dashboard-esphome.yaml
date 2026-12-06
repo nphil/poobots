@@ -1,0 +1,176 @@
+# Drop-in Home Assistant Dashboard — Custom ESPHome Firmware
+# Aligned with esphome-litter-robot (Joseph DiGiovanni / davidcoulson fork)
+# Migrating from whiskerless -> change preset: esphome and keep the exact same card.
+
+views:
+  - title: Poobot
+    path: poobot
+    icon: mdi:cat
+    type: sections
+    max_columns: 3
+    dense_section_placement: true
+    sections:
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:poobot-card
+            name: Poobot
+            preset: esphome
+            prefix: litter_robot4
+            settings_hash: "#poobot-settings"
+            schedule_hash: "#poobot-schedule"
+            grid_options:
+              columns: full
+              rows: auto
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: heading
+            heading: Automation & Forecast
+            heading_style: title
+            icon: mdi:robot-outline
+          - type: custom:mushroom-template-card
+            entity: switch.litter_robot4_auto_cycle
+            primary: Auto cycle
+            secondary: "{{ 'Active' if is_state(entity, 'on') else 'Manual only' }}"
+            icon: mdi:autorenew
+            icon_color: "{{ 'green' if is_state(entity, 'on') else 'amber' }}"
+            tap_action:
+              action: toggle
+            grid_options:
+              columns: 6
+          - type: custom:mushroom-template-card
+            entity: switch.litter_robot4_smart_cat_detection
+            primary: Smart detect
+            secondary: "{{ 'Weight + curtain' if is_state(entity, 'on') else 'Standard' }}"
+            icon: mdi:shield-check-outline
+            icon_color: "{{ 'teal' if is_state(entity, 'on') else 'disabled' }}"
+            tap_action:
+              action: toggle
+            grid_options:
+              columns: 6
+          - type: custom:mushroom-template-card
+            entity: sensor.litter_robot4_days_until_drawer_full
+            primary: Drawer forecast
+            secondary: "~{{ states(entity) | round(0) }} days left ({{ states('sensor.litter_robot4_drawer_cycles_until_full') }} cycles)"
+            icon: mdi:calendar-alert
+            icon_color: light-blue
+            layout: horizontal
+            grid_options:
+              columns: 12
+          - type: custom:mushroom-template-card
+            entity: sensor.litter_robot4_needs_attention
+            primary: Needs attention
+            secondary: "{{ states(entity) }}"
+            icon: "{{ 'mdi:check-circle-outline' if is_state(entity, 'OK') else 'mdi:alert-outline' }}"
+            icon_color: "{{ 'green' if is_state(entity, 'OK') else 'amber' }}"
+            layout: horizontal
+            grid_options:
+              columns: 12
+
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: Trends & WasteSense
+            heading_style: title
+            icon: mdi:chart-timeline-variant
+          - type: history-graph
+            hours_to_show: 48
+            grid_options:
+              columns: full
+              rows: auto
+            entities:
+              - entity: sensor.litter_robot4_waste_drawer_level
+                name: Waste drawer (%)
+              - entity: sensor.litter_robot4_litter_level
+                name: Litter level (%)
+              - entity: sensor.litter_robot4_last_cat_weight
+                name: Last pet weight
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: heading
+            heading: Multi-Cat Tracker
+            heading_style: subtitle
+          - type: custom:mushroom-template-card
+            entity: sensor.litter_robot4_cat_1_weight
+            primary: Cat A
+            secondary: "{{ states(entity) }} lb · {{ states('sensor.litter_robot4_cat_1_visits') | default(0, true) }} visits"
+            icon: mdi:cat
+            icon_color: purple
+            grid_options:
+              columns: 6
+          - type: custom:mushroom-template-card
+            entity: sensor.litter_robot4_cat_2_weight
+            primary: Cat B
+            secondary: "{{ states(entity) }} lb · {{ states('sensor.litter_robot4_cat_2_visits') | default(0, true) }} visits"
+            icon: mdi:cat
+            icon_color: cyan
+            grid_options:
+              columns: 6
+          - type: custom:mushroom-template-card
+            entity: switch.litter_robot4_control_panel_lockout
+            primary: Panel lock
+            secondary: "{{ 'Locked (cycles still allowed)' if is_state(entity, 'on') else 'Unlocked' }}"
+            icon: "{{ 'mdi:lock' if is_state(entity, 'on') else 'mdi:lock-open-variant-outline' }}"
+            icon_color: "{{ 'amber' if is_state(entity, 'on') else 'disabled' }}"
+            tap_action:
+              action: toggle
+            grid_options:
+              columns: 12
+
+      - type: grid
+        cards:
+          - type: custom:bubble-card
+            card_type: pop-up
+            hash: "#poobot-schedule"
+            name: Sleep Override & Delay
+            icon: mdi:calendar-clock
+            popup_mode: fit-content
+            width_desktop: 520px
+            cards:
+              - type: custom:bubble-card
+                card_type: button
+                button_type: switch
+                entity: switch.litter_robot4_sleep_override
+                name: Sleep override
+                icon: mdi:sleep
+              - type: custom:bubble-card
+                card_type: select
+                entity: select.litter_robot4_clean_cycle_delay
+                name: Clean cycle delay
+                icon: mdi:timer-outline
+
+          - type: custom:bubble-card
+            card_type: pop-up
+            hash: "#poobot-settings"
+            name: Firmware Controls
+            icon: mdi:cog-outline
+            popup_mode: fit-content
+            width_desktop: 520px
+            cards:
+              - type: custom:bubble-card
+                card_type: select
+                entity: select.litter_robot4_night_light_mode
+                name: Night light mode
+                icon: mdi:lightbulb-night-outline
+              - type: entities
+                show_header_toggle: false
+                entities:
+                  - entity: number.litter_robot4_night_light_brightness
+                    name: Night light brightness
+                  - entity: select.litter_robot4_panel_brightness
+                    name: Panel brightness
+                  - entity: switch.litter_robot4_auto_cycle
+                    name: Auto cycle
+                  - entity: switch.litter_robot4_smart_cat_detection
+                    name: Smart cat detection
+                  - entity: switch.litter_robot4_odor_control
+                    name: Odor control (WasteSense)
+                  - entity: button.litter_robot4_replace_filter
+                    name: Reset filter counter
+                  - entity: button.litter_robot4_empty_litter
+                    name: Empty litter

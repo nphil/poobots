@@ -47,7 +47,9 @@ flowchart LR
 |---|---|
 | [`docs/architecture.md`](docs/architecture.md) | Dual-MCU architecture, HAOS Mosquitto `8883` mTLS setup + `go-auth.so` verification, ESPHome BLE proxy single-subscriber caveat, local multi-cat attribution |
 | [`docs/protocol.md`](docs/protocol.md) | BLE Protocomm service/endpoints, exact provisioning sequence, MQTT topics, `0xTTRRVVVV` register frames, safe vs never-send macros, live verification checklist |
-| [`docs/dashboard-plan.md`](docs/dashboard-plan.md) | Design spec for the animated SVG `custom:poobot-card`, 3-column HA `sections` layout, multi-cat weight attribution, and Bubble Card schedule/settings popups |
+| [`docs/dashboard-plan.md`](docs/dashboard-plan.md) | Backend-agnostic adapter spec, 12-state status normalizer, 3-column HA `sections` layout, and Bubble Card schedule/settings popups |
+| [`www/poobot-card.js`](www/poobot-card.js) | Drop-in animated SVG Lovelace card (`custom:poobot-card`) supporting `whiskerless`, `esphome-litter-robot`, and `litterrobot` |
+| [`examples/`](examples/) | Ready-to-use 3-column Home Assistant dashboard configs for `whiskerless`, `esphome-litter-robot`, and `litterrobot` |
 | [`scripts/provision_via_proxy.py`](scripts/provision_via_proxy.py) | CLI helper using `aioesphomeapi`, `habluetooth`, `bleak-esphome`, and `whiskerless` to run BLE provisioning cleanly through an existing ESPHome Bluetooth Proxy |
 
 ---
@@ -81,4 +83,5 @@ flowchart LR
 
 - **MIT License** — see [`LICENSE`](LICENSE).
 - Core protocol reverse engineering, PKI tooling, BLE Protocomm library, and Home Assistant integration by [`SisyphusMD/whiskerless`](https://github.com/SisyphusMD/whiskerless) (MIT License, Copyright (c) 2026 Cody Bryant).
+- Custom ESPHome LR4 firmware schema & entity conventions aligned with Joseph DiGiovanni's `esphome-litter-robot` ([Codeberg](https://codeberg.org/Joseph-DiGiovanni/esphome-litter-robot)) and the [`davidcoulson/esphome-litter-robot`](https://github.com/davidcoulson/esphome-litter-robot) fork.
 - Dashboard visual language & card patterns inspired by our sister project [`nphil/opengarden`](https://github.com/nphil/opengarden).

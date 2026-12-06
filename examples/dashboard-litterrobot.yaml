@@ -1,0 +1,153 @@
+# Drop-in Home Assistant Dashboard — Stock Cloud litterrobot Integration
+# Works immediately out of the box before migrating to whiskerless or ESPHome.
+
+views:
+  - title: Poobot
+    path: poobot
+    icon: mdi:cat
+    type: sections
+    max_columns: 3
+    dense_section_placement: true
+    sections:
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:poobot-card
+            name: Poobot
+            preset: litterrobot
+            prefix: poobot
+            settings_hash: "#poobot-settings"
+            schedule_hash: "#poobot-schedule"
+            grid_options:
+              columns: full
+              rows: auto
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: heading
+            heading: Supplies & Status
+            heading_style: title
+            icon: mdi:package-variant-closed
+          - type: custom:mushroom-template-card
+            entity: sensor.poobot_waste_drawer
+            primary: Waste drawer
+            secondary: "{{ states(entity) | int(0) }}% full"
+            icon: mdi:trash-can-outline
+            icon_color: "{{ 'amber' if (states(entity) | int(0)) >= 75 else 'green' }}"
+            tap_action:
+              action: more-info
+            grid_options:
+              columns: 6
+          - type: custom:mushroom-template-card
+            entity: sensor.poobot_litter_level
+            primary: Litter bed
+            secondary: "{{ states(entity) | int(0) }}%"
+            icon: mdi:grain
+            icon_color: light-blue
+            grid_options:
+              columns: 6
+          - type: custom:mushroom-template-card
+            entity: binary_sensor.poobot_hopper_connected
+            primary: LitterHopper
+            secondary: "{{ states('sensor.poobot_hopper_status') | capitalize if is_state(entity, 'on') else 'Disconnected' }}"
+            icon: mdi:cup-water
+            icon_color: "{{ 'amber' if 'empty' in states('sensor.poobot_hopper_status') | lower else 'teal' }}"
+            layout: horizontal
+            grid_options:
+              columns: 12
+
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: Levels & Weight History
+            heading_style: title
+            icon: mdi:chart-timeline-variant
+          - type: history-graph
+            hours_to_show: 48
+            grid_options:
+              columns: full
+              rows: auto
+            entities:
+              - entity: sensor.poobot_waste_drawer
+                name: Waste drawer (%)
+              - entity: sensor.poobot_litter_level
+                name: Litter level (%)
+              - entity: sensor.poobot_pet_weight
+                name: Pet weight
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: heading
+            heading: Household Cats
+            heading_style: subtitle
+          - type: custom:mushroom-template-card
+            entity: sensor.cat_a_weight
+            primary: Cat A
+            secondary: "{{ states(entity) }} lb · {{ states('sensor.cat_a_visits_today') }} today"
+            icon: mdi:cat
+            icon_color: purple
+            grid_options:
+              columns: 6
+          - type: custom:mushroom-template-card
+            entity: sensor.cat_b_weight
+            primary: Cat B
+            secondary: "{{ states(entity) }} lb · {{ states('sensor.cat_b_visits_today') }} today"
+            icon: mdi:cat
+            icon_color: cyan
+            grid_options:
+              columns: 6
+
+      - type: grid
+        cards:
+          - type: custom:bubble-card
+            card_type: pop-up
+            hash: "#poobot-schedule"
+            name: Timing & Sleep
+            icon: mdi:calendar-clock
+            popup_mode: fit-content
+            width_desktop: 520px
+            cards:
+              - type: custom:bubble-card
+                card_type: select
+                entity: select.poobot_clean_cycle_wait_time_minutes
+                name: Clean cycle wait time
+                icon: mdi:timer-outline
+              - type: custom:bubble-card
+                card_type: button
+                button_type: switch
+                entity: switch.poobot_sleep_mode
+                name: Sleep mode
+                icon: mdi:sleep
+
+          - type: custom:bubble-card
+            card_type: pop-up
+            hash: "#poobot-settings"
+            name: Poobot Settings
+            icon: mdi:cog-outline
+            popup_mode: fit-content
+            width_desktop: 520px
+            cards:
+              - type: custom:bubble-card
+                card_type: select
+                entity: select.poobot_globe_light
+                name: Night light mode
+                icon: mdi:lightbulb-night-outline
+              - type: custom:bubble-card
+                card_type: select
+                entity: select.poobot_globe_brightness
+                name: Night light brightness
+                icon: mdi:brightness-6
+              - type: custom:bubble-card
+                card_type: select
+                entity: select.poobot_panel_brightness
+                name: Panel brightness
+                icon: mdi:led-on
+              - type: custom:bubble-card
+                card_type: button
+                button_type: switch
+                entity: switch.poobot_panel_lockout
+                name: Control panel lockout
+                icon: mdi:lock-outline

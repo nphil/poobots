@@ -1,78 +1,107 @@
-# Custom Dashboard & Animated Card Plan (`poobots` / `custom:poobot-card`)
+# Custom Dashboard & Backend-Agnostic Card Plan (`custom:poobot-card`)
 
-Visual companion design for Home Assistant — matching the clean layout, dark-card ergonomics, animated inline SVG hero, Mushroom care controls, and Bubble Card popups established in [`nphil/opengarden`](https://github.com/nphil/opengarden) and our Kibble/room dashboards.
+Visual companion design for Home Assistant — modeled on [`nphil/opengarden`](https://github.com/nphil/opengarden) (`custom:opengarden-card` + Kibble-inspired 3-column `sections` layout), built with a **backend-agnostic entity adapter** so the exact same card and dashboard work out of the box on:
 
----
-
-## 1. Dashboard Overview (`url_path: poobot`, `icon: mdi:cat`)
-
-- **View Type:** Home Assistant `sections` (`max_columns: 3`) — crisp desktop 3-column layout, graceful mobile single-column stack.
-- **No Exposed Scripts/Scenes:** All actions map directly to real `whiskerless` device entities or local helpers (respecting Home Assistant domain boundaries).
+1. **Stock `litterrobot`** (cloud integration — great while evaluating or migrating)
+2. **`SisyphusMD/whiskerless`** (local TLS MQTT, zero disassembly, our current setup)
+3. **Custom ESPHome firmware (`esphome-litter-robot` / `davidcoulson` fork)** (future hardware flash — drop-in swap with progressive-enhancement slots)
 
 ---
 
-## 2. Hero Card: `custom:poobot-card` (Lovelace Lit/Custom Element)
+## 1. Backend-Agnostic Adapter Architecture
 
-Served statically via HA `/local/poobots/poobot-card.js` (or bundled under `www/`) and inspired by `custom:opengarden-card`:
+Instead of hardcoding integration-specific entity IDs inside the SVG or UI code, `custom:poobot-card` separates **card configuration** from **backend entity resolution**:
 
-### Visual Elements (Animated Inline SVG)
-1. **Litter-Robot 4 Silhouette & Bezel:**
-   - Outer housing shell with subtle dark brushed finish matching dark HA themes.
-   - **Glowing Light Bar Arc:** Reflects live state (`ready` soft teal/cyan, `cat_detected` amber, `clean_cycle` slow pulse blue, `drawer_full` / `bonnet_removed` / `globe_motor_fault` coral/amber warning, `night_light` warm glow at bottom bezel scaled by `night_light_brightness`).
-2. **Rotating Inner Globe + Dynamic Litter Bed:**
-   - **Idle (`ready`):** Litter bed fill polygon inside the globe scales smoothly to `sensor.*_litter_level` (`0–100%`) with subtle texture flecks.
-   - **Active Cycle (`cleaning` / `dumping` / `leveling` / `empty`):** CSS/SVG keyframe animation smoothly rotates the inner globe port & sifting grate matching cycle phase (`CCW` dump → `CW` level), while hiding transient unknown litter-level telemetry cleanly.
-   - **Cat Present (`cat_detected`):** Soft animated presence silhouette / pulse inside the entry arch.
-3. **Integrated Sub-Gauges & Badges:**
-   - **Base Waste Drawer Bar:** Horizontal drawer cutaway at base showing `sensor.*_waste_drawer_level` (`%`) shifting from sage green (`<60%`) → amber (`60–84%`) → red (`≥85%` / `drawer_full`).
-   - **Rear LitterHopper Silhouette Gauge:** Attached when `binary_sensor.*_hopper_connected` is `on`, displaying `sensor.*_hopper_level` / `hopper_fill` and pulsing amber on `hopper_empty`.
-4. **Header Telemetry Pills + Bottom Action Strip:**
-   - Top-left: Title + status badge + Wi-Fi RSSI icon + Bonnet/Fault alert chip (only prominent when faulted).
-   - Top-right: Quick Schedule (`#poobot-schedule`) & Settings (`#poobot-settings`) icon buttons.
-   - Bottom row: Primary action pill (**Clean Cycle** with confirmation guard if locked out), **Reset** (highlighted when `drawer_full` or faulted), **Refresh** state trigger.
+```yaml
+type: custom:poobot-card
+name: Poobot
+preset: auto           # auto | whiskerless | esphome | litterrobot
+prefix: poobot         # optional entity slug prefix or device_id
+settings_hash: "#poobot-settings"
+schedule_hash: "#poobot-schedule"
+entities: {}           # optional per-role overrides
+```
 
----
-
-## 3. Three-Column `sections` Layout
-
-### Column 1 — **Litter Box** (Hero)
-- `custom:poobot-card` (12 grid columns wide inside section)
-- Status summary strip: Status (`sensor.*_status`), Last Cat Visit (`relative` time), Total Cycles (`sensor.*_clean_cycle_count`)
-
-### Column 2 — **Care, Cycle & Supplies**
-- **Litter & Waste Gauges:** Clean tile/bar cards for Litter Level (`%` / `mm` subtitle), Waste Drawer (`%` + last moved timestamp), LitterHopper Fill & Last Dispensed.
-- **Quick Controls:**
-  - Wait Time (`number.*_clean_cycle_wait`) stepper / slider
-  - Night Light Mode (`select.*_night_light_mode`)
-  - Hopper / Bonnet / Fault binary status chips
-- **24-Hour Trends (`history-graph`):** Litter Level `%` + Waste Drawer `%` over 24 hours.
-
-### Column 3 — **Cats & Activity**
-- **Per-Cat Attribution Cards:**
-  - Avatar (`image.*` entity when available in HA) + attributed weight (`lb`), Today's Visits counter, and Last Visit time.
-  - Latest undifferentiated `sensor.*_pet_weight` readout + `event.*_cat_visit` / `clean_cycle` timeline.
-  - Maintenance chips: Days since Deep Clean / Filter Change / Globe Clean (backed by `whiskerless` `date.*` entities).
-- **7-Day Weight History (`history-graph`):** `sensor.*_pet_weight` across recent days to spot weight shifts early.
+### How Resolution Works
+1. **Explicit override wins:** Any role specified in `config.entities.<role>` is used directly.
+2. **Device / Platform Discovery:** With `device_id` (or `preset: auto` + `prefix`), the adapter scans `hass.entities` and `hass.states` to detect the active integration (`whiskerless`, `esphome`, or `litterrobot`) and resolves each canonical role against an ordered list of `[domain, suffix]` candidates.
+3. **Service Dispatch Abstraction:** Actions inspect the bound entity's domain:
+   - `clean_cycle`: `button.press` (`whiskerless` / `esphome`) or `vacuum.start` (`litterrobot`)
+   - `wait_time`: `number.set_value` (`whiskerless`) or `select.select_option` (`esphome` / `litterrobot`)
+   - `night_light_brightness`: `number.set_value` (`whiskerless` / `esphome`) or `select.select_option` (`litterrobot`'s `globe_brightness`)
+   - `panel_brightness`: `number.set_value` (`whiskerless`) or `select.select_option` (`esphome` / `litterrobot`)
+4. **Progressive Enhancement:** Features exclusive to custom ESPHome firmware (`auto_cycle`, `smart_cat_detection`, `days_until_full`, `wastesense`, `odor_control`, `needs_attention`) stay hidden unless bound, and light up automatically after migrating firmware.
 
 ---
 
-## 4. Bubble Card Popups (`horizontal-stack` / `#poobot-*`)
+## 2. Canonical Role Mapping Across All 3 Backends
 
-1. **`#poobot-schedule` — Sleep & Quiet Hours:**
-   - Global Weekday Sleep toggle (`switch.*_weekday_sleep`)
-   - Panel Sleep Time (`time.*_panel_sleep_time`) & Wake Time (`time.*_panel_wake_time`)
-   - Per-day sleep/wake notes or future 7-day schedule editor
-2. **`#poobot-settings` — Hardware, Safety & Calibration:**
-   - Panel Lockout (`switch.*_keypad_lockout`)
-   - Night Light Brightness (`number.*_night_light_brightness`)
-   - Panel Brightness High / Low (`number.*_panel_brightness_high`, `_low`)
-   - Diagnostics & Maintenance: Calibrate Litter Full/Empty (with double-confirm UI), Record Deep Clean / Filter Change / Globe Clean dates, and cautious Empty Cycle / Wi-Fi / Power controls hidden behind confirmation.
+| Canonical Role | `whiskerless` (`v0.2.0-rc.78`) | `esphome-litter-robot` (`dc` fork) | Stock `litterrobot` |
+|---|---|---|---|
+| `status` | `sensor.<prefix>_status` | `sensor.<prefix>_robot_status` | `sensor.<prefix>_status_code` |
+| `litter_level` | `sensor.<prefix>_litter_level` | `sensor.<prefix>_litter_level` | `sensor.<prefix>_litter_level` |
+| `waste_drawer` | `sensor.<prefix>_waste_drawer_level` | `sensor.<prefix>_waste_drawer_level` | `sensor.<prefix>_waste_drawer` |
+| `pet_weight` | `sensor.<prefix>_pet_weight` | `sensor.<prefix>_last_cat_weight` | `sensor.<prefix>_pet_weight` |
+| `total_cycles` | `sensor.<prefix>_clean_cycle_count` | `sensor.<prefix>_clean_cycles` | `sensor.<prefix>_total_cycles` |
+| `last_visit` | `sensor.<prefix>_last_cat_visit` | `sensor.<prefix>_last_visit` *(optional)* | `sensor.<prefix>_last_seen` |
+| `clean_cycle` | `button.<prefix>_clean_cycle` | `button.<prefix>_manual_cycle` | `vacuum.<prefix>_litter_box` |
+| `reset` | `button.<prefix>_reset` | `button.<prefix>_reset` | `button.<prefix>_reset` |
+| `refresh` | `button.<prefix>_refresh` | `—` | `—` |
+| `empty_cycle` | `button.<prefix>_empty_cycle` | `button.<prefix>_empty_litter` | `—` |
+| `cat_detected` | `binary_sensor.<prefix>_cat_detected` | `binary_sensor.<prefix>_cat_confirmed` | *(derived from `status`)* |
+| `drawer_full` | `binary_sensor.<prefix>_waste_drawer_full` | *(derived or `maintenance`)* | *(derived from `status`)* |
+| `bonnet_removed` | `binary_sensor.<prefix>_bonnet_removed` | *(derived from `status`)* | *(derived from `status`)* |
+| `motor_fault` | `binary_sensor.<prefix>_globe_motor_fault` | `sensor.<prefix>_fault` | *(derived from `status`)* |
+| `sleep_mode` | `binary_sensor.<prefix>_panel_sleep_mode` | `binary_sensor.<prefix>_sleeping` | `sensor.<prefix>_sleep_mode_start_time` |
+| `hopper_connected` | `binary_sensor.<prefix>_hopper` | `switch.<prefix>_hopper` | `binary_sensor.<prefix>_hopper_connected` |
+| `hopper_empty` | `binary_sensor.<prefix>_hopper_out_of_litter` | `binary_sensor.<prefix>_hopper_empty` | *(derived from `hopper_status`)* |
+| `hopper_level` | `sensor.<prefix>_hopper_level` | `—` | `—` |
+| `hopper_status` | *(derived)* | `sensor.<prefix>_hopper_status` | `sensor.<prefix>_hopper_status` |
+| `night_light_mode` | `select.<prefix>_night_light` | `select.<prefix>_night_light_mode` | `select.<prefix>_globe_light` |
+| `night_light_brightness` | `number.<prefix>_night_light_brightness` | `number.<prefix>_night_light_brightness` | `select.<prefix>_globe_brightness` |
+| `panel_brightness` | `number.<prefix>_panel_brightness_bright_room` | `select.<prefix>_panel_brightness` | `select.<prefix>_panel_brightness` |
+| `wait_time` | `number.<prefix>_clean_cycle_wait_time` | `select.<prefix>_clean_cycle_delay` | `select.<prefix>_clean_cycle_wait_time_minutes` |
+| `keypad_lockout` | `switch.<prefix>_control_lock` | `switch.<prefix>_control_panel_lockout` | `switch.<prefix>_panel_lockout` |
+| `weekday_sleep` | `switch.<prefix>_weekday_sleep_schedule` | `switch.<prefix>_sleep_override` | `switch.<prefix>_sleep_mode` |
+| **ESPHome Extras** | | | |
+| `auto_cycle` | `—` | `switch.<prefix>_auto_cycle` | `—` |
+| `smart_cat_detection` | `—` | `switch.<prefix>_smart_cat_detection` | `—` |
+| `days_until_full` | `—` | `sensor.<prefix>_days_until_drawer_full` | `—` |
+| `wastesense_verdict` | `—` | `sensor.<prefix>_last_waste` / WasteSense | `—` |
+| `odor_control` | `—` | `switch.<prefix>_odor_control` | `—` |
+| `needs_attention` | `—` | `sensor.<prefix>_needs_attention` | `—` |
 
 ---
 
-## 5. Cutover & Cleanup Sequence (Post-Provisioning)
+## 3. Unified Status State Machine (`normalizeStatus`)
 
-1. Verify all `whiskerless` entities live & accurate for 1–2 cycles (`Clean`, `Refresh`, `LitterHopper`, `cat_visit`).
-2. Update any automations / dashboards pointing from cloud `litterrobot` entities (`poobot_litter_box`, `poobot_waste_drawer`, etc.) to `whiskerless` entities (preserve friendly display names without repeating area name).
-3. Build, deploy, and headless-Chromium verify (`1440×900` desktop + `390×844` mobile + popups) `custom:poobot-card` and the `poobot` dashboard.
-4. Remove the legacy cloud `litterrobot` config entry (`Ignore` mDNS Whisker discovery once), audit recorder long-term statistics (`disabled_by == null`, zero orphans), and reload Spook cleanly.
+Because stock `litterrobot` uses 2–3 character codes (`rdy`, `ccp`), `whiskerless` uses snake_case enums (`clean_cycle`), and ESPHome uses Title Case strings (`Clean Cycle`), the card normalizes all raw status + binary indicators into **12 canonical visual states**:
+
+| Canonical State | Stock `litterrobot` Codes | `whiskerless` States | `esphome-litter-robot` States | Card Visual Behavior |
+|---|---|---|---|---|
+| `ready` | `rdy` | `ready` | `Ready`, `Idle` | Teal/cyan glow, settled litter bed |
+| `cat_detected` | `csi`, `cd` | `cat_detected` | `Cat Detected` | Amber glow, cat ear silhouette pulse |
+| `cat_timing` | `cst` | `cat_sensor_timing` | `Cat Sensor Timing`, `Wait` | Warm amber pulse (`Countdown`) |
+| `cleaning` | `ccp`, `ccc` | `clean_cycle`, `power_up_cycle` | `Clean Cycle`, `Cleaning`, `Dumping`, `Leveling` | Flowing blue bezel + smooth rotating inner drum |
+| `empty` | `ec` | `empty_cycle` | `Empty Cycle`, `Emptying` | Rotating inner drum + amber-blue accent |
+| `paused` | `p` | `paused` | `Paused` | Static drum, amber pause badge |
+| `drawer_full` | `df1`, `df2`, `dfs` | `drawer_full_lockout` *(or `drawer_full: on`)* | `Drawer Full`, `Full` | Coral bezel alert, full drawer cutaway, highlighted Reset |
+| `bonnet_removed` | `br` | `bonnet_removed` | `Bonnet Removed` | Coral alert badge, highlighted fault state |
+| `fault` | `ot`, `spf`, `pd`, `scf`, `hpf` | *(or `globe_motor_fault: on`)* | `Fault`, `Pinch Detect`, `Over Torque` | Coral alert pulse + fault subtitle |
+| `sleep` | `scs` | *(or `panel_sleep_mode: on`)* | `Sleeping`, `Sleep Mode` | Dim indigo glow |
+| `off` | `off` | `off`, `powering_down` | `Off` | Muted matte bezel |
+| `offline` | `unavailable` / `unknown` | `unavailable` / `unknown` | `unavailable` / `unknown` | Gray offline dot |
+
+---
+
+## 4. Hero Card (`custom:poobot-card`) & 3-Column `sections` Layout
+
+- **Bundled Static Resource:** `www/poobot-card.js` (zero-dependency ES module, served at `/local/poobots/poobot-card.js` or `/poobots/poobot-card.js`, with `poobot-card-editor` UI config support).
+- **Dashboard Templates (`examples/`):**
+  - [`examples/dashboard-litterrobot.yaml`](../examples/dashboard-litterrobot.yaml) — works immediately today on stock cloud HA.
+  - [`examples/dashboard-whiskerless.yaml`](../examples/dashboard-whiskerless.yaml) — local TLS MQTT setup with LitterHopper & local multi-cat weight attribution.
+  - [`examples/dashboard-esphome.yaml`](../examples/dashboard-esphome.yaml) — full custom firmware drop-in with Auto-Cycle, Smart Cat Detection, WasteSense, Drawer Forecast, and `cat_tracker` BLE/weight sensors.
+
+### Migrating Later Without Rewriting Anything
+1. **Cloud (`litterrobot`) → Local (`whiskerless`):** Update `preset: whiskerless` (or keep `preset: auto` and change entity IDs/prefix in your dashboard YAML) + wire local weight-band helpers for multi-cat cards.
+2. **`whiskerless` → Custom ESPHome (`esphome-litter-robot`):** Flash ESP32, adopt in ESPHome, set `preset: esphome`, and optionally bind `auto_cycle`, `smart_cat_detection`, `days_until_full`, and `wastesense` entities — zero changes to `www/poobot-card.js` required.
