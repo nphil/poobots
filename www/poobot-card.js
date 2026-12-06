@@ -12,7 +12,7 @@
  * Bubble Card popup integration, and a built-in hardware controls dialog.
  */
 
-const CARD_VERSION = "0.1.1";
+const CARD_VERSION = "0.1.2";
 
 const ROLE_CANDIDATES = {
   whiskerless: {
@@ -418,7 +418,7 @@ ha-card {
 }
 
 .pb-globe-drum {
-  transform-origin: 150px 138px;
+  transform-origin: 150px 124px;
   transition: transform 350ms ease;
 }
 
@@ -445,7 +445,7 @@ ha-card {
 
 .pb-cat-presence {
   opacity: 0;
-  transform-origin: 150px 192px;
+  transform-origin: 150px 176px;
   transition: opacity 240ms ease;
 }
 
@@ -557,6 +557,7 @@ ha-card {
 
 .pb-gear {
   appearance: none;
+  -webkit-tap-highlight-color: transparent;
   border: 1px solid color-mix(in srgb, var(--primary-text-color) 10%, transparent);
   background: color-mix(in srgb, var(--primary-text-color) 4%, transparent);
   color: var(--secondary-text-color);
@@ -568,10 +569,6 @@ ha-card {
   cursor: pointer;
   flex: none;
   transition: background 140ms ease, color 140ms ease;
-}
-.pb-gear:hover {
-  background: color-mix(in srgb, var(--primary-text-color) 9%, transparent);
-  color: var(--primary-text-color);
 }
 
 .pb-levels {
@@ -585,6 +582,7 @@ ha-card {
 }
 
 .pb-meter-row {
+  -webkit-tap-highlight-color: transparent;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -596,16 +594,38 @@ ha-card {
 .pb-meter-row[data-clickable="true"] {
   cursor: pointer;
 }
-.pb-meter-row[data-clickable="true"]:hover {
-  background: color-mix(in srgb, var(--primary-text-color) 5%, transparent);
+.pb-btn:focus,
+.pb-gear:focus,
+button.pb-chip:focus,
+.pb-footer:focus,
+.pb-meter-row:focus {
+  outline: none;
 }
-.pb-btn:focus-visible,
-.pb-gear:focus-visible,
-button.pb-chip:focus-visible,
-.pb-footer:focus-visible,
-.pb-meter-row:focus-visible {
-  outline: 2px solid var(--pb-blue);
-  outline-offset: 2px;
+@media (hover: hover) and (pointer: fine) {
+  .pb-gear:hover {
+    background: color-mix(in srgb, var(--primary-text-color) 9%, transparent);
+    color: var(--primary-text-color);
+  }
+  .pb-meter-row[data-clickable="true"]:hover {
+    background: color-mix(in srgb, var(--primary-text-color) 5%, transparent);
+  }
+  .pb-btn:hover {
+    background: color-mix(in srgb, var(--primary-text-color) 8%, transparent);
+  }
+  button.pb-chip:hover {
+    background: color-mix(in srgb, var(--primary-text-color) 9%, transparent);
+  }
+  .pb-footer:hover {
+    color: var(--primary-text-color);
+  }
+  .pb-btn:focus-visible,
+  .pb-gear:focus-visible,
+  button.pb-chip:focus-visible,
+  .pb-footer:focus-visible,
+  .pb-meter-row:focus-visible {
+    outline: 2px solid var(--pb-blue);
+    outline-offset: 2px;
+  }
 }
 .pb-btn:active:not(:disabled) {
   transform: scale(0.985);
@@ -670,6 +690,7 @@ button.pb-chip:focus-visible,
 
 .pb-btn {
   appearance: none;
+  -webkit-tap-highlight-color: transparent;
   border: 1px solid color-mix(in srgb, var(--primary-text-color) 10%, transparent);
   background: color-mix(in srgb, var(--primary-text-color) 4%, transparent);
   color: var(--primary-text-color);
@@ -683,9 +704,6 @@ button.pb-chip:focus-visible,
   justify-content: center;
   gap: 7px;
   transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
-}
-.pb-btn:hover {
-  background: color-mix(in srgb, var(--primary-text-color) 8%, transparent);
 }
 .pb-btn:disabled {
   opacity: 0.45;
@@ -724,10 +742,8 @@ button.pb-chip:focus-visible,
   line-height: 1.25;
 }
 button.pb-chip {
+  -webkit-tap-highlight-color: transparent;
   cursor: pointer;
-}
-button.pb-chip:hover {
-  background: color-mix(in srgb, var(--primary-text-color) 9%, transparent);
 }
 
 .pb-chip-dot {
@@ -761,6 +777,7 @@ button.pb-chip:hover {
 }
 
 .pb-footer {
+  -webkit-tap-highlight-color: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -769,9 +786,6 @@ button.pb-chip:hover {
   font-size: 12px;
   color: var(--secondary-text-color);
   cursor: pointer;
-}
-.pb-footer:hover {
-  color: var(--primary-text-color);
 }
 
 dialog.pb-dialog {
@@ -851,7 +865,7 @@ dialog.pb-dialog::backdrop {
 `;
 
 const SVG_MARKUP = `
-<svg class="pb-svg" viewBox="0 0 320 290" role="img" aria-label="Litter-Robot 4 illustration">
+<svg class="pb-svg" viewBox="0 0 320 302" role="img" aria-label="Litter-Robot 4 illustration">
   <defs>
     <radialGradient id="pb-floor-shadow" cx="50%" cy="50%" r="50%">
       <stop offset="0%" stop-color="#000000" stop-opacity="0.34"/>
@@ -906,119 +920,119 @@ const SVG_MARKUP = `
       </feMerge>
     </filter>
     <clipPath id="pb-cavity-clip">
-      <circle cx="150" cy="138" r="74"/>
+      <circle cx="150" cy="124" r="72"/>
     </clipPath>
     <clipPath id="pb-drawer-clip">
-      <rect x="80" y="229" width="140" height="22" rx="7"/>
+      <rect x="80" y="240" width="140" height="22" rx="7"/>
     </clipPath>
     <clipPath id="pb-hopper-clip">
-      <rect x="255" y="96" width="11" height="86" rx="5.5"/>
+      <rect x="255" y="88" width="11" height="86" rx="5.5"/>
     </clipPath>
   </defs>
 
   <!-- Grounded ambient shadow -->
-  <ellipse cx="156" cy="276" rx="108" ry="8" fill="url(#pb-floor-shadow)"/>
+  <ellipse cx="156" cy="290" rx="108" ry="8" fill="url(#pb-floor-shadow)"/>
 
   <!-- Optional rear LitterHopper attachment -->
   <g class="pb-hopper-group" opacity="0">
     <path class="pb-hopper-body"
-          d="M208,68 C242,64 268,72 276,94 L280,192 C280,205 268,214 252,214 L218,214 Z"
+          d="M208,60 C242,56 268,64 276,86 L280,196 C280,210 268,218 252,218 L220,218 Z"
           fill="url(#pb-shell-dark)" stroke="rgba(255,255,255,0.14)" stroke-width="1.2"/>
-    <path d="M222,74 L268,84" stroke="url(#pb-rim-metal)" stroke-width="1.3" stroke-linecap="round" opacity="0.5"/>
-    <rect x="255" y="96" width="11" height="86" rx="5.5" fill="#09101a" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
+    <path d="M222,66 L268,76" stroke="url(#pb-rim-metal)" stroke-width="1.3" stroke-linecap="round" opacity="0.5"/>
+    <rect x="255" y="88" width="11" height="86" rx="5.5" fill="#09101a" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
     <g clip-path="url(#pb-hopper-clip)">
-      <rect class="pb-hopper-fill" x="255" y="114" width="11" height="68" fill="url(#pb-litter-grad)"/>
+      <rect class="pb-hopper-fill" x="255" y="106" width="11" height="68" fill="url(#pb-litter-grad)"/>
     </g>
-    <circle class="pb-hopper-led" cx="260.5" cy="196" r="3" fill="#34d399"/>
+    <circle class="pb-hopper-led" cx="260.5" cy="192" r="3" fill="#34d399"/>
   </g>
 
   <!-- Outer bonnet & curved globe housing -->
   <path class="pb-outer-shell"
-        d="M44,160 C44,68 84,18 150,18 C216,18 256,68 256,160 L248,214 L52,214 Z"
+        d="M44,148 C44,58 84,12 150,12 C216,12 256,58 256,148 L250,218 L50,218 Z"
         fill="url(#pb-shell-dark)" stroke="rgba(255,255,255,0.16)" stroke-width="1.2"/>
 
-  <!-- Outer sculptural rim highlight & inner dark bevel -->
-  <circle cx="150" cy="138" r="86" fill="none" stroke="url(#pb-rim-metal)" stroke-width="1.6"/>
-  <circle cx="150" cy="138" r="80" fill="#0b111c" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
-
-  <!-- Lower base pedestal + step flange layered cleanly in front of lower globe rim -->
-  <path class="pb-base-body"
-        d="M54,208 L246,208 L256,256 C257,266 248,272 234,272 L66,272 C52,272 43,266 44,256 Z"
-        fill="url(#pb-shell-dark)" stroke="rgba(255,255,255,0.16)" stroke-width="1.2"/>
+  <!-- Outer sculptural rim highlight & inner dark bevel (cleanly above pedestal seam) -->
+  <circle cx="150" cy="124" r="84" fill="none" stroke="url(#pb-rim-metal)" stroke-width="1.6"/>
+  <circle cx="150" cy="124" r="78" fill="#0b111c" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
 
   <!-- Inner rotating globe cavity -->
-  <circle cx="150" cy="138" r="74" fill="url(#pb-cavity-dark)"/>
+  <circle cx="150" cy="124" r="72" fill="url(#pb-cavity-dark)"/>
   <g clip-path="url(#pb-cavity-clip)">
     <!-- Night-light top illumination wash -->
-    <circle class="pb-night-wash" cx="150" cy="138" r="74" fill="url(#pb-night-grad)" opacity="0.5"/>
+    <circle class="pb-night-wash" cx="150" cy="124" r="72" fill="url(#pb-night-grad)" opacity="0.5"/>
 
     <!-- Rotating drum assembly (animates during cleaning/empty) -->
     <g class="pb-globe-drum">
-      <circle cx="150" cy="138" r="68" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="1.5" stroke-dasharray="14 8"/>
+      <circle cx="150" cy="124" r="66" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="1.5" stroke-dasharray="14 8"/>
       <!-- Sifting grate / liner shoulder arcs -->
-      <path d="M84,144 C96,116 116,98 150,98 C184,98 204,116 216,144"
+      <path d="M86,130 C98,104 118,88 150,88 C182,88 202,104 214,130"
             fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="2" stroke-linecap="round"/>
       <!-- Waste drop port pocket at top-back of drum -->
-      <rect x="130" y="69" width="40" height="12" rx="6" fill="#070c14" stroke="rgba(148,163,184,0.18)" stroke-width="1"/>
-      <line x1="108" y1="84" x2="118" y2="100" stroke="rgba(148,163,184,0.18)" stroke-width="1.6" stroke-linecap="round"/>
-      <line x1="192" y1="84" x2="182" y2="100" stroke="rgba(148,163,184,0.18)" stroke-width="1.6" stroke-linecap="round"/>
+      <rect x="130" y="58" width="40" height="12" rx="6" fill="#070c14" stroke="rgba(148,163,184,0.18)" stroke-width="1"/>
+      <line x1="108" y1="72" x2="118" y2="88" stroke="rgba(148,163,184,0.18)" stroke-width="1.6" stroke-linecap="round"/>
+      <line x1="192" y1="72" x2="182" y2="88" stroke="rgba(148,163,184,0.18)" stroke-width="1.6" stroke-linecap="round"/>
     </g>
 
     <!-- Dynamic litter bed -->
     <g class="pb-litter-group">
       <path class="pb-litter-bed"
-            d="M70,174 Q150,180 230,174 L230,224 L70,224 Z"
+            d="M72,160 Q150,166 228,160 L228,202 L72,202 Z"
             fill="url(#pb-litter-grad)"/>
       <path class="pb-litter-crest"
-            d="M78,175 Q150,181 222,175"
+            d="M80,161 Q150,167 220,161"
             fill="none" stroke="#f8fafc" stroke-width="1.2" opacity="0.45" stroke-linecap="round"/>
       <g class="pb-litter-specks" fill="#475569" opacity="0.42">
-        <circle cx="118" cy="186" r="1.4"/>
-        <circle cx="136" cy="193" r="1.1"/>
-        <circle cx="152" cy="184" r="1.5"/>
-        <circle cx="168" cy="191" r="1.2"/>
-        <circle cx="185" cy="186" r="1.3"/>
+        <circle cx="118" cy="172" r="1.4"/>
+        <circle cx="136" cy="179" r="1.1"/>
+        <circle cx="152" cy="170" r="1.5"/>
+        <circle cx="168" cy="177" r="1.2"/>
+        <circle cx="185" cy="172" r="1.3"/>
       </g>
     </g>
 
     <!-- Minimalist cat silhouette inside arch when cat_detected is active -->
     <g class="pb-cat-presence">
-      <path d="M127,188 C126,170 132,155 137,145 L134,132 L143,140 C148,138 152,138 157,140 L166,132 L163,145 C168,155 174,170 173,188 Z"
+      <path d="M127,174 C126,156 132,141 137,131 L134,118 L143,126 C148,124 152,124 157,126 L166,118 L163,131 C168,141 174,156 173,174 Z"
             fill="#fbbf24" opacity="0.88"/>
-      <ellipse cx="150" cy="188" rx="28" ry="6" fill="#f59e0b" opacity="0.30"/>
+      <ellipse cx="150" cy="174" rx="28" ry="6" fill="#f59e0b" opacity="0.30"/>
     </g>
   </g>
 
   <!-- Curved status LED bezel light bar along upper entry arch -->
-  <path d="M77,111 A81,81 0 0,1 223,111" fill="none" stroke="rgba(15,23,42,0.55)" stroke-width="6.5" stroke-linecap="round"/>
-  <path class="pb-light-bar" d="M77,111 A81,81 0 0,1 223,111"
+  <path d="M79,98 A79,79 0 0,1 221,98" fill="none" stroke="rgba(15,23,42,0.55)" stroke-width="6.5" stroke-linecap="round"/>
+  <path class="pb-light-bar" d="M79,98 A79,79 0 0,1 221,98"
         fill="none" stroke="#2dd4bf" stroke-width="4.8" stroke-linecap="round" filter="url(#pb-glow)" opacity="0.92"/>
 
   <!-- Bezel control button dots (Connect/Cycle/Reset/Empty/Power silhouette) -->
   <g fill="#64748b" opacity="0.65">
-    <circle cx="126" cy="40" r="2.2"/>
-    <circle cx="138" cy="38" r="2.2"/>
-    <circle cx="150" cy="37.5" r="2.5"/>
-    <circle cx="162" cy="38" r="2.2"/>
-    <circle cx="174" cy="40" r="2.2"/>
+    <circle cx="126" cy="27" r="2.2"/>
+    <circle cx="138" cy="25.5" r="2.2"/>
+    <circle cx="150" cy="25" r="2.5"/>
+    <circle cx="162" cy="25.5" r="2.2"/>
+    <circle cx="174" cy="27" r="2.2"/>
   </g>
 
-  <!-- Entry step sill lip -->
-  <rect x="104" y="207" width="92" height="7" rx="3.5" fill="url(#pb-rim-metal)" opacity="0.72"/>
+  <!-- Entry step sill lip (between globe rim and pedestal seam) -->
+  <rect x="104" y="213" width="92" height="6" rx="3" fill="url(#pb-rim-metal)" opacity="0.72"/>
+
+  <!-- Lower base pedestal + waste drawer skirt (cleanly separated below globe rim) -->
+  <path class="pb-base-body"
+        d="M50,220 L250,220 L260,268 C261,278 252,284 238,284 L62,284 C48,284 39,278 40,268 Z"
+        fill="url(#pb-shell-dark)" stroke="rgba(255,255,255,0.16)" stroke-width="1.2"/>
 
   <!-- Base waste drawer cutaway fill meter -->
-  <rect x="80" y="229" width="140" height="22" rx="7" fill="#09101a" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
+  <rect x="80" y="240" width="140" height="22" rx="7" fill="#09101a" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
   <g clip-path="url(#pb-drawer-clip)">
-    <rect class="pb-drawer-fill" x="80" y="229" width="56" height="22" rx="4" fill="url(#pb-drawer-ok)"/>
-    <path d="M80,231 L220,231" stroke="#ffffff" stroke-width="1" opacity="0.16"/>
+    <rect class="pb-drawer-fill" x="80" y="240" width="56" height="22" rx="4" fill="url(#pb-drawer-ok)"/>
+    <path d="M80,242 L220,242" stroke="#ffffff" stroke-width="1" opacity="0.16"/>
   </g>
   <!-- Drawer sight ticks -->
   <g stroke="#ffffff" stroke-width="1" opacity="0.22">
-    <line x1="115" y1="229" x2="115" y2="235"/>
-    <line x1="150" y1="229" x2="150" y2="236"/>
-    <line x1="185" y1="229" x2="185" y2="235"/>
+    <line x1="115" y1="240" x2="115" y2="246"/>
+    <line x1="150" y1="240" x2="150" y2="247"/>
+    <line x1="185" y1="240" x2="185" y2="246"/>
   </g>
-  <rect x="132" y="258" width="36" height="3.2" rx="1.6" fill="rgba(148,163,184,0.35)"/>
+  <rect x="132" y="269" width="36" height="3.2" rx="1.6" fill="rgba(148,163,184,0.35)"/>
 </svg>
 `;
 
@@ -1181,24 +1195,42 @@ class PoobotCard extends HTMLElement {
       dlgBody: r.querySelector(".pb-dlg-body"),
     };
 
-    this._els.cleanBtn.addEventListener("click", () => this._triggerClean());
-    this._els.resetBtn.addEventListener("click", () => this._triggerReset());
-    this._els.drawerRow.addEventListener("click", () => this._fireMoreInfo(this._map?.wasteDrawer));
+    this._els.cleanBtn.addEventListener("click", (e) => {
+      e.currentTarget.blur();
+      this._triggerClean();
+    });
+    this._els.resetBtn.addEventListener("click", (e) => {
+      e.currentTarget.blur();
+      this._triggerReset();
+    });
+    this._els.drawerRow.addEventListener("click", (e) => {
+      e.currentTarget.blur();
+      this._fireMoreInfo(this._map?.wasteDrawer);
+    });
     this._els.drawerRow.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         this._fireMoreInfo(this._map?.wasteDrawer);
       }
     });
-    this._els.litterRow.addEventListener("click", () => this._fireMoreInfo(this._map?.litterLevel));
+    this._els.litterRow.addEventListener("click", (e) => {
+      e.currentTarget.blur();
+      this._fireMoreInfo(this._map?.litterLevel);
+    });
     this._els.litterRow.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         this._fireMoreInfo(this._map?.litterLevel);
       }
     });
-    this._els.gear.addEventListener("click", () => this._openSettings());
-    this._els.footer.addEventListener("click", () => this._openSchedule());
+    this._els.gear.addEventListener("click", (e) => {
+      e.currentTarget.blur();
+      this._openSettings();
+    });
+    this._els.footer.addEventListener("click", (e) => {
+      e.currentTarget.blur();
+      this._openSchedule();
+    });
     this._els.footer.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
@@ -1426,7 +1458,10 @@ class PoobotCard extends HTMLElement {
       const el = document.createElement(item.onClick ? "button" : "span");
       if (item.onClick) {
         el.type = "button";
-        el.addEventListener("click", item.onClick);
+        el.addEventListener("click", (e) => {
+          e.currentTarget.blur();
+          item.onClick(e);
+        });
       }
       el.className = "pb-chip";
       if (item.tone) el.dataset.tone = item.tone;
@@ -1555,13 +1590,13 @@ class PoobotCard extends HTMLElement {
     const litterRaw = Number(this._state("litterLevel")?.state);
     const litterValid = Number.isFinite(litterRaw);
     const litterPct = litterValid ? Math.max(0, Math.min(100, litterRaw)) : 75;
-    const bedY = Math.round(204 - (litterPct / 100) * 40); // 164 (full) .. 204 (empty)
+    const bedY = Math.round(186 - (litterPct / 100) * 38); // 148 (full) .. 186 (empty)
     this._els.litterBed.setAttribute(
       "d",
-      `M70,${bedY} Q150,${bedY + 6} 230,${bedY} L230,224 L70,224 Z`
+      `M72,${bedY} Q150,${bedY + 6} 228,${bedY} L228,202 L72,202 Z`
     );
-    this._els.litterCrest.setAttribute("d", `M78,${bedY + 1} Q150,${bedY + 7} 222,${bedY + 1}`);
-    this._els.litterSpecks.setAttribute("transform", `translate(0, ${bedY - 174})`);
+    this._els.litterCrest.setAttribute("d", `M80,${bedY + 1} Q150,${bedY + 7} 220,${bedY + 1}`);
+    this._els.litterSpecks.setAttribute("transform", `translate(0, ${bedY - 160})`);
     const litterLow = this._state("litterLow")?.state === "on" || (litterValid && litterPct <= 25);
     this._els.litterBar.style.width = `${litterValid ? litterPct : 0}%`;
     this._els.litterBar.dataset.tone = litterLow ? "amber" : "blue";
@@ -1583,7 +1618,7 @@ class PoobotCard extends HTMLElement {
         ? Math.max(8, Math.min(100, hopperPctNum))
         : 78;
     const hFillHeight = Math.round((86 * hopperPct) / 100);
-    this._els.hopperFill.setAttribute("y", String(182 - hFillHeight));
+    this._els.hopperFill.setAttribute("y", String(174 - hFillHeight));
     this._els.hopperFill.setAttribute("height", String(hFillHeight));
     this._els.hopperFill.setAttribute(
       "fill",
