@@ -12,7 +12,7 @@
  * Bubble Card popup integration, and a built-in hardware controls dialog.
  */
 
-const CARD_VERSION = "0.1.0";
+const CARD_VERSION = "0.1.1";
 
 const ROLE_CANDIDATES = {
   whiskerless: {
@@ -31,6 +31,7 @@ const ROLE_CANDIDATES = {
     bonnetRemoved: [["binary_sensor", "bonnet_removed"]],
     motorFault: [["binary_sensor", "globe_motor_fault"]],
     sleepMode: [["binary_sensor", "panel_sleep_mode"]],
+    laserDirty: [["binary_sensor", "laser_dirty"]],
     hopperConnected: [["binary_sensor", "hopper"], ["binary_sensor", "hopper_connected"]],
     hopperEmpty: [["binary_sensor", "hopper_out_of_litter"], ["binary_sensor", "hopper_empty"]],
     hopperLevel: [["sensor", "hopper_level"], ["sensor", "hopper_reading"]],
@@ -58,6 +59,7 @@ const ROLE_CANDIDATES = {
     bonnetRemoved: [["binary_sensor", "bonnet_removed"]],
     motorFault: [["sensor", "fault"], ["binary_sensor", "fault"]],
     sleepMode: [["binary_sensor", "sleeping"], ["binary_sensor", "sleep_mode"]],
+    laserDirty: [["binary_sensor", "laser_dirty"]],
     hopperConnected: [["switch", "hopper"], ["switch", "litter_hopper"]],
     hopperEmpty: [["binary_sensor", "hopper_empty"]],
     hopperStatus: [["sensor", "hopper_status"]],
@@ -87,6 +89,7 @@ const ROLE_CANDIDATES = {
     lastVisit: [["sensor", "last_seen"]],
     cleanCycle: [["vacuum", "litter_box"]],
     reset: [["button", "reset"]],
+    laserDirty: [["binary_sensor", "laser_dirty"]],
     hopperConnected: [["binary_sensor", "hopper_connected"]],
     hopperStatus: [["sensor", "hopper_status"]],
     nightLightMode: [["select", "globe_light"]],
@@ -107,6 +110,7 @@ const STOCK_STATUS_MAP = {
   cst: "cat_timing",
   ccp: "cleaning",
   ccc: "cleaning",
+  pwru: "cleaning",
   ec: "empty",
   p: "paused",
   df1: "drawer_full",
@@ -115,13 +119,18 @@ const STOCK_STATUS_MAP = {
   br: "bonnet_removed",
   scs: "sleep",
   off: "off",
+  pwrd: "off",
+  offline: "offline",
   ot: "fault",
+  otf: "fault",
   spf: "fault",
   pd: "fault",
   scf: "fault",
+  csf: "fault",
   hpf: "fault",
   dhf: "fault",
   dpf: "fault",
+  sdf: "fault",
 };
 
 const STATUS_LABELS = {
@@ -579,6 +588,32 @@ ha-card {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  padding: 3px 4px;
+  margin: -3px -4px;
+  border-radius: 8px;
+  transition: background 140ms ease;
+}
+.pb-meter-row[data-clickable="true"] {
+  cursor: pointer;
+}
+.pb-meter-row[data-clickable="true"]:hover {
+  background: color-mix(in srgb, var(--primary-text-color) 5%, transparent);
+}
+.pb-btn:focus-visible,
+.pb-gear:focus-visible,
+button.pb-chip:focus-visible,
+.pb-footer:focus-visible,
+.pb-meter-row:focus-visible {
+  outline: 2px solid var(--pb-blue);
+  outline-offset: 2px;
+}
+.pb-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pb-stage * {
+    animation: none !important;
+  }
 }
 
 .pb-meter-head {
@@ -1059,14 +1094,14 @@ class PoobotCard extends HTMLElement {
             </div>
 
             <div class="pb-levels">
-              <div class="pb-meter-row">
+              <div class="pb-meter-row pb-drawer-row" role="button" tabindex="0">
                 <div class="pb-meter-head">
                   <span class="pb-meter-label">Waste drawer</span>
                   <span class="pb-meter-val pb-drawer-val"><strong>--%</strong></span>
                 </div>
                 <div class="pb-track"><div class="pb-fill pb-drawer-bar" data-tone="ok"></div></div>
               </div>
-              <div class="pb-meter-row">
+              <div class="pb-meter-row pb-litter-row" role="button" tabindex="0">
                 <div class="pb-meter-head">
                   <span class="pb-meter-label">Litter bed</span>
                   <span class="pb-meter-val pb-litter-val"><strong>--%</strong></span>
@@ -1127,13 +1162,16 @@ class PoobotCard extends HTMLElement {
       dot: r.querySelector(".pb-dot"),
       subtext: r.querySelector(".pb-subtext"),
       gear: r.querySelector(".pb-gear"),
+      drawerRow: r.querySelector(".pb-drawer-row"),
       drawerVal: r.querySelector(".pb-drawer-val"),
       drawerBar: r.querySelector(".pb-drawer-bar"),
+      litterRow: r.querySelector(".pb-litter-row"),
       litterVal: r.querySelector(".pb-litter-val"),
       litterBar: r.querySelector(".pb-litter-bar"),
       cleanBtn: r.querySelector(".pb-clean-btn"),
       cleanLabel: r.querySelector(".pb-clean-label"),
       resetBtn: r.querySelector(".pb-reset-btn"),
+      resetLabel: r.querySelector(".pb-reset-btn span"),
       chips: r.querySelector(".pb-chips"),
       footer: r.querySelector(".pb-footer"),
       footerLeft: r.querySelector(".pb-footer-left"),
@@ -1144,7 +1182,21 @@ class PoobotCard extends HTMLElement {
     };
 
     this._els.cleanBtn.addEventListener("click", () => this._triggerClean());
-    this._els.resetBtn.addEventListener("click", () => this._pressButton("reset"));
+    this._els.resetBtn.addEventListener("click", () => this._triggerReset());
+    this._els.drawerRow.addEventListener("click", () => this._fireMoreInfo(this._map?.wasteDrawer));
+    this._els.drawerRow.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        this._fireMoreInfo(this._map?.wasteDrawer);
+      }
+    });
+    this._els.litterRow.addEventListener("click", () => this._fireMoreInfo(this._map?.litterLevel));
+    this._els.litterRow.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        this._fireMoreInfo(this._map?.litterLevel);
+      }
+    });
     this._els.gear.addEventListener("click", () => this._openSettings());
     this._els.footer.addEventListener("click", () => this._openSchedule());
     this._els.footer.addEventListener("keydown", (e) => {
@@ -1159,9 +1211,34 @@ class PoobotCard extends HTMLElement {
     });
   }
 
+  _fireMoreInfo(entityId) {
+    if (!entityId) return;
+    this.dispatchEvent(
+      new CustomEvent("hass-more-info", {
+        detail: { entityId },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  _flashAction(role, busyText, restText) {
+    const labelEl = role === "clean" ? this._els.cleanLabel : this._els.resetLabel;
+    if (!labelEl) return;
+    this[`_busy_${role}`] = true;
+    labelEl.textContent = busyText;
+    window.clearTimeout(this[`_timer_${role}`]);
+    this[`_timer_${role}`] = window.setTimeout(() => {
+      this[`_busy_${role}`] = false;
+      this._render();
+      if (labelEl && labelEl.textContent === busyText) labelEl.textContent = restText;
+    }, 1200);
+  }
+
   _triggerClean() {
     const eid = this._map?.cleanCycle;
     if (!eid || !this._hass) return;
+    this._flashAction("clean", "Sending…", "Clean cycle");
     if (eid.startsWith("vacuum.")) {
       this._hass.callService("vacuum", "start", { entity_id: eid });
     } else {
@@ -1169,9 +1246,16 @@ class PoobotCard extends HTMLElement {
     }
   }
 
-  _pressButton(role) {
+  _triggerReset() {
+    if (!this._map?.reset || !this._hass) return;
+    this._flashAction("reset", "Sending…", "Reset");
+    this._pressButton("reset");
+  }
+
+  _pressButton(role, confirmText = "") {
     const eid = this._map?.[role];
     if (!eid || !this._hass) return;
+    if (confirmText && !window.confirm(confirmText)) return;
     this._hass.callService("button", "press", { entity_id: eid });
   }
 
@@ -1288,6 +1372,22 @@ class PoobotCard extends HTMLElement {
       grp.appendChild(row);
     };
 
+    const addButton = (grp, label, role, confirmText = "") => {
+      const st = this._state(role);
+      if (!st) return;
+      const row = document.createElement("div");
+      row.className = "pb-row";
+      row.innerHTML = `<span>${escapeHtml(label)}</span>`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pb-ctrl";
+      btn.textContent = "Run";
+      btn.style.cursor = "pointer";
+      btn.addEventListener("click", () => this._pressButton(role, confirmText));
+      row.appendChild(btn);
+      grp.appendChild(row);
+    };
+
     const gCycle = addGroup("Cycle & automation");
     addAutoCtrl(gCycle, "Clean cycle wait", "waitTime");
     addAutoCtrl(gCycle, "Control lock", "keypadLockout");
@@ -1295,6 +1395,9 @@ class PoobotCard extends HTMLElement {
     addAutoCtrl(gCycle, "Smart cat detect (ESPHome)", "smartCatDetection");
     addAutoCtrl(gCycle, "Odor control (WasteSense)", "odorControl");
     addAutoCtrl(gCycle, "Refresh telemetry", "refresh");
+    if (this._state("emptyCycle")) {
+      addButton(gCycle, "Empty cycle", "emptyCycle", "Start a full empty cycle? This dumps all litter into the waste drawer.");
+    }
 
     const gLight = addGroup("Lighting & sleep");
     addAutoCtrl(gLight, "Night light mode", "nightLightMode");
@@ -1399,9 +1502,15 @@ class PoobotCard extends HTMLElement {
     // Night-light wash inside globe
     const nlMode = String(this._state("nightLightMode")?.state || "auto").toLowerCase();
     const nlBriRaw = this._state("nightLightBrightness")?.state;
+    const briWords = { low: 0.35, medium: 0.62, high: 0.95 };
     let washOpacity = nlMode === "off" ? 0 : nlMode === "on" ? 0.85 : 0.45;
-    if (nlBriRaw !== undefined && Number.isFinite(Number(nlBriRaw)) && nlMode !== "off") {
-      washOpacity = Math.max(0.15, Math.min(1, Number(nlBriRaw) / 100));
+    if (nlMode !== "off" && nlBriRaw !== undefined) {
+      const briStr = String(nlBriRaw).toLowerCase();
+      if (briWords[briStr] !== undefined) {
+        washOpacity = briWords[briStr];
+      } else if (Number.isFinite(Number(nlBriRaw))) {
+        washOpacity = Math.max(0.15, Math.min(1, Number(nlBriRaw) / 100));
+      }
     }
     this._els.nightWash.setAttribute("opacity", washOpacity.toFixed(2));
 
@@ -1482,15 +1591,23 @@ class PoobotCard extends HTMLElement {
     );
     this._els.hopperLed.setAttribute("fill", hopperEmpty ? "#f59e0b" : "#34d399");
 
+    this._els.drawerRow.dataset.clickable = this._map.wasteDrawer ? "true" : "false";
+    this._els.litterRow.dataset.clickable = this._map.litterLevel ? "true" : "false";
+
     // Primary buttons
     const isCycling = canon === "cleaning" || canon === "empty";
     this._els.cleanBtn.dataset.active = isCycling ? "cycling" : "idle";
     this._els.cleanBtn.disabled = !this._map.cleanCycle;
-    this._els.cleanLabel.textContent = isCycling ? "Cycling…" : "Clean cycle";
+    if (!this._busy_clean) {
+      this._els.cleanLabel.textContent = isCycling ? "Cycling…" : "Clean cycle";
+    }
 
     const needsReset = drawerFull || canon === "drawer_full" || canon === "fault" || canon === "paused";
     this._els.resetBtn.dataset.tone = needsReset ? "alert" : "idle";
     this._els.resetBtn.disabled = !this._map.reset;
+    if (!this._busy_reset && this._els.resetLabel) {
+      this._els.resetLabel.textContent = "Reset";
+    }
 
     // Progressive Chips
     const chipItems = [];
@@ -1500,10 +1617,25 @@ class PoobotCard extends HTMLElement {
         : Number.isFinite(hopperPctNum)
           ? `Hopper ${Math.round(hopperPctNum)}%`
           : "Hopper ok";
-      chipItems.push({ text: hText, tone: hopperEmpty ? "amber" : "ok" });
+      chipItems.push({
+        text: hText,
+        tone: hopperEmpty ? "amber" : "ok",
+        onClick: () => this._fireMoreInfo(this._map.hopperStatus || this._map.hopperConnected),
+      });
+    }
+    if (this._state("laserDirty")?.state === "on") {
+      chipItems.push({
+        text: "Clean laser",
+        tone: "amber",
+        onClick: () => this._fireMoreInfo(this._map.laserDirty),
+      });
     }
     if (this._state("keypadLockout")?.state === "on") {
-      chipItems.push({ text: "Panel locked", tone: "amber" });
+      chipItems.push({
+        text: "Panel locked",
+        tone: "amber",
+        onClick: () => this._openSettings(),
+      });
     }
     const nl = this._state("nightLightMode")?.state;
     if (nl && nl !== "unknown" && nl !== "unavailable") {
