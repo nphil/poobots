@@ -19,11 +19,12 @@ Built directly on top of [`SisyphusMD/whiskerless`](https://github.com/SisyphusM
 
 ---
 
-## Two-Phase Roadmap
+## Roadmap
 
 | Phase | Status | What You Get |
 |---|---|---|
 | **Phase 1: Local TLS MQTT (`whiskerless`)** | **Verified Live** | Stock firmware redirected to HAOS `core_mosquitto` `:8883` mTLS, animated Poobot card (`v0.1.2`), local multi-cat weight attribution, iOS Critical & category-gated push notifications, instant rollback via Whisker app |
+| **Phase 1B (Planned): Native HA Integration & Guided BLE Pairing** | **Design Captured** | Streamlined stock-firmware onboarding directly inside Home Assistant's UI using HA's native `bluetooth` manager + existing ESPHome Bluetooth Proxies (no CLI, no disabling proxies, no teardown/flashing), automated cert setup, and bundled `poobot-card.js` — see [`docs/architecture.md`](docs/architecture.md#7-future-unified-ha-integration--guided-ble-pairing) |
 | **Phase 2: Custom ESPHome Firmware** | **Docs Ready — Next Step** | Full ESP32 flash (`firmware.factory.bin`) via solderless test pads, native HA Noise API, configurable calibration, **WasteSense** laser drawer accuracy, BLE collar tags, with the same `poobot-card.js` UI — see [`docs/esphome-flashing.md`](docs/esphome-flashing.md) |
 
 ---

@@ -112,3 +112,18 @@ When `active: false` (`cleared`) arrives for a given `alert` slug, the automatio
 ## 6. Drop-In ESPHome Upgrade Path
 
 Once custom ESPHome firmware (`firmware.factory.bin`) is flashed onto the LR4's ESP32 (see [`docs/esphome-flashing.md`](esphome-flashing.md)), only Home Assistant's integration backend swaps (`whiskerless` -> `esphome`). `www/poobot-card.js` auto-detects both backends via explicit config or entity prefix, so all dashboard graphics, multi-cat helpers, and notification toggles keep working with minimal entity re-binding.
+
+---
+
+## 7. Future Unified HA Integration & Guided BLE Pairing
+
+**Goal:** Let stock-firmware users decouple from the Whisker cloud completely from inside the Home Assistant UI — without opening the robot, installing a Python venv, or temporarily disabling ESPHome Bluetooth Proxies.
+
+| Improvement | Current Phase 1 (CLI + Proxy) | Planned Phase 1B (Native HA Integration) |
+|---|---|---|
+| **Discovery** | Manual `Connect` (3s) + run CLI script | `bluetooth` matcher in `manifest.json` auto-pops a **"Discovered Litter-Robot 4"** UI card when `Connect` blinks yellow |
+| **Proxy Transport** | `aioesphomeapi` + `bleak-esphome` (requires temporarily disabling proxy HA entry & supplying IP/PSK) | Native HA `bluetooth` manager (`async_ble_device_from_address` + `bleak_retry_connector`) automatically uses the highest-RSSI ESPHome proxy with zero proxy restarts |
+| **PKI & Onboarding** | Local CLI CA/cert generation + manual `/ssl` + Mosquitto config | Guided UI Config Flow generates/stores local CA & device certs in HA storage, checks Mosquitto `:8883` mTLS readiness, collects Wi-Fi credentials, and flashes Protocomm over BLE (`MTU=500`, chunked cert/key upload, topic config, `APPLY + REBOOT`) |
+| **Dashboard & Card** | Separate Marketplace plugin + YAML helpers | All-in-one integration serving `poobot-card.js` directly + Options Flow controls for multi-cat weight attribution and iOS Critical notifications |
+
+Phase 1B makes stock-firmware cloud exit zero-CLI for users who never want to flash custom firmware, while keeping [`docs/esphome-flashing.md`](esphome-flashing.md) as the clean Phase 2 hardware upgrade path.
