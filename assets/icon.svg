@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#192434"/>
+      <stop offset="100%" stop-color="#0d131d"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="38%" r="48%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.30"/>
+      <stop offset="65%" stop-color="#38bdf8" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2c384a"/>
+      <stop offset="100%" stop-color="#151d28"/>
+    </linearGradient>
+    <linearGradient id="arch" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#14b8a6"/>
+      <stop offset="50%" stop-color="#5eead4"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="litter" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#64748b"/>
+    </linearGradient>
+    <linearGradient id="drawer" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle backdrop -->
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#bg)"/>
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#halo)"/>
+  <rect x="21.5" y="21.5" width="469" height="469" rx="110.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="3"/>
+
+  <!-- Silhouetted LR4 globe housing -->
+  <path d="M132,262 C132,146 180,92 256,92 C332,92 380,146 380,262 L372,338 L140,338 Z"
+        fill="url(#shell)" stroke="rgba(255,255,255,0.18)" stroke-width="3"/>
+  <circle cx="256" cy="226" r="98" fill="#09101a" stroke="rgba(148,163,184,0.30)" stroke-width="3"/>
+  <circle cx="256" cy="226" r="88" fill="#0f1724"/>
+
+  <!-- Litter bed inside circular globe -->
+  <clipPath id="globeClip">
+    <circle cx="256" cy="226" r="84"/>
+  </clipPath>
+  <g clip-path="url(#globeClip)">
+    <path d="M168,266 Q256,274 344,266 L344,320 L168,320 Z" fill="url(#litter)"/>
+  </g>
+
+  <!-- Glowing curved LED status arch -->
+  <path d="M174,196 A89,89 0 0,1 338,196" fill="none" stroke="url(#arch)" stroke-width="11" stroke-linecap="round"/>
+
+  <!-- Forehead control buttons -->
+  <g fill="#94a3b8" opacity="0.7">
+    <circle cx="228" cy="112" r="3.5"/>
+    <circle cx="242" cy="110" r="3.5"/>
+    <circle cx="256" cy="109" r="4.2"/>
+    <circle cx="270" cy="110" r="3.5"/>
+    <circle cx="284" cy="112" r="3.5"/>
+  </g>
+
+  <!-- Base pedestal & waste drawer bar (cleanly below globe rim) -->
+  <path d="M138,342 L374,342 L386,400 C387,414 374,422 356,422 L156,422 C138,422 125,414 126,400 Z"
+        fill="url(#shell)" stroke="rgba(255,255,255,0.18)" stroke-width="3"/>
+  <rect x="172" y="366" width="168" height="28" rx="9" fill="#09101a" stroke="rgba(255,255,255,0.15)" stroke-width="2"/>
+  <rect x="174" y="368" width="96" height="24" rx="7" fill="url(#drawer)"/>
+</svg>

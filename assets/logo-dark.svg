@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 160" width="600" height="160">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#192434"/>
+      <stop offset="100%" stop-color="#0d131d"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="38%" r="48%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.30"/>
+      <stop offset="65%" stop-color="#38bdf8" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2c384a"/>
+      <stop offset="100%" stop-color="#151d28"/>
+    </linearGradient>
+    <linearGradient id="arch" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#14b8a6"/>
+      <stop offset="50%" stop-color="#5eead4"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="litter" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#64748b"/>
+    </linearGradient>
+    <linearGradient id="drawer" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="translate(14, 14) scale(0.2578)">
+    <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#bg)"/>
+    <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#halo)"/>
+    <rect x="21.5" y="21.5" width="469" height="469" rx="110.5" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="3"/>
+    <path d="M132,262 C132,146 180,92 256,92 C332,92 380,146 380,262 L372,338 L140,338 Z" fill="url(#shell)" stroke="rgba(255,255,255,0.18)" stroke-width="3"/>
+    <circle cx="256" cy="226" r="98" fill="#09101a" stroke="rgba(148,163,184,0.30)" stroke-width="3"/>
+    <circle cx="256" cy="226" r="88" fill="#0f1724"/>
+    <path d="M172,266 Q256,274 340,266 C328,296 294,310 256,310 C218,310 184,296 172,266 Z" fill="url(#litter)"/>
+    <path d="M174,196 A89,89 0 0,1 338,196" fill="none" stroke="url(#arch)" stroke-width="11" stroke-linecap="round"/>
+    <path d="M138,342 L374,342 L386,400 C387,414 374,422 356,422 L156,422 C138,422 125,414 126,400 Z" fill="url(#shell)" stroke="rgba(255,255,255,0.18)" stroke-width="3"/>
+    <rect x="172" y="366" width="168" height="28" rx="9" fill="#09101a"/>
+    <rect x="174" y="368" width="96" height="24" rx="7" fill="url(#drawer)"/>
+  </g>
+
+  <text x="168" y="84" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="56" font-weight="700" letter-spacing="-1.2">
+    <tspan fill="#f1f5f9">Poo</tspan><tspan fill="#2dd4bf">bots</tspan>
+  </text>
+  <text x="170" y="119" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="21" font-weight="500" fill="#94a3b8">
+    100% Local Litter-Robot 4 Control
+  </text>
+</svg>

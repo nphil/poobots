@@ -72,16 +72,43 @@ ESPHome's `bluetooth_proxy` component allows only **one** active client subscrib
 3. Put the LR4 into pairing mode (`Connect` 3s → blinking yellow) and run `scripts/provision_via_proxy.py`.
 4. Immediately **re-enable** the proxy's `esphome` config entry in HA so Home Assistant reclaims its scanner slot.
 
-Using `habluetooth.usage.install_multiple_bleak_catcher()` together with `bleak_esphome.connect_scanner(...)` lets `whiskerless`'s unmodified `scan()` and `provision_robot()` run transparently over the proxy — preserving every upstream guard (`_assert_lr4`, `_verify_wifi`, chunk size 100 B, topic write, CA + device identity staging, APPLY + REBOOT).
+Using `habluetooth.usage.install_multiple_bleak_catcher()` together with `bleak_esphome.connect_scanner(...)` — and initializing the remote proxy scanner via `client_data.scanner.async_setup()` + `manager.async_register_scanner(client_data.scanner)` (without `connection_slots` for `EsphomeScanner`) — lets `whiskerless`'s unmodified `scan()` and `provision_robot()` run cleanly over the proxy with `MTU=500`, preserving every upstream guard (`_assert_lr4`, `_verify_wifi`, chunk size 100 B, topic write, CA + device identity staging, APPLY + REBOOT).
 
 ---
 
 ## 4. Multi-Cat Attribution (Replacing Whisker's Cloud Classifier)
 
-Whisker's cloud attributes a visit (`Cat A` vs `Cat B`) server-side; the local LR4 firmware emits an undifferentiated `pet_weight` float and `cat_visit` event.
+Whisker's cloud attributes a visit (`Cat A` vs `Cat B`) server-side; the local LR4 firmware emits an undifferentiated `pet_weight` float and `cat_visit` event (`event.<PREFIX>_last_cat_visit`).
 
-Because weight varies within ~0.1–0.3 lb per visit while litter shifts, a reliable local classifier uses:
+Because weight varies within ~0.1–0.3 lb per visit while litter shifts, our local Home Assistant automation pattern uses:
 
-1. **Minimum Weight Separation + Deadband:** Assign visit to Cat A if `abs(w - baseline_A) < tol` and closer to `baseline_A` than `baseline_B` by at least a margin (e.g., `0.4 lb`), otherwise mark `"Ambiguous"` / `"Uncertain"`.
-2. **Optional Room Sensor Cross-Check:** If a camera or smart feeder in the same room reports recent `cat_X_last_seen` within the visit window, boost confidence cleanly without hiding manual corrections.
-3. **HA Storage / Helpers:** Expose `last_attributed_cat`, per-cat `visits_today` counter (reset at midnight), and `rolling_weight` template/automation helpers — completely local inside Home Assistant.
+1. **Event Trigger on Real Visit Completion:** Trigger when `event.<PREFIX>_last_cat_visit` updates (and ignore `unavailable`/`unknown` transitions) alongside `sensor.<PREFIX>_pet_weight`.
+2. **Minimum Weight Separation + Deadband:** Assign visit to `Cat A` or `Cat B` only when the reading is within tolerance of one cat's `input_number.<cat>_litter_weight` and separated from the other cat's baseline by at least `0.35–0.4 lb` (an exponential moving average updates the winning cat's baseline gently while leaving ambiguous visits unattributed).
+3. **Per-Cat Daily Counters + Midnight Reset:** Increment `counter.<cat>_litter_visits_today` per attributed visit and reset all counters cleanly at `00:00:00` local time via a dedicated `time` automation.
+
+---
+
+## 5. Notifications Architecture (Critical & Category-Gated)
+
+Home Assistant receives structured local alert events from `whiskerless` (`whiskerless/alerts.py`) on the internal event bus (`event_type: whiskerless_alert`), carrying `alert`, `severity`, `active` (`true`/`false`), `title`, `message`, `device_id`, and `entity_id`.
+
+An automation routes these events — completely locally — to mobile push targets (`notify.mobile_app_*`) through dashboard-controlled helpers:
+
+| Layer | Purpose | Dashboard Control |
+|---|---|---|
+| **Master Switch** | `input_boolean.poobot_notifications` | Enables/mutes all mobile pushes |
+| **Target Selector** | `input_select.poobot_notification_target` | Routes to Phone 1, Phone 2, or Both Phones |
+| **Waste Bin Full (Critical)** | `input_boolean.poobot_notify_waste_bin_critical` | `drawer_full`, `drawer_full_lockout` -> **iOS Critical Alert** (`interruption-level: critical`, volume `1.0`) + `WHISKERLESS_SILENCE` action button |
+| **Faults & Offline (Urgent)** | `input_boolean.poobot_notify_faults_offline` | `globe_fault`, `bonnet_removed`, `cat_sensor_blocked`, `excess_weight`, `stuck_cycle`, `offline`, `setup_failed`, `drawer_level` -> **`time-sensitive`** push |
+| **Litter & Hopper** | `input_boolean.poobot_notify_litter_hopper` | `litter_low`, `hopper_empty`, `hopper_fault`, `hopper_disconnected` |
+| **Cat Visits & Weight** | `input_boolean.poobot_notify_cat_visits` | `visit` / local weight attribution |
+| **Clean Cycles & Lockouts** | `input_boolean.poobot_notify_clean_cycles_lock` | `cycle_completed`, `sleep_mode`, `control_lock` |
+| **Health & Maintenance** | `input_boolean.poobot_notify_health_maintenance` | Firmware updates and anomaly alerts |
+
+When `active: false` (`cleared`) arrives for a given `alert` slug, the automation automatically sends `command: clear_notification` with `tag: poobot_<alert>` so resolved waste-full or fault alerts dismiss cleanly on mobile devices.
+
+---
+
+## 6. Drop-In ESPHome Upgrade Path
+
+Once custom ESPHome firmware (`firmware.factory.bin`) is flashed onto the LR4's ESP32 (see [`docs/esphome-flashing.md`](esphome-flashing.md)), only Home Assistant's integration backend swaps (`whiskerless` -> `esphome`). `www/poobot-card.js` auto-detects both backends via explicit config or entity prefix, so all dashboard graphics, multi-cat helpers, and notification toggles keep working with minimal entity re-binding.

@@ -143,6 +143,18 @@ views:
             grid_options:
               columns: 6
           - type: custom:mushroom-template-card
+            entity: input_boolean.poobot_notifications
+            primary: Notifications
+            secondary: >-
+              {{ 'Enabled · ' ~ states('input_select.poobot_notification_target') if is_state(entity, 'on') else 'Paused' }}
+            icon: "{{ 'mdi:bell-ring-outline' if is_state(entity, 'on') else 'mdi:bell-off-outline' }}"
+            icon_color: "{{ 'amber' if is_state(entity, 'on') else 'disabled' }}"
+            tap_action:
+              action: navigate
+              navigation_path: "#poobot-notifications"
+            grid_options:
+              columns: 6
+          - type: custom:mushroom-template-card
             entity: button.poobot_refresh
             primary: Refresh state
             secondary: Request MQTT snapshot
@@ -223,3 +235,39 @@ views:
                     name: Calibrate litter full
                   - entity: button.poobot_calibrate_empty
                     name: Calibrate litter empty
+
+          - type: custom:bubble-card
+            card_type: pop-up
+            hash: "#poobot-notifications"
+            name: Notification Controls
+            icon: mdi:bell-cog-outline
+            popup_mode: fit-content
+            width_desktop: 520px
+            cards:
+              - type: custom:bubble-card
+                card_type: button
+                button_type: switch
+                entity: input_boolean.poobot_notifications
+                name: All Poobot notifications
+                icon: mdi:bell-ring-outline
+              - type: custom:bubble-card
+                card_type: select
+                entity: input_select.poobot_notification_target
+                name: Send notifications to
+                icon: mdi:cellphone-message
+              - type: entities
+                title: Alert Categories
+                show_header_toggle: false
+                entities:
+                  - entity: input_boolean.poobot_notify_waste_bin_critical
+                    name: Waste bin full (iOS Critical)
+                  - entity: input_boolean.poobot_notify_faults_offline
+                    name: Faults & offline (Time-Sensitive)
+                  - entity: input_boolean.poobot_notify_litter_hopper
+                    name: Litter & hopper low/empty
+                  - entity: input_boolean.poobot_notify_cat_visits
+                    name: Cat visits & weights
+                  - entity: input_boolean.poobot_notify_clean_cycles_lock
+                    name: Clean cycles & child lock
+                  - entity: input_boolean.poobot_notify_health_maintenance
+                    name: Health & maintenance alerts

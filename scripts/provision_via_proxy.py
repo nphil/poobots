@@ -142,7 +142,7 @@ async def _proxy_ble_bridge(
     port: int,
     password: str,
     noise_psk: str | None,
-) -> AsyncIterator[tuple[APIClient, list[str]]]:
+) -> AsyncIterator[tuple[APIClient, list[str], object]]:
     """Attach habluetooth + bleak-esphome to an ESPHome proxy cleanly."""
     api = APIClient(host, port, password, noise_psk=noise_psk or None)
     await api.connect(login=True)
@@ -161,12 +161,14 @@ async def _proxy_ble_bridge(
 
     client_data = connect_scanner(api, info, True)
     assert client_data.scanner is not None
-    client_data.scanner.async_setup()
-    unregister = manager.async_register_scanner(client_data.scanner, connection_slots=3)
+    unsetup_scanner = client_data.scanner.async_setup()
+    unregister = manager.async_register_scanner(client_data.scanner)
 
     try:
-        yield api, flags
+        yield api, flags, client_data
     finally:
+        with contextlib.suppress(Exception):
+            unsetup_scanner()
         with contextlib.suppress(Exception):
             unregister()
         with contextlib.suppress(Exception):
@@ -221,11 +223,16 @@ def _pick_robot(found: list[DiscoveredRobot], address: str | None) -> Discovered
 async def _run_scan_or_provision(args: argparse.Namespace) -> int:
     async with _proxy_ble_bridge(
         args.proxy_host, args.proxy_port, args.proxy_password, args.proxy_psk or None
-    ) as (api, flags):
+    ) as (api, flags, client_data):
         info = await api.device_info()
-        print(f"Connected to proxy {info.name!r} ({', '.join(flags)})")
-        # Give raw-advertisement packets a moment to arrive cleanly after subscribe
+        # Give raw-advertisement packets & connection slot allocations a beat to settle
         await asyncio.sleep(1.5)
+        free_slots = client_data.bluetooth_device.ble_connections_free  # type: ignore[attr-defined]
+        print(
+            f"Connected to proxy {info.name!r} (free_slots={free_slots}, features={', '.join(flags)})",
+            flush=True,
+        )
+        print("Scanning via proxy for LR4 in pairing mode...", flush=True)
         found = await scan(timeout=args.scan_timeout, rounds=2, address=args.address)
         if args.scan_only:
             if not found:

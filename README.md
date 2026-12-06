@@ -1,8 +1,39 @@
-# Poobots — 100% Local Litter-Robot 4 Control & Custom Dashboard
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo.svg" />
+    <img alt="Poobots — Local Litter-Robot 4 Control" src="assets/logo.svg" width="680" />
+  </picture>
+</p>
 
-Documentation, an ESPHome Bluetooth Proxy provisioning wrapper, and a custom animated Home Assistant dashboard for running a **Whisker Litter-Robot 4** (including **LitterHopper**) completely locally — **no Whisker cloud**, **no DNS spoofing**, **no custom firmware flash**, and **full rollback** to the stock app at any time.
+<p align="center">
+  <a href="https://github.com/nphil/poobots/releases"><img src="https://img.shields.io/github/v/release/nphil/poobots?color=22C55E&label=release" alt="Release" /></a>
+  <img src="https://img.shields.io/badge/Home%20Assistant-2026.11%2B-41BDF5?logo=homeassistant&logoColor=white" alt="Home Assistant 2026.11+" />
+  <img src="https://img.shields.io/badge/IoT%20Class-local__push-22C55E" alt="IoT Class local_push" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0EA5E9" alt="MIT License" /></a>
+</p>
 
-Built directly on top of [`SisyphusMD/whiskerless`](https://github.com/SisyphusMD/whiskerless) (MIT License, Copyright (c) 2026 Cody Bryant).
+100% local Home Assistant control, animated UI card, critical notification routing, ESPHome Bluetooth Proxy provisioning tooling, and custom firmware guides for the **Whisker Litter-Robot 4** (including **LitterHopper**) — **no Whisker cloud** and **no DNS spoofing**.
+
+Built directly on top of [`SisyphusMD/whiskerless`](https://github.com/SisyphusMD/whiskerless) (MIT License, Copyright (c) 2026 Cody Bryant), with a clean drop-in upgrade path to custom ESPHome firmware ([`docs/esphome-flashing.md`](docs/esphome-flashing.md)).
+
+---
+
+## Two-Phase Roadmap
+
+| Phase | Status | What You Get |
+|---|---|---|
+| **Phase 1: Local TLS MQTT (`whiskerless`)** | **Verified Live** | Stock firmware redirected to HAOS `core_mosquitto` `:8883` mTLS, animated Poobot card (`v0.1.2`), local multi-cat weight attribution, iOS Critical & category-gated push notifications, instant rollback via Whisker app |
+| **Phase 2: Custom ESPHome Firmware** | **Docs Ready — Next Step** | Full ESP32 flash (`firmware.factory.bin`) via solderless test pads, native HA Noise API, configurable calibration, **WasteSense** laser drawer accuracy, BLE collar tags, with the same `poobot-card.js` UI — see [`docs/esphome-flashing.md`](docs/esphome-flashing.md) |
+
+---
+
+## Features & Dashboard
+
+- **Custom Animated SVG Card (`custom:poobot-card` `v0.1.2`):** Backend-agnostic (`whiskerless`, `esphome-litter-robot`, and stock `litterrobot`), clean non-overlapping globe/pedestal geometry, live state ring colors & animations, hopper/light chips, and touch-friendly button focus handling.
+- **Pop-up Controls (Bubble Card):** Schedule cycles/sleep mode/wait time (`#poobot-schedule`), hardware settings/child lock/brightness (`#poobot-settings`), and full mobile push alert configuration (`#poobot-notifications`).
+- **Critical & Category-Gated Notifications:** Routes `whiskerless_alert` events to phones with **iOS Critical Alerts** (`drawer_full` / `drawer_full_lockout` + interactive Silence button), **`time-sensitive`** urgent fault alerts, auto-dismiss on clear, master toggle, recipient selector, and 6 granular category toggles directly in `#poobot-notifications`.
+- **100% Local Multi-Cat Attribution:** Matches `pet_weight` + `last_cat_visit` events locally with separation deadbands and midnight counter resets.
 
 ---
 
@@ -20,7 +51,7 @@ flowchart LR
     subgraph Runtime ["Permanent Local Runtime (Wi-Fi)"]
         LR4 -->|MQTT TLS + mTLS :8883\nprod/LR4/SERIAL/*| Mosq["Home Assistant OS\ncore_mosquitto :8883"]
         Mosq <-->|Authenticated :1883| HA["Home Assistant Core\nwhiskerless integration"]
-        HA --> Card["Custom Animated SVG Card\n+ Poobots Dashboard"]
+        HA --> Card["Custom Animated SVG Card\n+ Critical Notifications"]
     end
 ```
 
@@ -31,9 +62,9 @@ flowchart LR
 | Component | Notes |
 |---|---|
 | **Model** | Whisker Litter-Robot 4 (including **LitterHopper** attachment) |
-| **ESP Firmware** | Protocol confirmed across `ESP 1.1.65`, `1.1.75`, and `1.4.4` (LitterHopper) in `SisyphusMD/whiskerless` `v0.2.0-rc.78` |
-| **Mainboard MCU** | Older units use `PIC18F47Q43`; post-Feb 2026 `LR4S*` builds may carry either `PIC` or `STM32` — check `sw_version` (`PIC: ...`) in HA diagnostics before flashing/probing |
-| **BLE Proxy Provisioning** | Tested with an ESP32/C6 `bluetooth_proxy` (`active: true`) running ESPHome `2026.11.x` via `aioesphomeapi` + `bleak-esphome` |
+| **ESP Firmware** | Live-verified on `ESP 1.4.4` (and `1.1.65`/`1.1.75`) with `SisyphusMD/whiskerless` `v0.2.0-rc.78` |
+| **Mainboard MCU** | Older units use `PIC18F47Q43`; post-Feb 2026 `LR4S*` builds may carry either `PIC` or `STM32` — check `sw_version` (`PIC: ...`) in HA diagnostics before flashing custom firmware |
+| **BLE Proxy Provisioning** | Verified with ESPHome `2026.11.x` `bluetooth_proxy` (`active: true`) via `aioesphomeapi` + `bleak-esphome` (`MTU=500`) |
 | **Roll Back to Cloud** | Hold `Connect` (3s, blinking yellow) and complete onboarding in the official Whisker app — restores Amazon Root CA, AWS endpoints, and a fresh device cert |
 
 > [!WARNING]
@@ -45,16 +76,25 @@ flowchart LR
 
 | Path | Contents |
 |---|---|
-| [`docs/architecture.md`](docs/architecture.md) | Dual-MCU architecture, HAOS Mosquitto `8883` mTLS setup + `go-auth.so` verification, ESPHome BLE proxy single-subscriber caveat, local multi-cat attribution |
-| [`docs/protocol.md`](docs/protocol.md) | BLE Protocomm service/endpoints, exact provisioning sequence, MQTT topics, `0xTTRRVVVV` register frames, safe vs never-send macros, live verification checklist |
-| [`docs/dashboard-plan.md`](docs/dashboard-plan.md) | Backend-agnostic adapter spec, 12-state status normalizer, 3-column HA `sections` layout, and Bubble Card schedule/settings popups |
-| [`www/poobot-card.js`](www/poobot-card.js) | Drop-in animated SVG Lovelace card (`custom:poobot-card`) supporting `whiskerless`, `esphome-litter-robot`, and `litterrobot` |
-| [`examples/`](examples/) | Ready-to-use 3-column Home Assistant dashboard configs for `whiskerless`, `esphome-litter-robot`, and `litterrobot` |
-| [`scripts/provision_via_proxy.py`](scripts/provision_via_proxy.py) | CLI helper using `aioesphomeapi`, `habluetooth`, `bleak-esphome`, and `whiskerless` to run BLE provisioning cleanly through an existing ESPHome Bluetooth Proxy |
+| [`docs/architecture.md`](docs/architecture.md) | Dual-MCU split, HAOS Mosquitto `8883` mTLS, ESPHome BLE proxy provisioning, local multi-cat attribution, notification routing |
+| [`docs/protocol.md`](docs/protocol.md) | BLE Protocomm service/endpoints, provisioning sequence, MQTT topics, `0xTTRRVVVV` registers, live verification log |
+| [`docs/dashboard-plan.md`](docs/dashboard-plan.md) | Backend-agnostic adapter spec, 12-state status normalizer, 3-column HA `sections` layout, Bubble Card popups |
+| [`docs/esphome-flashing.md`](docs/esphome-flashing.md) | Complete Phase 2 guide: solderless `LR4S` test-pad vs `LR4C` flashing, `VPROG` power safety, `esptool` backup, security hardening, WasteSense + BLE collar tags |
+| [`www/poobot-card.js`](www/poobot-card.js) & [`dist/poobot-card.js`](dist/poobot-card.js) | Drop-in animated SVG Lovelace card (`custom:poobot-card`) supporting `whiskerless`, `esphome-litter-robot`, and `litterrobot` |
+| [`examples/`](examples/) | Ready-to-use 3-column Home Assistant dashboard YAML examples (`whiskerless`, `esphome-litter-robot`, `litterrobot`) |
+| [`scripts/provision_via_proxy.py`](scripts/provision_via_proxy.py) | CLI helper using `aioesphomeapi`, `habluetooth`, `bleak-esphome`, and `whiskerless` to provision over an existing ESPHome BLE Proxy |
 
 ---
 
-## Quick Start
+## Installation & Quick Start
+
+### Card Installation (Home Assistant Marketplace / HACS)
+
+Add `https://github.com/nphil/poobots` as a **Dashboard / Plugin (Lovelace)** custom repository in Home Assistant Marketplace (or HACS), install **Poobots Card** (`poobot-card.js`), and add `/local/poobots/poobot-card.js` (or `/local/community/poobots/poobot-card.js`) as a Lovelace module resource.
+
+*(Note: this repository ships the custom frontend card, dashboard templates, proxy provisioning script, and documentation; the backend Home Assistant Python integration is [`SisyphusMD/whiskerless`](https://github.com/SisyphusMD/whiskerless) added as an **Integration** repository in Marketplace/HACS.)*
+
+### Phase 1 Quick Start
 
 1. **Prepare local PKI with `whiskerless` (`0.2.0rc78`+):**
    ```bash

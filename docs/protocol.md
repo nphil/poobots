@@ -92,17 +92,23 @@ Incremental updates and Read responses omit `TT` (`8` chars: `0xRRVVVV`), e.g. `
 ## 3. Firmware Notes (`ESP 1.4.4` + `LitterHopper`)
 
 - `SisyphusMD/whiskerless` `v0.2.0-rc.78` added **LitterHopper** telemetry & binary sensors (`hopper_connected`, `hopper_empty`, `hopper_fill`, `hopper_level`, `litter_reference`, `last_hopper_dispensed`) captured against `ESP 1.4.4`.
-- `LR4S*` serials built after Feb 2026 may have either a `PIC` or `STM32` mainboard; inspect `sw_version` (`ESP: 1.4.4 / PIC: ...`) first. Units reporting `PIC: ...` match proven PIC register semantics, though `1.4.4` specific command checks remain worth logging locally after cutover.
+- `LR4S*` serials built after Feb 2026 may have either a `PIC` or `STM32` mainboard; inspect `sw_version` (`ESP: 1.4.4 / PIC: ...`) first. Units reporting `PIC: ...` match proven PIC register semantics.
+- Observed entity defaults on `ESP 1.4.4`:
+  - `binary_sensor.<PREFIX>_hopper` (`hopper_connected`) remains `unknown` until the first LitterHopper dispense event is observed after onboarding.
+  - `binary_sensor.<PREFIX>_hopper_out_of_litter` (`hopper_empty`) initializes `off` until the empty floor threshold is learned.
 
 ---
 
-## 4. Live Verification Checklist (After Step 4 Provisioning)
+## 4. Live Verification Results (`ESP 1.4.4` on Local TLS MQTT)
 
-Once provisioned onto the local broker, record observed results in this table:
+Verified live against a `LR4S*` unit running `ESP 1.4.4` (`PIC` mainboard) + `SisyphusMD/whiskerless` `v0.2.0-rc.78`:
 
-- [ ] Broker TLS log shows `<SERIAL>` connecting on `:8883` (`TLSv1.3`) and publishing to `prod/LR4/<SERIAL>/state` & `/activity`
-- [ ] Macro `0x02AE0000` (version report) & `0x02A00000` (`requestState`) return matching ESP + PIC + ToF versions
-- [ ] All LitterHopper entities populate accurately (`hopper_connected`, `hopper_fill`, `hopper_level`, `last_hopper_dispensed`)
-- [ ] `select.poobot_night_light_mode`, `number.poobot_night_light_brightness`, and `number.poobot_clean_cycle_wait` read back identically after write
-- [ ] `button.poobot_start_clean_cycle` (`0x02010201`) triggers globe clean cycle + live status updates (`cat_detected` / cleaning / dumping / leveling / idle)
-- [ ] `status`, `litter_level`, and `waste_drawer_level` match real hardware state before retiring cloud `litterrobot` entry (keeping zero orphaned recorder statistics)
+- [x] **BLE Proxy Provisioning (`MTU=500`):** `scripts/provision_via_proxy.py` completed Wi-Fi credential transfer, custom `prod/LR4/<SERIAL>` topic write, CA + device cert/key staging, and `APPLY + REBOOT` cleanly over an ESPHome Bluetooth Proxy (`BEAST_PROXY` → local Wi-Fi).
+- [x] **Broker mTLS (`:8883`):** `core_mosquitto` logged `<SERIAL>` connecting cleanly over **`TLSv1.2` mTLS** on `:8883` and publishing live state + activity frames. *(Unauthenticated clients on `:8883` fail TLS handshake.)*
+- [x] **Initial State Query (`0x02A00000` / `button.<PREFIX>_refresh`):** Returned matching `ESP: 1.4.4 / PIC: ...` versions plus live `status: ready`, `waste_drawer_level`, `litter_level`, `clean_cycle_count`, `wi_fi_signal` (`-49` to `-51 dBm`), and `litter_reference`.
+- [x] **Whiskerless Control & Sensor Entities:** Confirmed exact entity naming on `whiskerless` `v0.2.0-rc.78`: `select.<PREFIX>_night_light`, `number.<PREFIX>_night_light_brightness`, `number.<PREFIX>_clean_cycle_wait_time`, `button.<PREFIX>_clean_cycle`, `button.<PREFIX>_reset`, `button.<PREFIX>_empty_cycle`, `button.<PREFIX>_refresh`, `lock.<PREFIX>_control_lock`, `switch.<PREFIX>_sleep_mode`, `switch.<PREFIX>_hopper`, `sensor.<PREFIX>_hopper_level`.
+- [x] **Alerts & Notifications:** Confirmed `whiskerless_alert` bus event contract (`WHISKERLESS_SILENCE` mobile action handling built into `whiskerless/alerts.py`).
+- [x] **Zero Orphaned Statistics:** Retired legacy cloud `litterrobot` config entry, cleared stale cloud `recorder` statistics via `recorder/clear_statistics`, verified `0` orphaned statistics remain, and reloaded Spook repairs.
+
+> [!TIP]
+> Ready for hardware independence? See [`docs/esphome-flashing.md`](esphome-flashing.md) for the solderless ESP32 serial backup, `firmware.factory.bin` flash, and WasteSense / BLE collar tag upgrade path.
