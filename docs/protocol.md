@@ -110,5 +110,14 @@ Verified live against a `LR4S*` unit running `ESP 1.4.4` (`PIC` mainboard) + `Si
 - [x] **Alerts & Notifications:** Confirmed `whiskerless_alert` bus event contract (`WHISKERLESS_SILENCE` mobile action handling built into `whiskerless/alerts.py`).
 - [x] **Zero Orphaned Statistics:** Retired legacy cloud `litterrobot` config entry, cleared stale cloud `recorder` statistics via `recorder/clear_statistics`, verified `0` orphaned statistics remain, and reloaded Spook repairs.
 
+## 5. Additional Registers & OTA Protocols Uncovered in `ESP 1.4.4`
+
+Direct reverse engineering of our full 8 MiB `ESP 1.4.4` dump uncovered two factory diagnostic register tables (`0x3f40a228` and `0x3f40ac24`), local AWS IoT Jobs OTA handling, and STM32 bootloader support (see [`docs/wireless-ota-re.md`](wireless-ota-re.md) for the full breakdown):
+
+- **Direct hardware sensor registers:** `0x04` (`isUSBPowerOn`), `0x36` (`PINCH_STATUS`), `0x38` (`USB_POWER` / `USBFaultStatus`), `0x42` (`DFINumberOfCycles`), `0x45` (`DFIFullCounter`), `0x4D` (`GLOBE_MOTOR_RETRACT_FAULT_STATUS`), `0x50` (`SYSTEM_POWER_SENSOR`), `0x51` (`AMBIENT_SENSOR`), `0x52` (`REG_BONNET_SENSOR`), `0x53` (`REG_HALL_SENSOR`), `0x54` (`REG_GLOBE_MOTOR_AMPS`), `0x56` (`DRAWER_SENSOR`), `0x57` (`PIC_REG_WEIGHT`), and `0x58`–`0x5A` (`TOF_SENSOR_DIST_1..3` curtain distances in mm).
+- **Indexed calibration & MCU version registers:** `0x73`–`0x75[0..2]` (ToF 1–3 Low/Mid/High calibration regs), `0x76[0..7]` (`PIC_REG_SCALE_CAL_VALS`: Calibration Flag, Span, DAC/ADC Offset, Pounds/Bit, Total Weight, Cal Timer, ADC Res — resolving the previously unknown `0x76` "CAL flag"), `0x79`–`0x7A[0..1]` (Mainboard/Laserboard CPU Rev & Dev IDs), and `0x7E`–`0x7F[0..9]` (full Laserboard/Mainboard firmware build metadata).
+- **AWS IoT Jobs OTA over local MQTT (`:8883`):** Stock `ESP 1.4.4` subscribes to `$aws/things/<SERIAL>/jobs/#` and accepts any `https://` `jobDocument.firmware` URL served with a valid public-CA certificate (`esp-x509-crt-bundle`) with no domain allowlist and no firmware signature check.
+- **Secondary MCU (`LR4S` STM32) ROM Bootloader:** `ESP 1.4.4` contains an AN3155 STM32 USART bootloader updater (`whisker_st_ota_baud`, `Bootloader Initialized`, `Chip ID: 0x%X`, `Ext Erase`, `STM FLASHED`), confirming direct UART bootloader access from the ESP32 to the secondary MCU.
+
 > [!TIP]
-> Ready for hardware independence? See [`docs/esphome-flashing.md`](esphome-flashing.md) for the solderless ESP32 serial backup, `firmware.factory.bin` flash, and WasteSense / BLE collar tag upgrade path.
+> Ready for hardware independence with zero disassembly? See [`docs/wireless-ota-re.md`](wireless-ota-re.md) for the wireless Stage 1 → Stage 2 ESPHome migration, or [`docs/esphome-flashing.md`](esphome-flashing.md) for wired serial flashing and WasteSense / BLE collar tag upgrades.

@@ -25,13 +25,13 @@ Built directly on top of [`SisyphusMD/whiskerless`](https://github.com/SisyphusM
 |---|---|---|
 | **Phase 1: Local TLS MQTT (`whiskerless`)** | **Verified Live** | Stock firmware redirected to HAOS `core_mosquitto` `:8883` mTLS, animated Poobot card (`v0.1.2`), local multi-cat weight attribution, iOS Critical & category-gated push notifications, instant rollback via Whisker app |
 | **Phase 1B (Planned): Native HA Integration & Guided BLE Pairing** | **Design Captured** | Streamlined stock-firmware onboarding directly inside Home Assistant's UI using HA's native `bluetooth` manager + existing ESPHome Bluetooth Proxies (no CLI, no disabling proxies, no teardown/flashing), automated cert setup, and bundled `poobot-card.js` — see [`docs/architecture.md`](docs/architecture.md#7-future-unified-ha-integration--guided-ble-pairing) |
-| **Phase 2: Custom ESPHome Firmware** | **Docs Ready — Next Step** | Full ESP32 flash (`firmware.factory.bin`) via solderless test pads, native HA Noise API, configurable calibration, **WasteSense** laser drawer accuracy, BLE collar tags, with the same `poobot-card.js` UI — see [`docs/esphome-flashing.md`](docs/esphome-flashing.md) |
+| **Phase 2: Custom ESPHome Firmware (`esphome-litter-robot`)** | **Verified Live (Wireless OTA)** | **Zero-disassembly wireless flash** from stock `ESP 1.4.4` via local AWS IoT Jobs HTTPS OTA + double-verified 8 MiB stock flash backup, Wi-Fi hardening (`power_save_mode: none`), full hardware register access (3× ToF curtain sensors, motor amps, hall/pinch/power/ambient/USB sensors), native HA Noise API, and the same `poobot-card.js` (`v0.1.3`) UI — see [`docs/wireless-ota-re.md`](docs/wireless-ota-re.md) & [`docs/esphome-flashing.md`](docs/esphome-flashing.md) |
 
 ---
 
 ## Features & Dashboard
 
-- **Custom Animated SVG Card (`custom:poobot-card` `v0.1.2`):** Backend-agnostic (`whiskerless`, `esphome-litter-robot`, and stock `litterrobot`), clean non-overlapping globe/pedestal geometry, live state ring colors & animations, hopper/light chips, and touch-friendly button focus handling.
+- **Custom Animated SVG Card (`custom:poobot-card` `v0.1.3`):** Backend-agnostic (`whiskerless`, `esphome-litter-robot` `LR4/2026.11.0`, and stock `litterrobot`), clean non-overlapping globe/pedestal geometry, live state ring colors & animations, hopper/light chips, and touch-friendly button focus handling.
 - **Pop-up Controls (Bubble Card):** Schedule cycles/sleep mode/wait time (`#poobot-schedule`), hardware settings/child lock/brightness (`#poobot-settings`), and full mobile push alert configuration (`#poobot-notifications`).
 - **Critical & Category-Gated Notifications:** Routes `whiskerless_alert` events to phones with **iOS Critical Alerts** (`drawer_full` / `drawer_full_lockout` + interactive Silence button), **`time-sensitive`** urgent fault alerts, auto-dismiss on clear, master toggle, recipient selector, and 6 granular category toggles directly in `#poobot-notifications`.
 - **100% Local Multi-Cat Attribution:** Matches `pet_weight` + `last_cat_visit` events locally with separation deadbands and midnight counter resets.
@@ -80,7 +80,8 @@ flowchart LR
 | [`docs/architecture.md`](docs/architecture.md) | Dual-MCU split, HAOS Mosquitto `8883` mTLS, ESPHome BLE proxy provisioning, local multi-cat attribution, notification routing |
 | [`docs/protocol.md`](docs/protocol.md) | BLE Protocomm service/endpoints, provisioning sequence, MQTT topics, `0xTTRRVVVV` registers, live verification log |
 | [`docs/dashboard-plan.md`](docs/dashboard-plan.md) | Backend-agnostic adapter spec, 12-state status normalizer, 3-column HA `sections` layout, Bubble Card popups |
-| [`docs/esphome-flashing.md`](docs/esphome-flashing.md) | Complete Phase 2 guide: solderless `LR4S` test-pad vs `LR4C` flashing, `VPROG` power safety, `esptool` backup, security hardening, WasteSense + BLE collar tags |
+| [`docs/wireless-ota-re.md`](docs/wireless-ota-re.md) | Reverse-engineering report (`ESP 1.1.84` vs `1.4.4`), 8 MiB partition map, dead ends, zero-disassembly wireless OTA workflow, Wi-Fi hardening, full undocumented mainboard register map & STM32 bootloader notes |
+| [`docs/esphome-flashing.md`](docs/esphome-flashing.md) | Phase 2 flashing guide: Option A (zero-disassembly wireless OTA) & Option B (wired `ESP-Prog-2` serial flashing, `VPROG` power safety, `esptool` backup, WasteSense + BLE collar tags) |
 | [`www/poobot-card.js`](www/poobot-card.js) & [`dist/poobot-card.js`](dist/poobot-card.js) | Drop-in animated SVG Lovelace card (`custom:poobot-card`) supporting `whiskerless`, `esphome-litter-robot`, and `litterrobot` |
 | [`examples/`](examples/) | Ready-to-use 3-column Home Assistant dashboard YAML examples (`whiskerless`, `esphome-litter-robot`, `litterrobot`) |
 | [`scripts/provision_via_proxy.py`](scripts/provision_via_proxy.py) | CLI helper using `aioesphomeapi`, `habluetooth`, `bleak-esphome`, and `whiskerless` to provision over an existing ESPHome BLE Proxy |

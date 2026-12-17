@@ -12,7 +12,7 @@
  * Bubble Card popup integration, and a built-in hardware controls dialog.
  */
 
-const CARD_VERSION = "0.1.2";
+const CARD_VERSION = "0.1.3";
 
 const ROLE_CANDIDATES = {
   whiskerless: {
@@ -56,7 +56,7 @@ const ROLE_CANDIDATES = {
     emptyCycle: [["button", "empty_litter"], ["button", "empty_cycle"]],
     catDetected: [["binary_sensor", "cat_confirmed"], ["binary_sensor", "cat_detected"], ["binary_sensor", "weight_detected"]],
     drawerFull: [["binary_sensor", "waste_drawer_full"], ["binary_sensor", "drawer_full"]],
-    bonnetRemoved: [["binary_sensor", "bonnet_removed"]],
+    bonnetRemoved: [["binary_sensor", "bonnet_removed"], ["binary_sensor", "bonnet"]],
     motorFault: [["sensor", "fault"], ["binary_sensor", "fault"]],
     sleepMode: [["binary_sensor", "sleeping"], ["binary_sensor", "sleep_mode"]],
     laserDirty: [["binary_sensor", "laser_dirty"]],
@@ -64,7 +64,7 @@ const ROLE_CANDIDATES = {
     hopperEmpty: [["binary_sensor", "hopper_empty"]],
     hopperStatus: [["sensor", "hopper_status"]],
     nightLightMode: [["select", "night_light_mode"]],
-    nightLightBrightness: [["number", "night_light_brightness"]],
+    nightLightBrightness: [["select", "night_light_brightness"], ["number", "night_light_brightness"]],
     panelBrightness: [["select", "panel_brightness"], ["number", "panel_brightness"]],
     waitTime: [["select", "clean_cycle_delay"], ["number", "clean_cycle_delay"]],
     keypadLockout: [["switch", "control_panel_lockout"], ["switch", "panel_lockout"]],
@@ -1486,7 +1486,10 @@ class PoobotCard extends HTMLElement {
     this._els.hopperBody.setAttribute("fill", shellGrad);
     this._els.hopperBody.setAttribute("stroke", rim);
 
-    const bonnetRemoved = this._state("bonnetRemoved")?.state === "on";
+    const bonnetId = this._map.entities.bonnetRemoved || "";
+    const bonnetState = this._state("bonnetRemoved")?.state;
+    const bonnetInverted = bonnetId.endsWith("_bonnet");
+    const bonnetRemoved = bonnetInverted ? bonnetState === "off" : bonnetState === "on";
     const motorFault =
       this._state("motorFault")?.state === "on" ||
       (this._state("motorFault")?.state &&

@@ -4,6 +4,17 @@ Phase 2 replaces the Litter-Robot 4's stock ESP32 firmware with open-source **ES
 
 The ESP32 still talks over UART to the factory PIC/STM32 mainboard, so physical cat-safety interlocks (anti-pinch, weight/curtain cutoffs, motor limits) remain enforced by the mainboard. Because `custom:poobot-card` and the dashboard examples already support `preset: esphome`, migrating after flashing is a drop-in swap.
 
+## Two Flashing Paths
+
+- **Option A — Zero-Disassembly Wireless OTA (Recommended if already on local MQTT / `whiskerless`):**
+  No screwdriver, no soldering, no `ESP-Prog-2`, and still captures a **double-verified 8 MiB stock flash backup** before flashing full ESPHome. Uses the stock firmware's local AWS IoT Jobs HTTPS OTA path + a minimal Stage 1 flash-dumper image.
+  👉 See [**`docs/wireless-ota-re.md`**](wireless-ota-re.md) for the complete reverse-engineering findings, partition map, dead ends, and step-by-step wireless workflow.
+- **Option B — Wired Serial Flashing (`ESP-Prog-2`):**
+  Use the wired procedure below if you prefer direct USB-UART access, are recovering a bricked ESP32, or are opening the chassis anyway to add an I2C WasteSense sensor (`BME688`/`SGP41`).
+
+> [!NOTE]
+> **Hidden USB-A port:** The USB-A port under the top bezel is **5 V / 1 A (5 W max) power-only** with no data lines wired to the ESP32 — it cannot be used for serial flashing.
+
 > [!CAUTION]
 > Opening the chassis and erasing flash can void warranty and carry hardware risk if wired or powered improperly. **Always verify a double SHA-256 stock flash backup before erasing.**
 
