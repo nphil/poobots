@@ -110,9 +110,22 @@ The STM32H563 implements **83 active READ registers** (4-byte jump tables at `0x
 
 ---
 
-## 5. Globe Motion Profiles (`SRAM 0x200004A8`)
+## 5. Globe Motion Profiles (`SRAM 0x200004A8`) & Verified Live Kinematics (`0x4E` / `0x4F` / `0x53` / `0x54`)
 
 An 18-entry `0x24`-byte table at `0x0801E2C8`–`0x0801E568` (paired with the 18-state cycle sub-machine at `0x0800DD44` and 24-state robot status machine at `0x0800C078`) defines per-step motor speed/PWM, timeout, and over-current limits (`500.0f` / `250.0f` / `13.0f` thresholds) used by `RobotTask` to detect globe jams, over-torque, and pinch events independently of the ESP32.
+
+**Live Clean-Cycle Kinematics (verified at 1 Hz over UART, `128.2 s` total, constant `~3.4°/s`):**
+The STM32 automatically pushes `0x4E` (`Cycle Phase`) and `0x4F` (`Cycle Sub-Status`) on every transition (`sub_status = 3` motor running, `12` dwell pause, `1` idle, `>= 100` interrupt pause). Combined with `0x53` (Hall sensor: Home magnet `21–26%`, mid-travel `48–50%`, Dump magnet `67–76%`) and `0x54` (Globe Motor Current), `poobot-card.js` `v0.2.0` tracks the physical globe angle in real time:
+
+| `0x4E` Phase | `0x4F` Sub-Status | Duration | Physical Globe Angle | Hall Landmark (`0x53`) |
+|---|---|---|---|---|
+| `1` | `1` | Idle | `0°` (Home) | `21%` (Home magnet) |
+| `2` | `3` | `53.5 s` | `0° → -180°` (Sifting to dump) | Leaves `21%` → `49%` → hits Dump `67%` at `t=51.3 s` |
+| `2` | `12` | `2.0 s` | Held at `-180°` (Dump pause, `0 mA`) | `48%` |
+| `3` | `3` | `5.4 s` | `-180° → -162°` (Clearing dump) | Crosses Dump `76%` |
+| `4` | `3` | `55.6 s` | `-162° → 0° → +32°` (Returning & leveling overshoot) | Crosses Home `26%` at `+46.4 s` (`waste_drawer_level` updates at `+6.8 s`) |
+| `4` | `12` | `1.9 s` | Held at `+32°` (Leveling pause, `0 mA`) | `49%` |
+| `5` | `3` → `12` | `7.7 s` | `+32° → 0°` (Settling home) | Locks Home `21%` |
 
 ---
 

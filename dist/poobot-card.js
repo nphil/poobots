@@ -12,7 +12,7 @@
  * Bubble Card popup integration, and a built-in hardware controls dialog.
  */
 
-const CARD_VERSION = "0.1.4";
+const CARD_VERSION = "0.2.0";
 
 const ROLE_CANDIDATES = {
   whiskerless: {
@@ -79,6 +79,16 @@ const ROLE_CANDIDATES = {
     needsAttention: [["sensor", "needs_attention"]],
     wastesenseVerdict: [["sensor", "last_waste"], ["sensor", "wastesense_verdict"], ["sensor", "waste_type"]],
     odorControl: [["switch", "odor_control"]],
+    // STM32H563 live-motion & hardware telemetry slots
+    cyclePhase: [["sensor", "cycle_phase"]],
+    cycleSubStatus: [["sensor", "cycle_sub_status"]],
+    hallSensor: [["sensor", "hall_sensor"]],
+    globeMotorCurrent: [["sensor", "globe_motor_current"]],
+    hopperMotorCurrent: [["sensor", "hopper_motor_current"]],
+    liveScaleWeight: [["sensor", "live_scale_weight"]],
+    usbPortPower: [["switch", "usb_port_power"]],
+    tareScale: [["button", "tare_scale"]],
+    dispenseLitter: [["button", "dispense_litter_3s"], ["button", "dispense_litter"]],
   },
   litterrobot: {
     status: [["sensor", "status_code"]],
@@ -146,6 +156,16 @@ const STATUS_LABELS = {
   sleep: "Sleep mode",
   off: "Off",
   offline: "Offline",
+};
+
+// Verified STM32H563 (0x4E/0x4F/0x53/0x54) physical globe kinematics:
+// Constant ~3.4 deg/s angular rate; 2.0 s dump pause & 1.9 s leveling pause (sub_status = 12).
+const LIVE_CYCLE_PHASES = {
+  1: { start: 0,    end: 0,    dur: 0.6,  label: "" },
+  2: { start: 0,    end: -180, dur: 53.5, label: "Sifting to dump",     pausedLabel: "Dumping waste" },
+  3: { start: -180, end: -162, dur: 5.4,  label: "Clearing dump" },
+  4: { start: -162, end: 32,   dur: 55.6, label: "Returning & leveling", pausedLabel: "Leveling litter" },
+  5: { start: 32,   end: 0,    dur: 7.7,  label: "Settling home" },
 };
 
 function escapeHtml(value) {
@@ -263,11 +283,12 @@ function resolvePoobotEntities(hass, config) {
             break;
           }
         }
-        const exact = pool.find(
+        const matches = pool.filter(
           (eid) => eid.startsWith(`${domain}.`) && eid.endsWith(`_${suffix}`)
         );
-        if (exact) {
-          found = exact;
+        if (matches.length) {
+          matches.sort((a, b) => a.length - b.length);
+          found = matches[0];
           break;
         }
       }
@@ -430,6 +451,30 @@ ha-card {
   animation: pb-empty-spin 4.8s linear infinite;
 }
 
+.pb-stage[data-motion="live"] .pb-globe-drum {
+  animation: none !important;
+  transition: none;
+  will-change: transform;
+}
+
+.pb-litter-group {
+  transform-origin: 150px 168px;
+  transition: transform 280ms ease, opacity 280ms ease;
+}
+
+.pb-stage[data-motion="live"] .pb-litter-group {
+  transition: none;
+  will-change: transform, opacity;
+}
+
+.pb-stage[data-hopper-dispensing="on"] .pb-hopper-led {
+  animation: pb-hopper-pulse 0.75s ease-in-out infinite;
+}
+
+.pb-stage[data-hopper-dispensing="on"] .pb-hopper-fill {
+  animation: pb-hopper-shimmer 1.1s ease-in-out infinite;
+}
+
 .pb-light-bar {
   transition: stroke 240ms ease, opacity 240ms ease;
 }
@@ -461,8 +506,8 @@ ha-card {
   transition: all 280ms ease;
 }
 
-.pb-stage[data-state="cleaning"] .pb-litter-bed,
-.pb-stage[data-state="empty"] .pb-litter-bed {
+.pb-stage[data-state="cleaning"]:not([data-motion="live"]) .pb-litter-bed,
+.pb-stage[data-state="empty"]:not([data-motion="live"]) .pb-litter-bed {
   opacity: 0.48;
 }
 
@@ -486,6 +531,16 @@ ha-card {
 @keyframes pb-cat-breathe {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.03); }
+}
+
+@keyframes pb-hopper-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+@keyframes pb-hopper-shimmer {
+  0%, 100% { opacity: 0.78; }
+  50% { opacity: 1; }
 }
 
 .pb-panel {
@@ -1044,6 +1099,23 @@ class PoobotCard extends HTMLElement {
     this._hass = null;
     this._built = false;
     this._map = {};
+    this._motion = {
+      phase: 1,
+      angle: 0,
+      paused: false,
+      lastTickMs: 0,
+      phaseStartMs: 0,
+      rafId: 0,
+      homeCrossed: false,
+      dumpCrossed: false,
+    };
+  }
+
+  disconnectedCallback() {
+    if (this._motion.rafId) {
+      cancelAnimationFrame(this._motion.rafId);
+      this._motion.rafId = 0;
+    }
   }
 
   static getStubConfig() {
@@ -1168,6 +1240,8 @@ class PoobotCard extends HTMLElement {
       hopperLed: r.querySelector(".pb-hopper-led"),
       lightBar: r.querySelector(".pb-light-bar"),
       nightWash: r.querySelector(".pb-night-wash"),
+      globeDrum: r.querySelector(".pb-globe-drum"),
+      litterGroup: r.querySelector(".pb-litter-group"),
       litterBed: r.querySelector(".pb-litter-bed"),
       litterCrest: r.querySelector(".pb-litter-crest"),
       litterSpecks: r.querySelector(".pb-litter-specks"),
@@ -1444,6 +1518,17 @@ class PoobotCard extends HTMLElement {
       addAutoCtrl(gHopper, "Hopper active", "hopperConnected");
       addAutoCtrl(gHopper, "Hopper status", "hopperStatus");
       addAutoCtrl(gHopper, "Hopper level", "hopperLevel");
+      if (this._state("dispenseLitter")) {
+        addButton(gHopper, "Dispense litter (3s)", "dispenseLitter");
+      }
+    }
+
+    if (this._state("usbPortPower") || this._state("tareScale")) {
+      const gHw = addGroup("Hardware");
+      addAutoCtrl(gHw, "USB port power", "usbPortPower");
+      if (this._state("tareScale")) {
+        addButton(gHw, "Tare scale", "tareScale");
+      }
     }
 
     if (!body.querySelector(".pb-row")) {
@@ -1470,6 +1555,161 @@ class PoobotCard extends HTMLElement {
     }
   }
 
+  _applyGlobeAngle(angle) {
+    if (!this._els?.globeDrum) return;
+    const clamped = Math.max(-185, Math.min(45, angle));
+    this._els.globeDrum.style.transform = `rotate(${clamped.toFixed(2)}deg)`;
+    if (this._els.litterGroup) {
+      // Litter shifts slightly with rotation and tucks behind sifting grate as drum inverts
+      const absA = Math.abs(clamped);
+      const tilt = Math.max(-18, Math.min(18, clamped * 0.28));
+      const opacity = absA <= 25 ? 1 : Math.max(0.16, 1 - ((absA - 25) / 145) * 0.84);
+      this._els.litterGroup.style.transform = `rotate(${tilt.toFixed(1)}deg)`;
+      this._els.litterGroup.style.opacity = opacity.toFixed(2);
+    }
+  }
+
+  _stopMotionLoop() {
+    if (this._motion.rafId) {
+      cancelAnimationFrame(this._motion.rafId);
+      this._motion.rafId = 0;
+    }
+  }
+
+  _syncGlobeMotion(canon) {
+    const phaseObj = this._state("cyclePhase");
+    const phaseRaw = Number(phaseObj?.state);
+    const hasLiveMotion = Boolean(phaseObj) && Number.isFinite(phaseRaw) && canon !== "empty";
+
+    if (!hasLiveMotion) {
+      this._stopMotionLoop();
+      this._els.stage.dataset.motion = "css";
+      if (this._els.globeDrum) this._els.globeDrum.style.transform = "";
+      if (this._els.litterGroup) {
+        this._els.litterGroup.style.transform = "";
+        this._els.litterGroup.style.opacity = "";
+      }
+      return { live: false, label: "" };
+    }
+
+    this._els.stage.dataset.motion = "live";
+    const phase = LIVE_CYCLE_PHASES[phaseRaw] ? phaseRaw : phaseRaw >= 2 ? 2 : 1;
+    const spec = LIVE_CYCLE_PHASES[phase];
+    const subStatus = Number(this._state("cycleSubStatus")?.state);
+    const hallVal = Number(this._state("hallSensor")?.state);
+    const motorMa = Number(this._state("globeMotorCurrent")?.state);
+    const now = Date.now();
+    const changedMs = phaseObj?.last_changed ? Date.parse(phaseObj.last_changed) : now;
+    const elapsedSec = Number.isFinite(changedMs) ? Math.max(0, (now - changedMs) / 1000) : 0;
+
+    const m = this._motion;
+    if (phase !== m.phase) {
+      m.phase = phase;
+      m.phaseStartMs = Number.isFinite(changedMs) ? changedMs : now;
+      m.lastTickMs = now;
+      m.homeCrossed = false;
+      m.dumpCrossed = false;
+      if (phase === 1) {
+        // Keep current angle so it glides smoothly home if slightly off 0
+        if (Math.abs(m.angle) < 1) m.angle = 0;
+      } else {
+        // Joining mid-phase (e.g. opening app mid-cycle): jump straight to real elapsed angle
+        const frac = Math.max(0, Math.min(1, elapsedSec / spec.dur));
+        m.angle = spec.start + (spec.end - spec.start) * frac;
+      }
+    } else if (!m.rafId && phase >= 2 && m.lastTickMs === 0) {
+      // First render mid-cycle
+      const frac = Math.max(0, Math.min(1, elapsedSec / spec.dur));
+      m.angle = spec.start + (spec.end - spec.start) * frac;
+      m.lastTickMs = now;
+    }
+
+    // Closed-loop Hall magnet landmark corrections
+    if (Number.isFinite(hallVal)) {
+      if (phase === 2 && hallVal >= 60 && !m.dumpCrossed) {
+        m.dumpCrossed = true;
+        m.angle = -176;
+      } else if (phase === 4 && hallVal <= 32 && m.angle < 5 && !m.homeCrossed) {
+        m.homeCrossed = true;
+        m.angle = 0;
+      } else if ((phase === 5 || phase === 1) && hallVal <= 28 && Math.abs(m.angle) < 16) {
+        m.angle = 0;
+      }
+    }
+
+    const isPaused =
+      phase >= 2 &&
+      (subStatus === 12 ||
+        subStatus >= 100 ||
+        canon === "paused" ||
+        canon === "cat_detected" ||
+        canon === "bonnet_removed" ||
+        (Number.isFinite(motorMa) && motorMa < 15 && elapsedSec > 1.5));
+    m.paused = isPaused;
+    m.lastTickMs = now;
+
+    this._applyGlobeAngle(m.angle);
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const needsTick =
+      !reducedMotion &&
+      ((phase >= 2 && !isPaused && Math.abs(m.angle - spec.end) > 0.25) ||
+        (phase === 1 && Math.abs(m.angle) > 0.25));
+
+    if (needsTick && !m.rafId && typeof requestAnimationFrame === "function") {
+      const tick = () => {
+        m.rafId = 0;
+        const curSpec = LIVE_CYCLE_PHASES[m.phase] || LIVE_CYCLE_PHASES[1];
+        const t = Date.now();
+        const dt = Math.min(0.25, Math.max(0, (t - m.lastTickMs) / 1000));
+        m.lastTickMs = t;
+
+        if (m.phase === 1) {
+          const step = 45 * dt;
+          if (Math.abs(m.angle) <= step) {
+            m.angle = 0;
+            this._applyGlobeAngle(0);
+            return;
+          }
+          m.angle += m.angle > 0 ? -step : step;
+          this._applyGlobeAngle(m.angle);
+          m.rafId = requestAnimationFrame(tick);
+          return;
+        }
+
+        if (m.paused) return;
+
+        const vel = (curSpec.end - curSpec.start) / curSpec.dur;
+        const next = m.angle + vel * dt;
+        const reached = vel < 0 ? next <= curSpec.end : next >= curSpec.end;
+        m.angle = reached ? curSpec.end : next;
+        this._applyGlobeAngle(m.angle);
+        if (!reached) {
+          m.rafId = requestAnimationFrame(tick);
+        }
+      };
+      m.rafId = requestAnimationFrame(tick);
+    } else if (!needsTick) {
+      this._stopMotionLoop();
+    }
+
+    let phaseLabel = "";
+    if (phase >= 2) {
+      if (canon === "paused" || subStatus >= 100) {
+        phaseLabel = "Paused";
+      } else if (subStatus === 12 && spec.pausedLabel) {
+        phaseLabel = spec.pausedLabel;
+      } else {
+        phaseLabel = spec.label;
+      }
+    }
+    return { live: true, label: phaseLabel, phase, angle: m.angle, paused: isPaused };
+  }
+
   _render() {
     if (!this._hass) return;
     this._buildDom();
@@ -1490,12 +1730,13 @@ class PoobotCard extends HTMLElement {
     const bonnetState = this._state("bonnetRemoved")?.state;
     const bonnetInverted = bonnetId.endsWith("_bonnet");
     const bonnetRemoved = bonnetInverted ? bonnetState === "off" : bonnetState === "on";
+    const motorFaultState = this._state("motorFault")?.state;
+    const motorFaultLower = String(motorFaultState ?? "").trim().toLowerCase();
     const motorFault =
-      this._state("motorFault")?.state === "on" ||
-      (this._state("motorFault")?.state &&
-        !["off", "none", "ok", "0", "unknown", "unavailable"].includes(
-          String(this._state("motorFault").state).toLowerCase()
-        ));
+      motorFaultLower === "on" ||
+      (Boolean(motorFaultLower) &&
+        !["off", "none", "ok", "0", "unknown", "unavailable"].includes(motorFaultLower) &&
+        !(Number.isFinite(Number(motorFaultLower)) && Number(motorFaultLower) === 0));
     const drawerFull = this._state("drawerFull")?.state === "on";
     const catDetected = this._state("catDetected")?.state === "on";
     const sleepMode = this._state("sleepMode")?.state === "on";
@@ -1512,6 +1753,8 @@ class PoobotCard extends HTMLElement {
     this._els.stage.dataset.state = canon;
     this._els.stage.dataset.cat =
       canon === "cat_detected" || canon === "cat_timing" || catDetected ? "on" : "off";
+
+    const motionInfo = this._syncGlobeMotion(canon);
 
     // Arch light bar color & header dot tone
     let archColor = "#2dd4bf";
@@ -1554,8 +1797,9 @@ class PoobotCard extends HTMLElement {
 
     // Title & Subtitle
     this._els.title.textContent = this._config.name || "Poobot";
-    const statusLabel = STATUS_LABELS[canon] || "Ready";
+    const statusLabel = motionInfo.label || STATUS_LABELS[canon] || "Ready";
     const weightState = this._state("petWeight");
+    const liveWeightNum = formatNum(this._state("liveScaleWeight")?.state, 1);
     const weightNum = formatNum(weightState?.state, 1);
     const weightUnit = weightState?.attributes?.unit_of_measurement || "lb";
     const attention = this._state("needsAttention")?.state;
@@ -1563,7 +1807,9 @@ class PoobotCard extends HTMLElement {
     const subParts = [statusLabel];
     if (attention && !["ok", "none", "unknown", "unavailable"].includes(attention.toLowerCase())) {
       subParts.push(attention);
-    } else if (weightNum && Number(weightNum) > 0.5) {
+    } else if (canon === "cat_detected" && liveWeightNum && Number(liveWeightNum) > 0.5) {
+      subParts.push(`${liveWeightNum} ${weightUnit} live`);
+    } else if (weightNum && Number(weightNum) > 0.5 && !motionInfo.label) {
       subParts.push(`${weightNum} ${weightUnit} last visit`);
     }
     this._els.subtext.textContent = subParts.join(" · ");
@@ -1611,9 +1857,13 @@ class PoobotCard extends HTMLElement {
     const hopperConn = this._state("hopperConnected");
     const hasHopper = hopperConn && hopperConn.state !== "off" && hopperConn.state !== "unavailable";
     this._els.hopperGroup.setAttribute("opacity", hasHopper ? "1" : "0");
+    const hopperStatusStr = String(this._state("hopperStatus")?.state || "").toLowerCase();
+    const hopperMa = Number(this._state("hopperMotorCurrent")?.state);
+    const hopperDispensing =
+      hopperStatusStr.includes("dispens") || (Number.isFinite(hopperMa) && hopperMa > 20);
+    this._els.stage.dataset.hopperDispensing = hasHopper && hopperDispensing ? "on" : "off";
     const hopperEmpty =
-      this._state("hopperEmpty")?.state === "on" ||
-      String(this._state("hopperStatus")?.state || "").toLowerCase().includes("empty");
+      this._state("hopperEmpty")?.state === "on" || hopperStatusStr.includes("empty");
     const hopperPctNum = Number(this._state("hopperLevel")?.state);
     const hopperPct = hopperEmpty
       ? 12
@@ -1627,7 +1877,10 @@ class PoobotCard extends HTMLElement {
       "fill",
       hopperEmpty ? "url(#pb-drawer-warn)" : "url(#pb-litter-grad)"
     );
-    this._els.hopperLed.setAttribute("fill", hopperEmpty ? "#f59e0b" : "#34d399");
+    this._els.hopperLed.setAttribute(
+      "fill",
+      hopperDispensing ? "#38bdf8" : hopperEmpty ? "#f59e0b" : "#34d399"
+    );
 
     this._els.drawerRow.dataset.clickable = this._map.wasteDrawer ? "true" : "false";
     this._els.litterRow.dataset.clickable = this._map.litterLevel ? "true" : "false";
@@ -1650,14 +1903,16 @@ class PoobotCard extends HTMLElement {
     // Progressive Chips
     const chipItems = [];
     if (hasHopper) {
-      const hText = hopperEmpty
-        ? "Hopper empty"
-        : Number.isFinite(hopperPctNum)
-          ? `Hopper ${Math.round(hopperPctNum)}%`
-          : "Hopper ok";
+      const hText = hopperDispensing
+        ? "Hopper dispensing…"
+        : hopperEmpty
+          ? "Hopper empty"
+          : Number.isFinite(hopperPctNum)
+            ? `Hopper ${Math.round(hopperPctNum)}%`
+            : "Hopper ok";
       chipItems.push({
         text: hText,
-        tone: hopperEmpty ? "amber" : "ok",
+        tone: hopperDispensing ? "blue" : hopperEmpty ? "amber" : "ok",
         onClick: () => this._fireMoreInfo(this._map.hopperStatus || this._map.hopperConnected),
       });
     }
