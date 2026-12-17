@@ -146,10 +146,23 @@ wifi:
   password: !secret wifi_password
   power_save_mode: none     # Disable 802.11 modem sleep (eliminates beacon/DTIM drops)
   fast_connect: false       # Full-channel scan on reconnect (survives AP channel changes/reboots)
+  enable_rrm: true          # 802.11k Radio Resource Management (multi-AP steering)
+  enable_btm: true          # 802.11v BSS Transition Management (multi-AP steering)
   reboot_timeout: 15min     # Clean retry window before soft self-recovery
 ```
 
-**BLE Proxy consideration:** Enabling `esp32_ble_tracker` + `bluetooth_proxy` on a classic ESP32 shares the single 2.4 GHz radio (forcing Wi-Fi `power_save_mode` from `none` to `light` for Wi-Fi/BLE coexistence) and consumes ~60 KB of heap (out of ~129 KB free). Verify rock-solid Wi-Fi baseline stability first before enabling BLE proxy.
+### Verified Overnight Baseline & Active Bluetooth Proxy Benchmarks (`LR4S`, ESP32 rev 3.1, ESP-IDF 5.5.6)
+
+1. **7-Hour Overnight Wi-Fi Baseline (pre-BLE):** Continuous `6.98 h` (`25,142 s`) uptime with **0 reboots**, **0 Wi-Fi disconnects**, **0 `unavailable` blips**, `-58.2 dBm` average RSSI (`-50` to `-65 dBm`), 3 real cat visits (`7.22`–`7.85 lb`), 3 clean cycles, and automatic LitterHopper top-up (`62%` → `71%`).
+2. **Active Bluetooth Proxy Enabled (`esp32_ble_tracker: active: true` + `bluetooth_proxy: active: true`, 3 active GATT slots):**
+   - Dropping `web_server:` and `captive_portal:` plus setting `logger: level: INFO` (avoiding per-BLE-packet DEBUG formatting) frees enough DRAM that the full LR4 + STM32 telemetry + active BLE proxy build runs with huge headroom on the classic dual-core ESP32:
+     - **Flash:** `70.1%` (`1,286,671 / 1,835,008 B` — `30%` / `548 KB` free in the 2 MiB OTA slot)
+     - **Static DRAM:** `61.4%` (`76,492 / 124,580 B`)
+     - **Live Free Heap:** **`103.2 KB`** (`103,244 B`) — **Largest Contiguous Block:** **`77.8 KB`** (`77,824 B`)
+     - **Steady-State Loop Time:** **`20 ms`**
+     - **Wi-Fi Coexistence:** ESP-IDF automatically enables `software_coexistence: true` while accepting `wifi: power_save_mode: none`; live RSSI held steady at `-56` to `-58 dBm` with **0 Wi-Fi disconnects**, registered in Home Assistant as `connectable: true` with `3/3` active slots free and 13 nearby BLE devices won immediately.
+   - Include a 25-second `api.on_client_disconnected` → `ble.disable` / `2s` / `ble.enable` guard so Home Assistant restarts cannot leave orphaned active BLE links wedged in the controller.
+   - *Bootloader note:* Wireless OTA intentionally leaves the factory ESP32 bootloader at `0x1000` untouched, so ESPHome logs an informational warning that flashing once over USB would update the bootloader to unlock `SRAM1 as IRAM (+40KB)` and IDF rollback. With `103 KB` free heap already measured live, USB bootloader flashing is optional.
 
 ---
 
@@ -161,11 +174,12 @@ Disassembly of `ESP 1.4.4` `.rodata` uncovered two complete factory diagnostic r
 
 | Register | Symbol in `ESP 1.4.4` | Description | Exposed in Upstream `LR4/2026.11.0`? |
 |---|---|---|---|
-| `0x04` | `isUSBPowerOn` | Hidden USB-A port power state (`1` = powered, verified live) | No |
+| `0x04` | `isUSBPowerOn` *(ESP misnomer)* | **Scale Ready & Tared Flag** (`1` = calibrated, stable, and tared; verified via STM32H563 disassembly — NOT USB power) | No |
 | `0x35` | `GLOBE_MOTOR_FAULT_STATUS` | Globe motor fault code (`0x00`–`0x07`) | Yes (`fault`) |
 | `0x36` | `PINCH_STATUS` | Anti-pinch safety bar status (`0` = clear, verified live) | **No** |
 | `0x37` | `CAT_DETECT` | Curtain / weight detection event bitmask | Yes (`curtain_detected`, `weight_detected`) |
-| `0x38` | `USBFaultStatus` | Hidden USB-A port fault status (`0` = no fault, verified live) | **No** |
+| `0x38` | `USBFaultStatus` *(ESP misnomer)* | **Hidden 5 V / 1 A USB-A Port Power Switch (R/W)** (`0` = OFF, `1` = ON, EEPROM-persisted; verified via STM32H563 disassembly) | **No** |
+| `0x39` | *(STM32H563)* | **USB-A Port Over-Current Fault Flag (R)** (`0` = OK, verified live) | **No** |
 | `0x3A` | `BONNET_REMOVED` | Bonnet switch state (`0`=seated, `1`=removed) | Yes (`bonnet`) |
 | `0x3B` | `NIGHT_LIGHT_STATE` | Globe night-light LED state | Yes (`night_light`) |
 | `0x42` | `DFINumberOfCycles` | Waste drawer cycle count since reset (verified live) | **No** |

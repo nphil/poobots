@@ -90,13 +90,13 @@ The STM32H563 implements **83 active READ registers** (4-byte jump tables at `0x
 | **`0x03`** | **W** | `0x0800D5B4` | **Manual Scale Tare / Re-Zero** (sets scale state = `3` when Ready) |
 | **`0x04`** | **R** | `0x0800D5EC` | **Scale Ready & Tared Flag** *(Correction: NOT USB Power! Returns `1` when calibrated, stable, and tared)* |
 | **`0x08`** | **W** | `0x0800D61C` | **Scale Sensitivity Mode** (`1`, `2`, or `3`) |
-| **`0x0C`** | **R/W** | `0x08007C00` / `0x08007BE0` | **LitterHopper Enable & Hidden Manual Dispense:** `0x0000`/`0x0001` = disable/enable; **`0x01XX`** (`bit 8 = 1`, `XX = 1..255`) triggers a **manual LitterHopper dispense run** of `XX * 100` ticks! |
+| **`0x0C`** | **R/W** | `0x08007C00` / `0x08007BE0` | **LitterHopper Enable & Hidden Manual Dispense:** `0x0000`/`0x0001` = disable/enable; **`0x01XX`** (`bit 8 = 1`, `XX = 1..255`) triggers a **manual LitterHopper dispense run** of `XX` seconds (`XX * 100` 10 ms ticks; e.g., `0x0103` = 3 s) |
 | **`0x2C`** | **R/W** | `0x08002C58` / `0x08002C6C` | **Ambient Light Auto-Dim Thresholds:** `(high_pct << 8) \| low_pct` (range `1–100`, defaults `40%` / `70%`, saved persistently in EEPROM slots `7` & `8`) |
 | **`0x38`** | **R/W** | `0x0800E3C0` / `0x0800E3CC` | **Hidden 5 V / 1 A USB-A Port Power Switch** (`0` = OFF, `1` = ON, saved persistently in EEPROM slot `0x16` and echoed back!) |
 | **`0x39`** | **R** | `0x0800E430` | **USB-A Port Over-Current Fault Flag** (`0` = OK) |
-| **`0x41`–`0x4C`** | **R** | `0x08004D98`–`0x08004E04` | Complete 12-register DFI / Waste Drawer block: `0x41`=reset pending, `0x42`=drawer cycles, `0x43`=combined fill % (`delta_mm * 100 / 140`), `0x44`=drawer full (`>= 80%` × 3), `0x45`=cycles since full (`3` = lockout), `0x46`=partial full, `0x47`=live litter distance (mm), **`0x48`/`0x49`/`0x4A`=individual Right/Center/Left DFI zone fill %**, `0x4B`=consecutive full trigger counter, **`0x4C`=dirty laser warning flag** |
+| **`0x41`–`0x4C`** | **R** | `0x08004D98`–`0x08004E04` | Complete 12-register DFI / Waste Drawer block: `0x41`=reset pending, `0x42`=drawer cycles, `0x43`=combined fill % (`delta_mm * 100 / 140`), `0x44`=drawer full (`>= 80%` × 3), `0x45`=cycles since full (`3` = lockout), `0x46`=partial full, `0x47`=live litter distance (mm), **`0x48`/`0x49`/`0x4A`=individual Right/Center/Left DFI zone fill % (unclamped — reads >100% when waste mounds above 140 mm, verified live)**, `0x4B`=consecutive full trigger counter, **`0x4C`=dirty laser warning flag** |
 | **`0x4E` / `0x4F`** | **R** | `0x0800B074` / `0x0800B068` | `robotCycleState` (quantized cycle step `0..21`) & `robotCycleStatus` |
-| **`0x55`** | **R** | `0x08009FD9` | Undocumented ADC `ch[6]` (`0–220` scale) |
+| **`0x55`** | **R** | `0x08009FD9` | **Hopper Motor Current (`mA`)** — ADC `ch[6]` (`0–220 mA` scale; complements `0x54` Globe Motor Current) |
 | **`0x5E` / `0x64`** | **R** | `0x08009478` | Globe Motor **current metrics** (`× 100.0f` — centiamps / `0.01 A`) |
 | **`0x69`** | **R** | `0x080082F0` | Calibrated litter-bed ToF baseline (`401–499 mm`, saved in EEPROM slot `0x7E` as `mm - 400`) |
 | **`0x77` / `0x78` / `0x7B`** | **R** | `0x0800E8E8` / `0x0800AEC8` / `0x0800CFB0` | `0x77`=board tag (`"ZZ"`), `0x78`=factory-default/first-boot RTC flag, `0x7B`=RTC config index (`0..13`) |
@@ -132,7 +132,7 @@ An 18-entry `0x24`-byte table at `0x0801E2C8`–`0x0801E568` (paired with the 18
 
 ## 7. Waste Drawer & Litter Math (`0x080052A8` & `0x0800837C`)
 
-- **Waste Drawer Fill % (`0x43`):** Computed directly from the 3 downward-facing ToF readings during the dump-port pass using a `140.0 mm` vertical drawer height (`fill_pct = (delta_mm * 100.0f) / 140.0f`), offset by the 3 signed zero-offsets (`0x9A`–`0x9C`, `-70..+70 mm`). Individual Left/Center/Right zone percentages are exposed on `0x4A`, `0x49`, and `0x48`.
+- **Waste Drawer Fill % (`0x43`):** Computed directly from the 3 downward-facing ToF readings during the dump-port pass using a `140.0 mm` vertical drawer height (`fill_pct = (delta_mm * 100.0f) / 140.0f`), offset by the 3 signed zero-offsets (`0x9A`–`0x9C`, `-70..+70 mm`). Individual Left/Center/Right zone percentages are exposed **unclamped** on `0x4A`, `0x49`, and `0x48` (verified live: a heaped full drawer reads e.g. `117%` / `148%` / `130%` across Left/Center/Right while `0x43` reports `92%`).
 - **Drawer Full Lockout (`0x44` / `0x45` / `0x4B`):** `isDFIFull` (`0x44`) latches after `3` consecutive readings `>= 80%` (`0x4B`). `3` additional cycles after full (`0x45`) triggers drawer-full lockout until Reset.
 - **Litter Bed Baseline (`0x69`):** Validated between `401 mm` and `499 mm` and persisted in EEPROM slot `0x7E` (`distance_mm - 400`).
 
