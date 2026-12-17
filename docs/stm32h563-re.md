@@ -108,3 +108,18 @@ The STM32H563 implements **83 active READ registers** (4-byte jump tables at `0x
 ## 5. Globe Motion Profiles (`SRAM 0x200004A8`)
 
 An 18-entry `0x24`-byte table at `0x0801E2C8`–`0x0801E568` (paired with the 18-state cycle sub-machine at `0x0800DD44` and 24-state robot status machine at `0x0800C078`) defines per-step motor speed/PWM, timeout, and over-current limits (`500.0f` / `250.0f` / `13.0f` thresholds) used by `RobotTask` to detect globe jams, over-torque, and pinch events independently of the ESP32.
+
+---
+
+## 6. Front Arch Light Bar & LED Control (`0x0800610C`–`0x08006338`)
+
+- **Hardware:** All 5 front-arch RGB LED segments are driven directly by the STM32H563 over **`I2C1`** (`Display`, 8-bit address `0x3E`) through a 256-entry perceptual gamma lookup table (`0x0801D603`–`0x0801D6F9`).
+- **Six Built-In Status Colors (`0x080062E0`):** Computed from the active bright/dim panel brightness (`0x0E`) via the gamma curve into 6 color presets: **Red** `[R,0,0]`, **Green** `[0,G,0]`, **Blue** `[0,0,B]`, **Yellow** `[R,G,0]`, **Purple** `[R,0,B]`, and **White** `[R,G,B]`.
+- **Priority Bitmask (`0x0800610C`):** A 7-byte priority bitmask (`0x000`–`0x6FF`) arbitrates which status/fault pattern owns the light bar (ensuring safety faults always override normal Ready/Sleep states).
+- **What the ESP32 Can Control Over UART:**
+  - Bright-room & dark-room panel brightness (`0x0E`, 0–100% each)
+  - Auto-dim ambient-light thresholds (`0x2C`, 1–100% high/low)
+  - Globe interior night-light mode (`0x18`: Off/On/Auto) & brightness (`0x19`: 0–100%)
+  - Connect-button Wi-Fi status LED (`0x33`: White / flashing Yellow / flashing Blue / solid Blue / flashing Red)
+  - **No arbitrary RGB UART register exists** in the stock STM32 firmware — the 5-segment arch light bar is strictly owned by the STM32's internal status/fault priority engine.
+
