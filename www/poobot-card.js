@@ -12,7 +12,7 @@
  * Bubble Card popup integration, and a built-in hardware controls dialog.
  */
 
-const CARD_VERSION = "0.1.3";
+const CARD_VERSION = "0.1.4";
 
 const ROLE_CANDIDATES = {
   whiskerless: {
@@ -1486,7 +1486,7 @@ class PoobotCard extends HTMLElement {
     this._els.hopperBody.setAttribute("fill", shellGrad);
     this._els.hopperBody.setAttribute("stroke", rim);
 
-    const bonnetId = this._map.entities.bonnetRemoved || "";
+    const bonnetId = this._map?.bonnetRemoved || "";
     const bonnetState = this._state("bonnetRemoved")?.state;
     const bonnetInverted = bonnetId.endsWith("_bonnet");
     const bonnetRemoved = bonnetInverted ? bonnetState === "off" : bonnetState === "on";
