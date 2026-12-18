@@ -1,0 +1,162 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Poobots Hub Setup",
+        "description": "Stock Litter-Robot 4 firmware trusts Amazon Root CA 1 for both local MQTT and wireless OTA. Choose how Home Assistant should obtain your certificate.",
+        "data": {
+          "cert_mode": "Certificate & domain mode",
+          "mqtt_port": "Local mTLS MQTT port (stock LR4 uses 8883)",
+          "ota_https_port": "Temporary local HTTPS port for Option B wireless OTA"
+        }
+      },
+      "relay": {
+        "title": "Quick Setup (Stateless Certificate Relay)",
+        "description": "Request a free automatic Amazon Root CA 1 certificate. Your private key is generated and kept strictly inside Home Assistant.",
+        "data": {
+          "relay_url": "Certificate relay URL"
+        }
+      },
+      "aws_acme": {
+        "title": "Your Own Domain (AWS ACM Public ACME)",
+        "description": "Enter your broker hostname and one-time AWS Certificate Manager ACME External Account Binding (EAB) credentials.",
+        "data": {
+          "broker_host": "Broker hostname (e.g. poobots.example.com)",
+          "acme_directory": "AWS ACME directory URL",
+          "eab_kid": "EAB Key ID",
+          "eab_hmac": "EAB HMAC Key (one-time, not stored)"
+        }
+      },
+      "manual": {
+        "title": "Your Own Domain (Bring Your Own Certificate)",
+        "description": "Paste your Amazon Root CA 1 fullchain PEM and matching RSA-2048 private key.",
+        "data": {
+          "broker_host": "Broker hostname",
+          "cert_pem": "Certificate fullchain (PEM)",
+          "key_pem": "Private key (PEM)"
+        }
+      },
+      "dns_check": {
+        "title": "Verify Local DNS Record",
+        "description": "Add one local DNS A record on your router pointing `{hostname}` to your Home Assistant LAN IP.\n\nCurrent DNS status: **{dns_status}**",
+        "data": {
+          "skip_dns_check": "Continue without DNS check (IoT VLAN / split DNS)"
+        }
+      }
+    },
+    "error": {
+      "cert_error": "Could not obtain or validate an Amazon Root CA 1 certificate.",
+      "invalid_chain": "Certificate does not chain to Amazon Root CA 1 or does not match the hostname.",
+      "dns_not_resolved": "Hostname does not resolve yet. Add the router DNS record and submit again, or tick Continue without DNS."
+    },
+    "abort": {
+      "single_instance_allowed": "Poobots Hub is already configured. Open Configure to pair robots, upgrade to ESPHome, or export a support report.",
+      "already_configured_use_options": "Poobots Hub is already set up. Open Poobots -> Configure -> Pair a Litter-Robot 4 to add this unit."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Poobots Control & Onboarding Wizard",
+        "menu_options": {
+          "pair_robot": "Pair a Litter-Robot 4 over Bluetooth (Option A — Local Stock)",
+          "upgrade_esphome": "Wireless ESPHome Upgrade (Option B — Zero Disassembly)",
+          "support_report": "Copy Support Report for GitHub (Redacted Logs)",
+          "cert_status": "Certificate Status & Renewal"
+        }
+      },
+      "pair_robot": {
+        "title": "Step 1 — Discover Litter-Robot 4",
+        "description": "Hold the **Connect** button on your Litter-Robot 4 for 3 seconds until the light blinks yellow, then pick it below (works through your existing ESPHome Bluetooth Proxies).",
+        "data": {
+          "ble_address": "Discovered Litter-Robot 4",
+          "scan_wifi": "Ask robot to scan nearby 2.4 GHz Wi-Fi networks",
+          "rescan": "Rescan Bluetooth"
+        }
+      },
+      "pair_credentials": {
+        "title": "Step 2 — Wi-Fi & Local Broker Provisioning",
+        "description": "Poobots will mint a unique 25-year mTLS client certificate and configure the robot to connect to `{broker_host}`.\n\nLast error: {last_error}",
+        "data": {
+          "serial": "Robot serial number (printed on back, e.g. LR4S...)",
+          "wifi_ssid": "2.4 GHz Wi-Fi network (SSID)",
+          "wifi_password": "Wi-Fi password"
+        }
+      },
+      "upgrade_esphome": {
+        "title": "Option B — Anti-Brick Preflight Check",
+        "description": "Before wireless flashing is unlocked, Poobots checks that your unit is a verified `LR4S` running `ESP 1.4.4`, completely idle (`Ready`), with no cat inside, bonnet seated, and no faults.\n\n{blockers}\n\nUnsupported revision? Export a redacted report and open an issue at {issues_url}.",
+        "data": {
+          "serial": "Litter-Robot 4",
+          "resume_backup": "Resume Stage 1 backup checkpoint (already flashed Stage 1)"
+        }
+      },
+      "ota_stage1": {
+        "title": "Step B2 — Flash Verified Stage 1 Bootstrap ({serial})",
+        "description": "Provide the open-source Stage 1 bootstrap binary and its pinned SHA-256 checksum. Stock firmware stays untouched in the inactive OTA slot.\n\nLast error: {last_error}",
+        "data": {
+          "stage1_bin_path": "Path to poobot-stage1.bin on Home Assistant",
+          "stage1_sha256": "Expected SHA-256 hex checksum"
+        }
+      },
+      "ota_backup": {
+        "title": "Step B3 — Mandatory Double-Verified 8 MiB Stock Backup ({serial})",
+        "description": "Poobots audits flash size (8 MiB) & OTA partition slots (auto-reverting to stock on any mismatch) and performs two full 8 MiB reads to guarantee a bit-exact stock backup before Stage 2 is unlocked.\n\nLast error: {last_error}",
+        "data": {
+          "stage1_host": "Stage 1 IP address or hostname",
+          "stage1_port": "Stage 1 backup HTTP port",
+          "stage1_token": "Stage 1 backup token"
+        }
+      },
+      "ota_stage2": {
+        "title": "Step B4 — Verified Backup Ready & Stage 2 Handoff ({serial})",
+        "description": "8 MiB stock backup verified!\n- **SHA-256:** `{backup_sha256}`\n- **Download backup:** `{backup_url}`\n\nChoose Stage 2 ESPHome YAML generation (or revert safely back to stock ESP 1.4.4).\n\n```yaml\n{generated_yaml}\n```",
+        "data": {
+          "stage2_action": "Action",
+          "device_name": "ESPHome device slug",
+          "friendly_name": "Friendly name",
+          "enable_stm32_controls": "Include full STM32H563 sensors & controls (USB, Tare, Hopper, Cycle Phase)",
+          "enable_ble_proxy": "Enable Active 3-Slot Bluetooth Proxy (drops web_server for 100 KB+ free heap)"
+        }
+      },
+      "support_report": {
+        "title": "Copy Support Report for GitHub",
+        "description": "All serial numbers, MACs, LAN IPs, Wi-Fi names/passwords, private keys, and personal hostnames have been removed ({entries} log lines included). Nothing is sent automatically — copy the text below and paste it into a new issue at {issue_url}.",
+        "data": {
+          "note": "Optional short description of what happened",
+          "report_text": "Redacted Markdown report (select all & copy)",
+          "done": "Close after saving"
+        }
+      },
+      "cert_status": {
+        "title": "Amazon Root CA 1 Certificate Status",
+        "description": "- **Hostname:** `{hostname}`\n- **Mode:** `{mode}`\n- **Status:** {valid}\n- **Days remaining:** {days}",
+        "data": {
+          "renew_now": "Renew certificate now"
+        }
+      }
+    },
+    "error": {
+      "no_lr4_found": "No Litter-Robot 4 seen in pairing mode. Hold Connect for 3 seconds (blinking yellow) and tap Rescan.",
+      "no_robot_selected": "Select a discovered robot first.",
+      "device_disappeared": "Robot left Bluetooth range. Hold Connect again and rescan.",
+      "wifi_auth_failed": "Wi-Fi password rejected by the access point. Check your 2.4 GHz password and retry.",
+      "wifi_not_found": "Robot could not find that 2.4 GHz Wi-Fi SSID.",
+      "wifi_timeout": "Robot did not finish joining Wi-Fi in time.",
+      "provision_failed": "Bluetooth provisioning failed. Open Copy Support Report for GitHub for redacted logs.",
+      "robot_not_connected": "Robot is not currently connected to the local MQTT broker.",
+      "preflight_blocked": "Safety preflight blocked wireless OTA — see blockers above.",
+      "ota_safety_abort": "Safety check aborted OTA before flashing — see details above.",
+      "ota_timeout": "Timed out waiting for robot to download Stage 1 over HTTPS.",
+      "ota_failed": "Stage 1 OTA failed. Open Copy Support Report for GitHub for details.",
+      "backup_safety_abort": "Flash/partition safety check failed (auto-reverted to stock if mismatched). Stage 2 remains locked.",
+      "backup_failed": "Could not complete double-verified 8 MiB stock backup.",
+      "boot_stock_failed": "Could not reach Stage 1 /boot-stock endpoint.",
+      "cert_renew_failed": "Certificate renewal failed. Check logs or export a support report."
+    },
+    "abort": {
+      "hub_not_loaded": "Poobots Hub is not loaded.",
+      "no_paired_robots": "Pair a Litter-Robot 4 over Bluetooth first before upgrading to ESPHome."
+    }
+  }
+}

@@ -1,0 +1,90 @@
+# Poobots Stage 2 Optional Add-On — Active 3-Slot Bluetooth Proxy & Diagnostics
+#
+# Include alongside `poobot-base.yaml` in your `packages:` block to turn the
+# Litter-Robot 4's ESP32 into an active Home Assistant Bluetooth Proxy (3 GATT
+# slots) with automatic 25 s API-loss link release and heap/loop/disconnect
+# diagnostics.
+#
+# Example:
+#   packages:
+#     base: !include poobot-base.yaml
+#     ble_proxy: !include poobot-ble-proxy.yaml
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+
+bluetooth_proxy:
+  active: true
+
+debug:
+  update_interval: 30s
+
+globals:
+  - id: wifi_disconnects
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: api_disconnects
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+
+wifi:
+  on_disconnect:
+    - lambda: |-
+        id(wifi_disconnects)++;
+
+api:
+  on_client_disconnected:
+    - lambda: |-
+        id(api_disconnects)++;
+    - script.execute: release_ble_after_api_loss
+
+script:
+  - id: release_ble_after_api_loss
+    mode: restart
+    then:
+      - delay: 25s
+      - if:
+          condition:
+            not:
+              api.connected:
+          then:
+            - lambda: |-
+                ESP_LOGW("ble_proxy", "No API client for 25s: cycling BLE to release stale active links");
+            - ble.disable:
+            - delay: 2s
+            - ble.enable:
+
+sensor:
+  - platform: debug
+    free:
+      name: "Free Heap"
+      entity_category: diagnostic
+    block:
+      name: "Largest Heap Block"
+      entity_category: diagnostic
+    loop_time:
+      name: "Loop Time"
+      entity_category: diagnostic
+  - platform: template
+    name: "Wi-Fi Disconnects"
+    lambda: return id(wifi_disconnects);
+    accuracy_decimals: 0
+    state_class: total_increasing
+    update_interval: 30s
+    entity_category: diagnostic
+  - platform: template
+    name: "API Disconnects"
+    lambda: return id(api_disconnects);
+    accuracy_decimals: 0
+    state_class: total_increasing
+    update_interval: 30s
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: debug
+    reset_reason:
+      name: "Reset Reason"
+      entity_category: diagnostic

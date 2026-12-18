@@ -12,35 +12,37 @@
  * Bubble Card popup integration, and a built-in hardware controls dialog.
  */
 
-const CARD_VERSION = "0.2.0";
+const CARD_VERSION = "0.3.0";
 
 const ROLE_CANDIDATES = {
   whiskerless: {
     status: [["sensor", "status"]],
     litterLevel: [["sensor", "litter_level"]],
     wasteDrawer: [["sensor", "waste_drawer_level"]],
-    petWeight: [["sensor", "pet_weight"]],
-    totalCycles: [["sensor", "clean_cycle_count"]],
+    petWeight: [["sensor", "last_cat_weight"], ["sensor", "pet_weight"]],
+    totalCycles: [["sensor", "clean_cycles"], ["sensor", "clean_cycle_count"]],
     lastVisit: [["sensor", "last_cat_visit"]],
     cleanCycle: [["button", "clean_cycle"], ["button", "start_clean_cycle"]],
     reset: [["button", "reset"], ["button", "panel_reset"]],
-    refresh: [["button", "refresh"]],
+    refresh: [["button", "refresh_telemetry"], ["button", "refresh"]],
     emptyCycle: [["button", "empty_cycle_danger"], ["button", "empty_cycle"], ["button", "start_empty_cycle"]],
     catDetected: [["binary_sensor", "cat_detected"]],
     drawerFull: [["binary_sensor", "waste_drawer_full"], ["binary_sensor", "drawer_full"], ["binary_sensor", "drawer_full_lockout"]],
     bonnetRemoved: [["binary_sensor", "bonnet_removed"]],
     motorFault: [["binary_sensor", "globe_motor_fault"]],
-    sleepMode: [["binary_sensor", "panel_sleep_mode"]],
+    sleepMode: [["binary_sensor", "sleep_mode"], ["binary_sensor", "panel_sleep_mode"]],
     laserDirty: [["binary_sensor", "laser_dirty"]],
-    hopperConnected: [["binary_sensor", "hopper"], ["binary_sensor", "hopper_connected"]],
-    hopperEmpty: [["binary_sensor", "hopper_out_of_litter"], ["binary_sensor", "hopper_empty"]],
+    hopperConnected: [["binary_sensor", "hopper_connected"], ["binary_sensor", "hopper"], ["switch", "litter_hopper"]],
+    hopperEmpty: [["binary_sensor", "hopper_empty"], ["binary_sensor", "hopper_out_of_litter"]],
+    hopperStatus: [["sensor", "hopper_status"]],
     hopperLevel: [["sensor", "hopper_level"], ["sensor", "hopper_reading"]],
-    nightLightMode: [["select", "night_light"], ["select", "night_light_mode"]],
+    nightLightMode: [["select", "night_light_mode"], ["select", "night_light"]],
     nightLightBrightness: [["number", "night_light_brightness"]],
-    panelBrightness: [["number", "panel_brightness_bright_room"], ["number", "panel_brightness_high"]],
+    panelBrightness: [["number", "panel_brightness"], ["number", "panel_brightness_bright_room"], ["number", "panel_brightness_high"]],
     waitTime: [["number", "clean_cycle_wait_time"], ["number", "clean_cycle_wait"]],
     keypadLockout: [["switch", "control_lock"], ["switch", "keypad_lockout"]],
-    weekdaySleep: [["switch", "weekday_sleep_schedule"], ["switch", "weekday_sleep"]],
+    weekdaySleep: [["switch", "sleep_mode"], ["switch", "weekday_sleep_schedule"], ["switch", "weekday_sleep"]],
+    usbPortPower: [["switch", "usb_port_power"]],
     sleepTime: [["time", "panel_sleep_time"]],
     wakeTime: [["time", "panel_wake_time"]],
   },
@@ -199,8 +201,9 @@ function detectPlatform(hass, config) {
 
   if (config?.device_id) {
     for (const entry of Object.values(reg)) {
-      if (entry?.device_id === config.device_id && ALL_PRESETS.includes(entry.platform)) {
-        return entry.platform;
+      if (entry?.device_id === config.device_id) {
+        if (entry.platform === "poobots") return "whiskerless";
+        if (ALL_PRESETS.includes(entry.platform)) return entry.platform;
       }
     }
   }
@@ -213,7 +216,7 @@ function detectPlatform(hass, config) {
   }
 
   for (const entry of Object.values(reg)) {
-    if (entry?.platform === "whiskerless") return "whiskerless";
+    if (entry?.platform === "poobots" || entry?.platform === "whiskerless") return "whiskerless";
   }
   for (const eid of Object.keys(states)) {
     if (eid.endsWith("_status_code")) return "litterrobot";
@@ -234,7 +237,8 @@ function resolvePoobotEntities(hass, config) {
     pool = Object.keys(reg).filter((eid) => reg[eid]?.device_id === deviceId);
   }
   if (!pool.length) {
-    const platEntries = Object.keys(reg).filter((eid) => reg[eid]?.platform === platform);
+    const matchPlatforms = platform === "whiskerless" ? new Set(["poobots", "whiskerless"]) : new Set([platform]);
+    const platEntries = Object.keys(reg).filter((eid) => matchPlatforms.has(reg[eid]?.platform));
     if (prefix) {
       const filtered = platEntries.filter((eid) => {
         const obj = eid.split(".")[1] || "";
@@ -1529,6 +1533,45 @@ class PoobotCard extends HTMLElement {
       if (this._state("tareScale")) {
         addButton(gHw, "Tare scale", "tareScale");
       }
+    }
+
+    if (typeof this._hass?.callWS === "function") {
+      const gSupport = addGroup("Diagnostics & support");
+      const row = document.createElement("div");
+      row.className = "pb-row";
+      row.innerHTML = `<span>Report a problem (redacted logs)</span>`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pb-ctrl";
+      btn.textContent = "Copy for GitHub";
+      btn.style.cursor = "pointer";
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        btn.textContent = "Building…";
+        try {
+          const rep = await this._hass.callWS({ type: "poobots/support_report" });
+          const text = String(rep?.markdown || "");
+          if (navigator.clipboard?.writeText && text) {
+            await navigator.clipboard.writeText(text);
+            btn.textContent = "Copied!";
+          } else {
+            btn.textContent = "Ready";
+          }
+          if (rep?.issue_url) {
+            window.open(rep.issue_url, "_blank", "noopener,noreferrer");
+          }
+        } catch (_err) {
+          btn.textContent = "Open Issues";
+          window.open("https://github.com/nphil/poobots/issues/new?template=bug_report.yml", "_blank", "noopener,noreferrer");
+        } finally {
+          setTimeout(() => {
+            btn.disabled = false;
+            btn.textContent = "Copy for GitHub";
+          }, 2200);
+        }
+      });
+      row.appendChild(btn);
+      gSupport.appendChild(row);
     }
 
     if (!body.querySelector(".pb-row")) {

@@ -1,0 +1,27 @@
+# Poobots Stage 2 Generic Improv Build — Zero-Secret Ready-Made Firmware
+#
+# Intended for users without ESPHome Builder: compiles without a secrets.yaml
+# and provisions Wi-Fi via Bluetooth Improv (from the Home Assistant companion
+# app or browser) or the fallback captive portal ("Poobot Setup"), then adopts
+# directly into Home Assistant's ESPHome integration.
+
+substitutions:
+  name: poobot
+  friendly_name: Poobot
+
+packages:
+  base: !include poobot-base.yaml
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  name_add_mac_suffix: true
+
+esp32_improv:
+  authorizer: none
+
+captive_portal:
+
+wifi:
+  ap:
+    ssid: "Poobot Setup"

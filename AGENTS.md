@@ -1,6 +1,6 @@
 # AGENTS.md — `nphil/poobots`
 
-Public repository for the Home Assistant Litter-Robot 4 dashboard card (`custom:poobot-card`), dashboard/automation templates, and complete `LR4S` ESP32 + `STM32H563` reverse-engineering documentation.
+Public repository for the unified Home Assistant Litter-Robot 4 integration (`custom_components/poobots`, `v0.3.0`), bundled animated dashboard card (`custom:poobot-card`), public ESPHome Stage 1/2 packages, and complete `LR4S` ESP32 + `STM32H563` reverse-engineering documentation.
 
 ## STRICT PUBLIC REPOSITORY PRIVACY RULE
 
@@ -14,10 +14,17 @@ Run a `git grep` check before every commit and push. Keep live device configs, s
 
 ## Repository Layout
 
-- `www/poobot-card.js` & `dist/poobot-card.js` — Zero-dependency ES module Lovelace card (`custom:poobot-card`, currently `v0.2.0`). **Always keep both files byte-identical** (`cp www/poobot-card.js dist/poobot-card.js`).
-  - Supports `esphome` (`esphome-litter-robot` `LR4/2026.11.0+`), `whiskerless`, and stock `litterrobot` presets via `device_id` + shortest-suffix entity resolution (resilient to area-prefix renaming).
-  - Drives real-time SVG globe rotation (`~3.4°/s`, closed-loop Hall magnet sync, instant freeze on dwell/cat/bonnet pauses) from STM32H563 registers `0x4E` (`cycle_phase`), `0x4F` (`cycle_sub_status`), `0x53` (`hall_sensor`), `0x54` (`globe_motor_current`), and `0x55` (`hopper_motor_current`), with automatic CSS fallback when those entities are absent.
-- `hacs.json` — HACS / HA Marketplace manifest pointing at `poobot-card.js`.
+- `custom_components/poobots/` — Zero-dependency (`requirements: []`) HA Integration (`v0.3.0`):
+  - `acme.py` & `certs.py` — 3-mode Amazon Root CA 1 cert provisioning (`poobots.15ch.uk` Quick Setup relay, AWS ACM Public ACME, Manual Cert) + local 25-year Device CA + mTLS & OTA HTTPS SSL contexts.
+  - `protocol.py` & `mqtt_server.py` — Pure-Python TLS 1.2 mTLS MQTT 3.1.1 broker (`:8883`), unsafe-opcode blocklist (`0xA3`/`0xA4`/`0xAC`/`0xAD`), Option A telemetry/commands, and AWS IoT Jobs OTA dispatch.
+  - `ble_provisioning.py` — Pure-Python Protocomm protobuf codec + native HA Bluetooth / BLE proxy guided pairing (`b7ee1c20-dcfd-4208-8813-14845cac5212`).
+  - `ota_manager.py` — Option B anti-brick wireless ESPHome orchestrator (strict `LR4S` + `ESP 1.4.4` allowlist, idle/cat/bonnet/fault gate, SHA-256 + `0xE9` magic validation, Stage 1 `/info` audit with auto `/boot-stock` revert, mandatory double-verified 8 MiB backup gate, resumable checkpoints, Stage 2 YAML generator).
+  - `support_report.py` & `diagnostics.py` — 400-line ring buffer + strict `Redactor` for privacy-scrubbed "Copy report for GitHub" (also exposed via `poobots/support_report` WS and card Settings menu).
+  - `hub.py`, `config_flow.py`, `websocket_api.py`, `__init__.py`, `entity.py`, `sensor.py`, `binary_sensor.py`, `button.py`, `switch.py`, `select.py`, `number.py`.
+- `www/poobot-card.js`, `dist/poobot-card.js`, & `custom_components/poobots/www/poobot-card.js` — Zero-dependency ES module Lovelace card (`custom:poobot-card`, currently `v0.3.0`). **Always keep all three copies byte-identical.**
+- `esphome/` — Clean public Stage 1 (`lr4_stage1` `/info`, `/flash.bin`, `/boot-stock`) and Stage 2 (`poobot-base.yaml`, `poobot-ble-proxy.yaml`, `poobot-improv.yaml`) packages.
+- `tests/` — Pytest suite covering cert/ACME, mTLS MQTT broker, BLE Protocomm, all 6 Option B anti-brick guards, support-report redaction, and HA integration imports. Run with `/data/home/.cache/therafree-venv/bin/pytest -v tests/`.
+- `hacs.json` — HACS / HA Marketplace **Integration** manifest (auto-registers bundled `poobot-card.js`).
 - `docs/wireless-ota-re.md` — Zero-disassembly wireless OTA migration from stock `ESP 1.4.4` → `esphome-litter-robot`, verified 8 MiB stock flash backup procedure, Wi-Fi hardening, and active 3-slot BLE proxy benchmarks (`11 h+` soak, `0` Wi-Fi drops, `102 KB` free heap).
 - `docs/stm32h563-re.md` — Strictly read-only AN3155 dump & 100% disassembly of the `LR4S` `STM32H563` mainboard MCU (83 read / 26 write UART registers, ADC scaling, I2C1 `3× VL53L0X` curtain ToF sensors, 5-segment LED arch driver, unclamped DFI drawer math, verified 128.2 s live cycle kinematics, and zero-solder USB-A `WasteSense` path).
 - `docs/protocol.md` — BLE onboarding, local TLS MQTT (`whiskerless`), and UART register summary.

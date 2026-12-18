@@ -8,7 +8,7 @@ Technical reference compiled from [`SisyphusMD/whiskerless`](https://github.com/
 
 During pairing mode (hold **Connect** ~3s until light blinks yellow):
 
-- **GATT Service UUID:** `021a9004-0382-4aea-bff4-6b3f1c5adfb4` (matched by service UUID rather than intermittent advertised name)
+- **GATT Service UUID:** `b7ee1c20-dcfd-4208-8813-14845cac5212` (matched by service UUID rather than intermittent advertised name `LitterRobot4`)
 - **Characteristic Resolution:** Each Protocomm endpoint is exposed as a GATT characteristic identified by its `0x2901` User Description descriptor (`request` = GATT write, `response` = GATT read-back on the same characteristic).
 - **Required Endpoints:**
   - `prov-scan` (Wi-Fi AP scan from the robot's own 2.4 GHz radio)
@@ -103,7 +103,7 @@ Incremental updates and Read responses omit `TT` (`8` chars: `0xRRVVVV`), e.g. `
 
 Verified live against a `LR4S*` unit running `ESP 1.4.4` (`PIC` mainboard) + `SisyphusMD/whiskerless` `v0.2.0-rc.78`:
 
-- [x] **BLE Proxy Provisioning (`MTU=500`):** `scripts/provision_via_proxy.py` completed Wi-Fi credential transfer, custom `prod/LR4/<SERIAL>` topic write, CA + device cert/key staging, and `APPLY + REBOOT` cleanly over an ESPHome Bluetooth Proxy (`BEAST_PROXY` → local Wi-Fi).
+- [x] **BLE Proxy Provisioning (`MTU=500`):** `scripts/provision_via_proxy.py` completed Wi-Fi credential transfer, custom `prod/LR4/<SERIAL>` topic write, CA + device cert/key staging, and `APPLY + REBOOT` cleanly over an ESPHome Bluetooth Proxy (`BLE_PROXY` → local Wi-Fi).
 - [x] **Broker mTLS (`:8883`):** `core_mosquitto` logged `<SERIAL>` connecting cleanly over **`TLSv1.2` mTLS** on `:8883` and publishing live state + activity frames. *(Unauthenticated clients on `:8883` fail TLS handshake.)*
 - [x] **Initial State Query (`0x02A00000` / `button.<PREFIX>_refresh`):** Returned matching `ESP: 1.4.4 / PIC: ...` versions plus live `status: ready`, `waste_drawer_level`, `litter_level`, `clean_cycle_count`, `wi_fi_signal` (`-49` to `-51 dBm`), and `litter_reference`.
 - [x] **Whiskerless Control & Sensor Entities:** Confirmed exact entity naming on `whiskerless` `v0.2.0-rc.78`: `select.<PREFIX>_night_light`, `number.<PREFIX>_night_light_brightness`, `number.<PREFIX>_clean_cycle_wait_time`, `button.<PREFIX>_clean_cycle`, `button.<PREFIX>_reset`, `button.<PREFIX>_empty_cycle`, `button.<PREFIX>_refresh`, `lock.<PREFIX>_control_lock`, `switch.<PREFIX>_sleep_mode`, `switch.<PREFIX>_hopper`, `sensor.<PREFIX>_hopper_level`.

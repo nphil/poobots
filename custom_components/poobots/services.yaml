@@ -1,0 +1,23 @@
+refresh_state:
+  name: Refresh telemetry
+  description: Request an immediate state, version, and Wi-Fi RSSI refresh from paired Litter-Robot 4 units.
+  fields:
+    serial:
+      name: Serial
+      description: Optional specific robot serial (omit to refresh all connected robots).
+      selector:
+        text:
+
+renew_certificate:
+  name: Renew certificate
+  description: Force an immediate renewal of the Amazon Root CA 1 hub certificate and reload the local MQTT broker TLS context.
+
+generate_support_report:
+  name: Generate support report
+  description: Build a privacy-redacted Markdown diagnostic report (versions, checkpoints, and recent logs) ready to paste into a GitHub issue.
+  fields:
+    note:
+      name: Note
+      description: Optional short description of the problem to include at the top of the report.
+      selector:
+        text:

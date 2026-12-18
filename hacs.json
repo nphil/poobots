@@ -1,5 +1,5 @@
 {
-  "name": "Poobots Card",
-  "filename": "poobot-card.js",
+  "name": "Poobots (Litter-Robot 4)",
+  "homeassistant": "2026.8.0",
   "render_readme": true
 }

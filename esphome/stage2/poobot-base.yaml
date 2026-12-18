@@ -1,0 +1,425 @@
+# Poobots Stage 2 Base Package — Hardened LR4S ESPHome + Full STM32H563 Telemetry
+#
+# Clean, reusable ESPHome package with zero baked-in secrets.
+#
+# Usage A — Personal ESPHome Builder config (with secrets.yaml):
+#
+#   substitutions:
+#     name: poobot
+#     friendly_name: Poobot
+#
+#   packages:
+#     base: !include poobot-base.yaml
+#     # Optional active 3-slot Bluetooth Proxy add-on:
+#     # ble_proxy: !include poobot-ble-proxy.yaml
+#
+#   api:
+#     encryption:
+#       key: !secret api_key
+#
+#   ota:
+#     - platform: esphome
+#       password: !secret ota_password
+#
+#   wifi:
+#     ssid: !secret wifi_ssid
+#     password: !secret wifi_password
+#     ap:
+#       password: !secret ap_password
+#
+# Usage B — Generic Improv BLE + Captive Portal image (no secrets.yaml needed):
+#   Compile `poobot-improv.yaml`, which imports this base package directly.
+
+substitutions:
+  name: poobot
+  friendly_name: Poobot
+
+packages:
+  lr4_upstream:
+    url: https://codeberg.org/Joseph-DiGiovanni/esphome-litter-robot.git
+    ref: LR4/2026.11.0
+    files:
+      - packages/litter-robot4/default.yaml
+      - packages/cat-tracker/weight-detection.yaml
+    refresh: 7d
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  name_add_mac_suffix: false
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          using Reg = esphome::litter_robot4::Register;
+          id(my_litter_robot4)->add_on_register_update_callback([](Reg reg, uint16_t val) {
+            uint8_t r = static_cast<uint8_t>(reg);
+            switch (r) {
+              case 0x04: id(scale_ready).publish_state(val != 0); break;
+              case 0x36: id(pinch_status).publish_state(val); break;
+              case 0x38: id(usb_port_power).publish_state(val != 0); break;
+              case 0x39: id(usb_port_fault).publish_state(val != 0); break;
+              case 0x42: id(waste_drawer_cycles).publish_state(val); break;
+              case 0x45: id(cycles_since_full).publish_state(val); break;
+              case 0x48: id(drawer_zone_right).publish_state(val); break;
+              case 0x49: id(drawer_zone_center).publish_state(val); break;
+              case 0x4A: id(drawer_zone_left).publish_state(val); break;
+              case 0x4C: id(dirty_laser_flag).publish_state(val != 0); break;
+              case 0x4D: id(motor_retract_fault).publish_state(val); break;
+              case 0x4E:
+                if (!id(cycle_phase).has_state() || id(cycle_phase).state != val)
+                  id(cycle_phase).publish_state(val);
+                break;
+              case 0x4F:
+                if (!id(cycle_sub_status).has_state() || id(cycle_sub_status).state != val)
+                  id(cycle_sub_status).publish_state(val);
+                break;
+              case 0x50: id(system_power_raw).publish_state(val / 10.0f); break;
+              case 0x51: id(ambient_light_raw).publish_state(val); break;
+              case 0x52: id(bonnet_sensor_raw).publish_state(val); break;
+              case 0x53: id(hall_sensor_raw).publish_state(val); break;
+              case 0x54: id(globe_motor_amps_raw).publish_state(val); break;
+              case 0x55: id(hopper_motor_amps_raw).publish_state(val); break;
+              case 0x56: id(drawer_sensor_raw).publish_state(val); break;
+              case 0x57: id(live_scale_raw).publish_state(static_cast<int16_t>(val) / 10.0f); break;
+              case 0x58: id(tof_curtain_left).publish_state(val); break;
+              case 0x59: id(tof_curtain_center).publish_state(val); break;
+              case 0x5A: id(tof_curtain_right).publish_state(val); break;
+              case 0x7F:
+                if (id(hw_probe_idx) >= 0 && id(hw_probe_idx) < 4) id(mb_ver)[id(hw_probe_idx)] = val;
+                break;
+              case 0x84: id(ambient_light_raw).publish_state(val); break;
+              case 0x8B: id(tof_curtain_left).publish_state(val); break;
+              case 0x8C: id(tof_curtain_center).publish_state(val); break;
+              case 0x8D: id(tof_curtain_right).publish_state(val); break;
+              default: break;
+            }
+          });
+      - delay: 5s
+      - script.execute: poll_hw_ids
+
+logger:
+  level: INFO
+
+api:
+  reboot_timeout: 15min
+
+ota:
+  - platform: esphome
+
+wifi:
+  power_save_mode: none
+  fast_connect: false
+  enable_rrm: true
+  enable_btm: true
+  reboot_timeout: 15min
+  ap:
+    ssid: "${name}-fallback"
+
+globals:
+  - id: hw_probe_idx
+    type: int
+    restore_value: no
+    initial_value: '-1'
+  - id: mb_ver
+    type: uint16_t[4]
+    restore_value: no
+
+script:
+  - id: poll_hw_ids
+    mode: single
+    then:
+      - lambda: |-
+          using Reg = esphome::litter_robot4::Register;
+          id(hw_probe_idx) = 0;
+          id(my_litter_robot4)->queue_register_read(static_cast<Reg>(0x7F), 0);
+      - delay: 200ms
+      - lambda: |-
+          using Reg = esphome::litter_robot4::Register;
+          id(hw_probe_idx) = 1;
+          id(my_litter_robot4)->queue_register_read(static_cast<Reg>(0x7F), 1);
+      - delay: 200ms
+      - lambda: |-
+          using Reg = esphome::litter_robot4::Register;
+          id(hw_probe_idx) = 2;
+          id(my_litter_robot4)->queue_register_read(static_cast<Reg>(0x7F), 2);
+      - delay: 200ms
+      - lambda: |-
+          using Reg = esphome::litter_robot4::Register;
+          id(hw_probe_idx) = 3;
+          id(my_litter_robot4)->queue_register_read(static_cast<Reg>(0x7F), 3);
+      - delay: 200ms
+      - lambda: |-
+          id(hw_probe_idx) = -1;
+          char buf[48];
+          snprintf(buf, sizeof(buf), "STM32H563 fw=%u.%u.%u.%u",
+                   id(mb_ver)[0], id(mb_ver)[1], id(mb_ver)[2], id(mb_ver)[3]);
+          id(mainboard_mcu_info).publish_state(buf);
+
+interval:
+  - interval: 30s
+    then:
+      - lambda: |-
+          using Reg = esphome::litter_robot4::Register;
+          static const uint8_t REGS[] = {
+            0x04, 0x36, 0x38, 0x39, 0x42, 0x45, 0x48, 0x49, 0x4A, 0x4C, 0x4D,
+            0x4E, 0x4F,
+            0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A
+          };
+          for (uint8_t r : REGS) {
+            id(my_litter_robot4)->queue_register_read(static_cast<Reg>(r));
+          }
+  # Idle-safe 1 Hz polling: only queries live motion & current registers during
+  # an active clean/empty cycle or LitterHopper dispense.
+  - interval: 1s
+    then:
+      - lambda: |-
+          using Reg = esphome::litter_robot4::Register;
+          bool active_cycle = (id(cycle_phase).has_state() && id(cycle_phase).state > 1) ||
+                              (id(cycle_sub_status).has_state() && id(cycle_sub_status).state > 1);
+          bool active_hopper = id(hopper_status).has_state() && id(hopper_status).state == "Dispensing";
+          if (active_cycle || active_hopper) {
+            static const uint8_t FAST_REGS[] = { 0x4E, 0x4F, 0x53, 0x54, 0x55 };
+            for (uint8_t r : FAST_REGS) {
+              id(my_litter_robot4)->queue_register_read(static_cast<Reg>(r));
+            }
+          }
+
+switch:
+  - platform: template
+    id: usb_port_power
+    name: "USB Port Power"
+    icon: "mdi:usb-port"
+    entity_category: config
+    optimistic: false
+    turn_on_action:
+      - lambda: |-
+          id(my_litter_robot4)->queue_register_write(static_cast<esphome::litter_robot4::Register>(0x38), 1);
+    turn_off_action:
+      - lambda: |-
+          id(my_litter_robot4)->queue_register_write(static_cast<esphome::litter_robot4::Register>(0x38), 0);
+
+binary_sensor:
+  - platform: template
+    id: scale_ready
+    name: "Scale Ready"
+    icon: "mdi:scale-balance"
+    entity_category: diagnostic
+  - platform: template
+    id: usb_port_fault
+    name: "USB Port Fault"
+    device_class: problem
+    icon: "mdi:usb-port"
+    entity_category: diagnostic
+  - platform: template
+    id: dirty_laser_flag
+    name: "Laser Dirty"
+    device_class: problem
+    icon: "mdi:laser-pointer"
+    entity_category: diagnostic
+
+sensor:
+  - platform: wifi_signal
+    name: "Wi-Fi Signal"
+    update_interval: 30s
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 60s
+  - platform: litter_robot4
+    type: litter_level_distance
+    name: "Litter Level Distance"
+    entity_category: diagnostic
+  - platform: litter_robot4
+    type: calibrated_litter_distance
+    name: "Calibrated Litter Distance"
+    entity_category: diagnostic
+  - platform: template
+    id: tof_curtain_left
+    name: "Curtain ToF Left"
+    unit_of_measurement: "mm"
+    device_class: distance
+    state_class: measurement
+    accuracy_decimals: 0
+    entity_category: diagnostic
+  - platform: template
+    id: tof_curtain_center
+    name: "Curtain ToF Center"
+    unit_of_measurement: "mm"
+    device_class: distance
+    state_class: measurement
+    accuracy_decimals: 0
+    entity_category: diagnostic
+  - platform: template
+    id: tof_curtain_right
+    name: "Curtain ToF Right"
+    unit_of_measurement: "mm"
+    device_class: distance
+    state_class: measurement
+    accuracy_decimals: 0
+    entity_category: diagnostic
+  - platform: template
+    id: drawer_zone_left
+    name: "Drawer Zone Left"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    entity_category: diagnostic
+  - platform: template
+    id: drawer_zone_center
+    name: "Drawer Zone Center"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    entity_category: diagnostic
+  - platform: template
+    id: drawer_zone_right
+    name: "Drawer Zone Right"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    entity_category: diagnostic
+  - platform: template
+    id: ambient_light_raw
+    name: "Ambient Light"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    state_class: measurement
+    icon: "mdi:brightness-6"
+    entity_category: diagnostic
+  - platform: template
+    id: live_scale_raw
+    name: "Live Scale Weight"
+    unit_of_measurement: "lb"
+    device_class: weight
+    accuracy_decimals: 1
+    state_class: measurement
+    icon: "mdi:scale"
+    entity_category: diagnostic
+  - platform: template
+    id: globe_motor_amps_raw
+    name: "Globe Motor Current"
+    unit_of_measurement: "mA"
+    device_class: current
+    accuracy_decimals: 0
+    state_class: measurement
+    icon: "mdi:current-dc"
+    entity_category: diagnostic
+  - platform: template
+    id: hopper_motor_amps_raw
+    name: "Hopper Motor Current"
+    unit_of_measurement: "mA"
+    device_class: current
+    accuracy_decimals: 0
+    state_class: measurement
+    icon: "mdi:current-dc"
+    entity_category: diagnostic
+  - platform: template
+    id: system_power_raw
+    name: "Supply Voltage"
+    unit_of_measurement: "V"
+    device_class: voltage
+    accuracy_decimals: 1
+    state_class: measurement
+    icon: "mdi:flash"
+    entity_category: diagnostic
+  - platform: template
+    id: hall_sensor_raw
+    name: "Hall Sensor"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    state_class: measurement
+    icon: "mdi:magnet"
+    entity_category: diagnostic
+  - platform: template
+    id: bonnet_sensor_raw
+    name: "Bonnet Sensor Raw"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    state_class: measurement
+    entity_category: diagnostic
+  - platform: template
+    id: drawer_sensor_raw
+    name: "Drawer Sensor Raw"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    state_class: measurement
+    entity_category: diagnostic
+  - platform: template
+    id: waste_drawer_cycles
+    name: "Waste Drawer Cycles"
+    accuracy_decimals: 0
+    state_class: total_increasing
+    icon: "mdi:counter"
+    entity_category: diagnostic
+  - platform: template
+    id: cycles_since_full
+    name: "Cycles Since Drawer Full"
+    accuracy_decimals: 0
+    state_class: measurement
+    icon: "mdi:alert-circle-outline"
+    entity_category: diagnostic
+  - platform: template
+    id: pinch_status
+    name: "Pinch Sensor Status"
+    accuracy_decimals: 0
+    icon: "mdi:hand-back-left-off"
+    entity_category: diagnostic
+  - platform: template
+    id: motor_retract_fault
+    name: "Motor Retract Fault"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+  - platform: template
+    id: cycle_phase
+    name: "Cycle Phase"
+    accuracy_decimals: 0
+    icon: "mdi:rotate-right"
+    entity_category: diagnostic
+  - platform: template
+    id: cycle_sub_status
+    name: "Cycle Sub-Status"
+    accuracy_decimals: 0
+    icon: "mdi:state-machine"
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+    ssid:
+      name: "Connected SSID"
+    bssid:
+      name: "Connected BSSID"
+    mac_address:
+      name: "MAC Address"
+  - platform: template
+    id: mainboard_mcu_info
+    name: "Mainboard MCU Info"
+    icon: "mdi:chip"
+    entity_category: diagnostic
+
+button:
+  - platform: template
+    name: "Tare Scale"
+    icon: "mdi:scale-balance"
+    entity_category: config
+    on_press:
+      - lambda: |-
+          id(my_litter_robot4)->queue_register_write(static_cast<esphome::litter_robot4::Register>(0x03), 1);
+  - platform: template
+    name: "Dispense Litter (3s)"
+    icon: "mdi:tray-plus"
+    entity_category: config
+    on_press:
+      - lambda: |-
+          id(my_litter_robot4)->queue_register_write(static_cast<esphome::litter_robot4::Register>(0x0C), 0x0103);
+  - platform: restart
+    name: "Restart ESP32"
+  - platform: safe_mode
+    name: "Restart (Safe Mode)"
+  - platform: template
+    name: "Refresh Hardware Info"
+    icon: "mdi:chip"
+    entity_category: diagnostic
+    on_press:
+      - script.execute: poll_hw_ids

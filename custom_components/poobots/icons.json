@@ -1,0 +1,7 @@
+{
+  "services": {
+    "refresh_state": "mdi:refresh",
+    "renew_certificate": "mdi:certificate-outline",
+    "generate_support_report": "mdi:bug-outline"
+  }
+}
