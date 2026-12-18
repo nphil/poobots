@@ -160,7 +160,7 @@ wifi:
      - **Static DRAM:** `61.4%` (`76,492 / 124,580 B`)
      - **Live Free Heap:** **`103.2 KB`** (`103,244 B`) — **Largest Contiguous Block:** **`77.8 KB`** (`77,824 B`)
      - **Steady-State Loop Time:** **`20 ms`**
-     - **Wi-Fi Coexistence:** ESP-IDF automatically enables `software_coexistence: true` while accepting `wifi: power_save_mode: none`; live RSSI held steady at `-56` to `-58 dBm` with **0 Wi-Fi disconnects**, registered in Home Assistant as `connectable: true` with `3/3` active slots free and 13 nearby BLE devices won immediately.
+     - **Wi-Fi Coexistence & 11-Hour Sustained Soak:** ESP-IDF automatically enables `software_coexistence: true` while accepting `wifi: power_save_mode: none`. Verified over **`10.98 h` (`39,543 s`)** of continuous uptime with active 3-slot BLE proxy + real cat visits & clean cycles: **`0` Wi-Fi disconnects**, RSSI `-53` to `-62 dBm`, steady-state Free Heap **`102.2 KB`** (`102,156 B`, zero memory leak vs. `101.3 KB` at boot), Largest Block **`73.7 KB`**, Loop Time **`20 ms`**, registered in Home Assistant as `connectable: true` (`3/3` active slots).
    - Include a 25-second `api.on_client_disconnected` → `ble.disable` / `2s` / `ble.enable` guard so Home Assistant restarts cannot leave orphaned active BLE links wedged in the controller.
    - *Bootloader note:* Wireless OTA intentionally leaves the factory ESP32 bootloader at `0x1000` untouched, so ESPHome logs an informational warning that flashing once over USB would update the bootloader to unlock `SRAM1 as IRAM (+40KB)` and IDF rollback. With `103 KB` free heap already measured live, USB bootloader flashing is optional.
 
