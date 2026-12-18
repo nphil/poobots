@@ -22,7 +22,7 @@ Run a `git grep` check before every commit and push. Keep live device configs, s
   - `support_report.py` & `diagnostics.py` — 400-line ring buffer + strict `Redactor` for privacy-scrubbed "Copy report for GitHub" (also exposed via `poobots/support_report` WS and card Settings menu).
   - `hub.py`, `config_flow.py`, `websocket_api.py`, `__init__.py`, `entity.py`, `sensor.py`, `binary_sensor.py`, `button.py`, `switch.py`, `select.py`, `number.py`.
 - `www/poobot-card.js`, `dist/poobot-card.js`, & `custom_components/poobots/www/poobot-card.js` — Zero-dependency ES module Lovelace card (`custom:poobot-card`, currently `v0.3.0`). **Always keep all three copies byte-identical.**
-- `esphome/` — Clean public Stage 1 (`lr4_stage1` `/info`, `/flash.bin`, `/boot-stock`) and Stage 2 (`poobot-base.yaml`, `poobot-ble-proxy.yaml`, `poobot-improv.yaml`) packages.
+- `esphome/` — Clean public Stage 1 (`poobot-stage1.yaml`, zero-secret `poobot-stage1-improv.yaml` with hardware-RNG per-boot backup token, `lr4_stage1` `/info`, `/flash.bin`, `/boot-stock`) and Stage 2 (`poobot-base.yaml`, `poobot-ble-proxy.yaml`, `poobot-improv.yaml`) packages.
 - `tests/` — Pytest suite covering cert/ACME, mTLS MQTT broker, BLE Protocomm, all 6 Option B anti-brick guards, support-report redaction, and HA integration imports. Run with `/data/home/.cache/therafree-venv/bin/pytest -v tests/`.
 - `hacs.json` — HACS / HA Marketplace **Integration** manifest (auto-registers bundled `poobot-card.js`).
 - `docs/wireless-ota-re.md` — Zero-disassembly wireless OTA migration from stock `ESP 1.4.4` → `esphome-litter-robot`, verified 8 MiB stock flash backup procedure, Wi-Fi hardening, and active 3-slot BLE proxy benchmarks (`11 h+` soak, `0` Wi-Fi drops, `102 KB` free heap).
