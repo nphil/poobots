@@ -12,7 +12,7 @@
  * Bubble Card popup integration, and a built-in hardware controls dialog.
  */
 
-const CARD_VERSION = "0.3.0";
+const CARD_VERSION = "0.3.1";
 
 const ROLE_CANDIDATES = {
   whiskerless: {

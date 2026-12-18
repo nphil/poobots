@@ -17,8 +17,10 @@ from homeassistant.helpers.storage import Store
 
 from .certs import PoobotsCertStore
 from .const import (
+    CERT_MODE_ESPHOME_ONLY,
     CHECKPOINT_MQTT_CONNECTED,
     CONF_BROKER_HOST,
+    CONF_CERT_MODE,
     CONF_MQTT_PORT,
     CONF_OTA_HTTPS_PORT,
     DEFAULT_MQTT_PORT,
@@ -65,7 +67,13 @@ class PoobotsHub:
         self._unsub_broker_cp: Any = None
 
     @property
+    def is_esphome_only(self) -> bool:
+        return str(self.entry.data.get(CONF_CERT_MODE, "")) == CERT_MODE_ESPHOME_ONLY
+
+    @property
     def broker_host(self) -> str:
+        if self.is_esphome_only:
+            return ""
         status = self.cert_store.get_status()
         if status.hostname:
             return status.hostname
@@ -73,8 +81,14 @@ class PoobotsHub:
 
     async def async_start(self) -> None:
         """Load cert store + checkpoints and start the local mTLS MQTT broker."""
-        await self.cert_store.async_load()
         await self.checkpoints.async_load()
+        if self.is_esphome_only:
+            _LOGGER.info(
+                "Poobots started in ESPHome-only mode (card & support reports active; local MQTT broker disabled)"
+            )
+            return
+
+        await self.cert_store.async_load()
 
         # Seed previously known robots from checkpoints so entities restore smoothly
         for serial, cp in self.checkpoints.all().items():
@@ -132,6 +146,8 @@ class PoobotsHub:
 
     async def async_renew_cert_now(self) -> bool:
         """Force an immediate certificate renewal and reload broker TLS if updated."""
+        if self.is_esphome_only:
+            return False
         session = async_get_clientsession(self.hass)
         renewed = await self.cert_store.async_renew_if_needed(session, force=True)
         if renewed:

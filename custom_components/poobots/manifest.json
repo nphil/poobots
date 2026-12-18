@@ -10,7 +10,7 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/nphil/poobots/issues",
   "requirements": [],
-  "version": "0.3.0",
+  "version": "0.3.1",
   "bluetooth": [
     {
       "service_uuid": "b7ee1c20-dcfd-4208-8813-14845cac5212"

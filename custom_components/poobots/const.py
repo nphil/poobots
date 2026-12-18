@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "poobots"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 ISSUES_URL = "https://github.com/nphil/poobots/issues"
 REPO_URL = "https://github.com/nphil/poobots"
 
@@ -16,6 +16,7 @@ CARD_RESOURCE_URL = f"{CARD_STATIC_URL_PATH}/{CARD_FILENAME}?v={VERSION}"
 CERT_MODE_RELAY = "relay"
 CERT_MODE_AWS_ACME = "aws_acme"
 CERT_MODE_MANUAL = "manual"
+CERT_MODE_ESPHOME_ONLY = "esphome_only"
 DEFAULT_RELAY_URL = "https://poobots.15ch.uk"
 DEFAULT_CERT_RENEW_BEFORE_DAYS = 15
 

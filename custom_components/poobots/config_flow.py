@@ -34,6 +34,7 @@ from .ble_provisioning import (
 from .certs import PoobotsCertStore
 from .const import (
     CERT_MODE_AWS_ACME,
+    CERT_MODE_ESPHOME_ONLY,
     CERT_MODE_MANUAL,
     CERT_MODE_RELAY,
     CHECKPOINT_BACKUP_VERIFIED,
@@ -109,6 +110,19 @@ class PoobotsConfigFlow(ConfigFlow, domain=DOMAIN):
             self._cert_mode = str(user_input[CONF_CERT_MODE])
             self._mqtt_port = int(user_input[CONF_MQTT_PORT])
             self._ota_https_port = int(user_input[CONF_OTA_HTTPS_PORT])
+            if self._cert_mode == CERT_MODE_ESPHOME_ONLY:
+                await self.async_set_unique_id(DOMAIN)
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title="Poobots (ESPHome Card & Tools)",
+                    data={
+                        CONF_CERT_MODE: CERT_MODE_ESPHOME_ONLY,
+                        CONF_BROKER_HOST: "",
+                        CONF_MQTT_PORT: self._mqtt_port,
+                        CONF_OTA_HTTPS_PORT: self._ota_https_port,
+                        CHECKPOINT_HUB_READY: True,
+                    },
+                )
             if self._cert_mode == CERT_MODE_RELAY:
                 return await self.async_step_relay()
             if self._cert_mode == CERT_MODE_AWS_ACME:
@@ -131,6 +145,10 @@ class PoobotsConfigFlow(ConfigFlow, domain=DOMAIN):
                             SelectOptionDict(
                                 value=CERT_MODE_MANUAL,
                                 label="Your Own Domain — Bring Your Own Certificate",
+                            ),
+                            SelectOptionDict(
+                                value=CERT_MODE_ESPHOME_ONLY,
+                                label="ESPHome Only — Auto-register Poobot Card & Support Reports (no local MQTT broker)",
                             ),
                         ],
                         mode=SelectSelectorMode.LIST,
