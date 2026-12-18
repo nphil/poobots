@@ -14,6 +14,7 @@ whiskerless-env/
 .env.*
 
 # Python & Node build/runtime artifacts
+.esphome/
 __pycache__/
 *.py[cod]
 *.egg-info/

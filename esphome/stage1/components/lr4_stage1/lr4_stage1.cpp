@@ -15,6 +15,7 @@
 #include "esp_heap_caps.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -240,6 +241,25 @@ static esp_err_t handle_boot_stock(httpd_req_t *req) {
   return ESP_OK;
 }
 
+void Lr4Stage1Component::ensure_token_() {
+  if (token_.size() >= 16) return;
+  uint8_t raw[16];
+  esp_fill_random(raw, sizeof(raw));
+  char hex[33];
+  for (size_t i = 0; i < sizeof(raw); i++) {
+    snprintf(hex + (i * 2), 3, "%02x", raw[i]);
+  }
+  hex[32] = '\0';
+  token_.assign(hex, 32);
+}
+
+void Lr4Stage1Component::setup() {
+  ensure_token_();
+  if (token_sensor_ != nullptr) {
+    token_sensor_->publish_state(token_);
+  }
+}
+
 void Lr4Stage1Component::loop() {
   if (started_) return;
   if (wifi::global_wifi_component != nullptr && wifi::global_wifi_component->is_connected()) {
@@ -248,6 +268,10 @@ void Lr4Stage1Component::loop() {
 }
 
 void Lr4Stage1Component::start_server_() {
+  ensure_token_();
+  if (token_sensor_ != nullptr) {
+    token_sensor_->publish_state(token_);
+  }
   httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
   cfg.server_port = port_;
   cfg.ctrl_port = 32769;

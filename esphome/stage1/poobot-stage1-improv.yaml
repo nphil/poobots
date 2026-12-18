@@ -1,0 +1,57 @@
+# Poobots Stage 1 Generic Improv Firmware — Zero-Secret Pre-Built Backup Bridge
+#
+# Intended for GitHub Releases: contains ZERO hardcoded Wi-Fi credentials or tokens.
+# On boot, lr4_stage1 generates a unique 32-hex per-boot random backup token using
+# the ESP32 hardware TRNG and publishes it to the "Backup Token" diagnostic entity
+# over Home Assistant's ESPHome API.
+#
+# Users without ESPHome Builder can:
+#   1. Flash poobot-stage1-improv.bin via the Poobots Option B wizard (SHA-256 verified)
+#   2. Provision Wi-Fi via Bluetooth Improv (HA app / browser) or AP "Poobot Stage 1 Setup"
+#   3. Adopt the device in HA, copy "Backup Token", and run the mandatory 8 MiB backup
+#   4. Upgrade to Stage 2 (poobot-improv.bin or personal ESPHome YAML), or POST /boot-stock
+
+esphome:
+  name: poobot-stage1
+  friendly_name: Poobot Stage 1
+  name_add_mac_suffix: true
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    advanced:
+      include_builtin_idf_components:
+        - esp_http_server
+    sdkconfig_options:
+      CONFIG_HTTPD_MAX_URI_LEN: "256"
+
+logger:
+  level: INFO
+
+api:
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+
+wifi:
+  reboot_timeout: 0s
+  ap:
+    ssid: "Poobot Stage 1 Setup"
+
+captive_portal:
+
+esp32_improv:
+  authorizer: none
+
+external_components:
+  - source:
+      type: local
+      path: components
+
+lr4_stage1:
+  port: 8099
+  token_sensor:
+    name: "Backup Token"
+    entity_category: diagnostic
