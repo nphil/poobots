@@ -12,7 +12,7 @@
  * Bubble Card popup integration, and a built-in hardware controls dialog.
  */
 
-const CARD_VERSION = "0.3.1";
+const CARD_VERSION = "0.3.2";
 
 const ROLE_CANDIDATES = {
   whiskerless: {
@@ -91,6 +91,7 @@ const ROLE_CANDIDATES = {
     usbPortPower: [["switch", "usb_port_power"]],
     tareScale: [["button", "tare_scale"]],
     dispenseLitter: [["button", "dispense_litter_3s"], ["button", "dispense_litter"]],
+    firmwareUpdate: [["update", "firmware"], ["update", "poobot_firmware"]],
   },
   litterrobot: {
     status: [["sensor", "status_code"]],
@@ -1356,6 +1357,25 @@ class PoobotCard extends HTMLElement {
     }
   }
 
+  _triggerFirmwareUpdate() {
+    const fwUpd = this._state("firmwareUpdate");
+    if (!fwUpd || !this._hass) return;
+    const stageState = this._els?.stage?.dataset?.state || "ready";
+    if (["cleaning", "empty", "cat_detected", "bonnet_removed"].includes(stageState)) {
+      window.alert(
+        "Poobot is currently active or a cat is inside. Wait until Poobot is idle (Ready) before installing a firmware update."
+      );
+      return;
+    }
+    const inst = fwUpd.attributes?.installed_version || "current";
+    const latest = fwUpd.attributes?.latest_version || "latest";
+    if (!window.confirm(`Install ESPHome firmware update (${inst} → ${latest}) on Poobot over Wi-Fi?`)) {
+      return;
+    }
+    this._hass.callService("update", "install", { entity_id: fwUpd.entity_id });
+    if (this._els?.dialog?.open) this._els.dialog.close();
+  }
+
   _triggerReset() {
     if (!this._map?.reset || !this._hass) return;
     this._flashAction("reset", "Sending…", "Reset");
@@ -1533,6 +1553,35 @@ class PoobotCard extends HTMLElement {
       if (this._state("tareScale")) {
         addButton(gHw, "Tare scale", "tareScale");
       }
+    }
+
+    const fwUpd = this._state("firmwareUpdate");
+    if (fwUpd) {
+      const gFw = addGroup("ESPHome firmware");
+      const inst = fwUpd.attributes?.installed_version || "unknown";
+      const latest = fwUpd.attributes?.latest_version || inst;
+      const inProg = Boolean(fwUpd.attributes?.in_progress);
+      const hasUpd = fwUpd.state === "on";
+      const row = document.createElement("div");
+      row.className = "pb-row";
+      row.innerHTML = `<span>${
+        hasUpd
+          ? `Update available (${escapeHtml(inst)} → ${escapeHtml(latest)})`
+          : `Up to date (${escapeHtml(inst)})`
+      }</span>`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pb-ctrl";
+      btn.style.cursor = hasUpd && !inProg ? "pointer" : "default";
+      btn.disabled = !hasUpd || inProg;
+      btn.textContent = inProg ? "Updating…" : hasUpd ? "Update" : "Current";
+      if (hasUpd && !inProg) {
+        btn.style.background = "var(--pb-blue)";
+        btn.style.color = "#042f2e";
+        btn.addEventListener("click", () => this._triggerFirmwareUpdate());
+      }
+      row.appendChild(btn);
+      gFw.appendChild(row);
     }
 
     if (typeof this._hass?.callWS === "function") {
@@ -1996,6 +2045,16 @@ class PoobotCard extends HTMLElement {
     const wsVerdict = this._state("wastesenseVerdict")?.state;
     if (wsVerdict && !["unknown", "unavailable", "none"].includes(wsVerdict.toLowerCase())) {
       chipItems.push({ text: `WasteSense: ${wsVerdict}`, tone: "blue" });
+    }
+    const fwUpd = this._state("firmwareUpdate");
+    if (fwUpd && (fwUpd.state === "on" || fwUpd.attributes?.in_progress)) {
+      const inProg = Boolean(fwUpd.attributes?.in_progress);
+      const latest = fwUpd.attributes?.latest_version || "";
+      chipItems.push({
+        text: inProg ? "Updating firmware…" : latest ? `Update ${latest}` : "Firmware update",
+        tone: "blue",
+        onClick: inProg ? () => this._fireMoreInfo(fwUpd.entity_id) : () => this._triggerFirmwareUpdate(),
+      });
     }
     if (this._state("filterDue")?.state === "on") {
       chipItems.push({ text: "Filter due", tone: "amber" });

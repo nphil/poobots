@@ -16,11 +16,32 @@ esphome:
   name: ${name}
   friendly_name: ${friendly_name}
   name_add_mac_suffix: true
+  project:
+    name: "nphil.poobots"
+    version: "0.3.2"
+
+esp32:
+  framework:
+    type: esp-idf
+    advanced:
+      use_full_certificate_bundle: true
 
 esp32_improv:
   authorizer: none
 
 captive_portal:
+
+http_request:
+  verify_ssl: true
+
+ota:
+  - platform: http_request
+
+update:
+  - platform: http_request
+    name: "Firmware"
+    source: "https://github.com/nphil/poobots/releases/latest/download/poobot-improv-manifest.json"
+    update_interval: 6h
 
 wifi:
   ap:
