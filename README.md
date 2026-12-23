@@ -90,5 +90,6 @@ No Whisker firmware, keys or telemetry are in this repository.
 ## Credits & License
 
 - **MIT License** — see [`LICENSE`](LICENSE).
+- The built card contains [Lit](https://lit.dev) (BSD-3-Clause, Google LLC) and [`lucent-ha`](https://github.com/nphil/lucent-ha) (MIT, with parts derived from Music Assistant under Apache-2.0, see its [notices](https://github.com/nphil/lucent-ha/blob/main/THIRD_PARTY_NOTICES.md)).
 - Core protocol reverse engineering, PKI tooling, BLE Protocomm library, and Home Assistant integration by [`SisyphusMD/whiskerless`](https://github.com/SisyphusMD/whiskerless) (MIT License, Copyright (c) 2026 Cody Bryant).
 - Custom ESPHome LR4 firmware schema & entity conventions aligned with Joseph DiGiovanni's `esphome-litter-robot` ([Codeberg](https://codeberg.org/Joseph-DiGiovanni/esphome-litter-robot)) and the [`davidcoulson/esphome-litter-robot`](https://github.com/davidcoulson/esphome-litter-robot) fork.
