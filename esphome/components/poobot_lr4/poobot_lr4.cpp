@@ -39,6 +39,7 @@ static constexpr uint32_t COMMAND_PATIENCE_MS = 20000;
 static constexpr uint32_t CLEAN_RETRY_MS = 60000;
 static constexpr uint32_t SETTINGS_PATIENCE_MS = 5UL * 60UL * 1000UL;
 static constexpr uint32_t COUNT_RETRY_MS = 10000;
+static constexpr uint32_t GLOBE_MS = 1000;
 static constexpr uint32_t INSIST_MS = 60000;
 static constexpr uint32_t CONFIRM_SPACING_MS = 4000;  // Smart Cat Detection presses Reset after ten seconds
 static constexpr uint32_t WAIT_SAVE_MS = 60000;
@@ -227,6 +228,8 @@ void PoobotLr4::on_register_(uint8_t reg, uint16_t value) {
       this->last_weight_ = now;
       if (this->visits_.on_live_weight(reading, now) && this->weight_detected_ != nullptr)
         this->weight_detected_->publish_state(false);
+    } else if (reg == REG_HALL) {
+      this->globe_.on_magnet(reading, now);
     } else if (reg >= REG_CURTAIN_LEFT && reg <= REG_CURTAIN_RIGHT) {
       this->entrance_[reg - REG_CURTAIN_LEFT] = reading;
       if (reg == REG_CURTAIN_RIGHT && this->visits_.on_entrance(entrance_free(this->entrance_), now) &&
@@ -288,6 +291,8 @@ void PoobotLr4::on_register_(uint8_t reg, uint16_t value) {
         break;  // not known, or nonsense: home is 1
       this->phase_ = value;
       this->cycles_.on_phase(value, now);
+      this->globe_.on_phase(value, now);
+      this->publish_globe_(now);
       break;
     case REG_CYCLE_SUB_STATUS:
       if (value == 0)
@@ -295,6 +300,8 @@ void PoobotLr4::on_register_(uint8_t reg, uint16_t value) {
       this->sub_status_ = value;
       if (is_cycle_pause(value))
         this->cycles_.on_pause();
+      this->globe_.on_sub_status(value, now);
+      this->publish_globe_(now);
       break;
     case REG_GLOBE_CURRENT:
       this->cycles_.on_motor_current(value);
@@ -546,6 +553,8 @@ void PoobotLr4::poll_(uint32_t now) {
 
 void PoobotLr4::tick_(uint32_t now) {
   this->check_link_(now);
+  if (this->globe_.turning() && now - this->globe_told_ >= GLOBE_MS)
+    this->publish_globe_(now);
   this->track_visits_(now);
   this->track_cleaning_(now);
   this->clean_forgotten_(now);
@@ -906,6 +915,16 @@ void PoobotLr4::publish_drawer_() {
   publish(this->drawer_cycles_left_, this->drawer_.cycles_left());
   if (const uint32_t epoch = this->epoch_(); epoch != 0)
     publish(this->drawer_days_left_, this->drawer_.days_left(epoch));
+}
+
+void PoobotLr4::publish_globe_(uint32_t now) {
+  if (this->globe_position_ == nullptr)
+    return;
+  const float position = std::round(this->globe_.position(now));
+  if (std::isnan(position) || position == this->globe_position_->state)
+    return;
+  this->globe_told_ = now;
+  this->globe_position_->publish_state(position);
 }
 
 void PoobotLr4::publish_numbers_() {

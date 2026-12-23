@@ -37,6 +37,7 @@ static uint64_t soon(uint32_t from_s, uint32_t to_s) { return sim::now_ms + pick
 
 static uint32_t trouble;  // per mille
 static int violations;
+static double worst_globe;  // degrees
 static struct {
   uint64_t visits, others, finished, told, counted, cycles, extra, alarms, needless_alarms, own_restarts, resets, stops;
 } total;
@@ -89,7 +90,8 @@ struct Board {
   uint16_t status{ROBOT_READY}, count{1000}, delay_min{7}, sub{1}, phase{1}, mask{0}, times[14]{};
   bool curtain{false}, weight{false}, sleeping{false}, used_asleep{false}, paused{false};
   bool broken{false}, curtain_stuck{false};
-  uint64_t clear_since{0}, weight_since{0}, curtain_since{0}, phase_ends{0}, paused_left{0}, heartbeat{0}, powered_up{0};
+  uint64_t clear_since{0}, weight_since{0}, curtain_since{0}, phase_ends{0}, turn_ends{0}, stopped_at{0}, heartbeat{0}, powered_up{0};
+  double globe{0};  // degrees, as in GlobeTracker
   uint64_t last_visit{0}, own_clean{0}, owner_said_no{0}, hopper_ends{0};
   bool owner_wants_cycle{false};  // the next start command is upstream's button, not ours
   int own_cleans{0};  // started by the module since that visit
@@ -116,9 +118,12 @@ struct Board {
     this->sub = value;
     this->tell(REG_CYCLE_SUB_STATUS, value);
   }
-  void set_phase(uint16_t value, uint64_t lasts) {
+  void set_phase(uint16_t value) {
+    // As recorded. When litter is added in between, the globe waits longer.
+    static constexpr uint64_t TURNS[] = {0, 0, 52600, 5400, 54300, 7600}, RESTS[] = {0, 0, 2000, 0, 2100, 1900};
     this->phase = value;
-    this->phase_ends = sim::now_ms + lasts;
+    this->turn_ends = sim::now_ms + TURNS[value];
+    this->phase_ends = this->turn_ends + RESTS[value] + (value == 4 && chance(300) ? 12 * SEC : 0);
     if (value == 3)
       this->waste.clear();
     this->tell(REG_CYCLE_PHASE, value);
@@ -145,7 +150,7 @@ struct Board {
     this->set_status(kind);
     this->tell(litter_robot4::REG_CLEAN_CYCLE_COUNT, this->count);
     this->set_sub(3);
-    this->set_phase(2, 55500);
+    this->set_phase(2);
   }
 
   bool detects() const { return this->curtain || this->weight; }
@@ -233,16 +238,27 @@ struct Board {
     } else if (this->turning()) {
       if (this->detects() && !this->paused) {
         this->paused = true;
-        this->paused_left = this->phase_ends - now;
+        this->stopped_at = now;
         this->set_sub(4);
       } else if (this->paused && now - this->clear_since >= 15 * SEC) {
         this->paused = false;
-        this->phase_ends = now + this->paused_left;
-        this->set_sub(3);
+        this->phase_ends += now - this->stopped_at;
+        this->turn_ends += now - this->stopped_at;
+        this->set_sub(now < this->turn_ends ? 3 : 12);
       } else if (!this->paused && now >= this->phase_ends) {
         this->next_phase_();
+      } else if (!this->paused && now >= this->turn_ends && this->sub == 3) {
+        this->set_sub(12);
       }
+      if (this->turning() && this->sub == 3)
+        this->globe += GlobeTracker::direction(this->phase) * 3.54 * STEP / 1000;
     }
+  }
+  // The sensor for the globe's two magnets.
+  uint16_t magnet() const {
+    if (std::abs(this->globe + 180) < 3.5)
+      return pick(62, 78);
+    return this->phase == 1 ? 21 : std::abs(this->globe + 6) < 3.5 ? pick(25, 39) : 49;
   }
 
   // Reset on the robot, or from Home Assistant: forget the cat, and believe that the drawer was emptied.
@@ -262,6 +278,7 @@ struct Board {
   void lose_power() {
     this->status = ROBOT_POWERING_ON;
     this->sub = this->phase = 1;
+    this->globe = 0;
     this->powered_up = sim::now_ms + 8 * SEC;
     this->curtain = this->weight = this->sleeping = this->used_asleep = this->paused = false;
   }
@@ -290,15 +307,14 @@ struct Board {
  protected:
   void next_phase_() {
     if (this->phase == 5) {
+      this->globe = 0;
       this->set_sub(1);
-      this->set_phase(1, 0);
+      this->set_phase(1);
       this->set_status(ROBOT_READY);
       return;
     }
-    static constexpr uint64_t LASTS[] = {0, 0, 0, 5500, 67 * SEC, 10 * SEC};
-    this->set_sub(12);
     this->set_sub(3);
-    this->set_phase(this->phase + 1, LASTS[this->phase + 1]);
+    this->set_phase(this->phase + 1);
   }
 
   // A command that moves something may only arrive while no cat is, or just was, near. One that steps
@@ -372,6 +388,7 @@ struct Board {
       case litter_robot4::REG_CLEAN_CYCLE_DELAY: return this->delay_min;
       case REG_CYCLE_PHASE: return this->phase;
       case REG_CYCLE_SUB_STATUS: return this->sub;
+      case REG_HALL: return this->magnet();
       case REG_SLEEP_DAY_MASK: return this->mask;
       case REG_SLEEPING: return this->sleeping;
       case REG_DRAWER_FULL: return this->since_full > 0;
@@ -488,7 +505,7 @@ struct Module {
   time::RealTimeClock clock;
   binary_sensor::BinarySensor weight, curtain, sleeping, overdue, link;
   text_sensor::TextSensor last_visit;
-  sensor::Sensor visit_weight;
+  sensor::Sensor visit_weight, globe;
   PoobotSwitch sleep_switch;
   PoobotLr4 poobot;
 
@@ -537,6 +554,7 @@ struct Module {
     this->poobot.set_mainboard_link(&this->link);
     this->poobot.set_last_visit(&this->last_visit);
     this->poobot.set_visit_weight(&this->visit_weight);
+    this->poobot.set_globe_position(&this->globe);
     this->sleep_switch.set_parent(&this->poobot);
     this->poobot.set_sleep_switch(&this->sleep_switch);
     this->poobot.add_on_cat_confirmed_callback([this] {  // see esphome/stage2/poobot-base.yaml
@@ -616,7 +634,8 @@ struct Life {
   bool comes_back{false};
   uint64_t crash{soon(20000, 340000)}, storm_ends{0}, power_cut{soon(300000, 1400000)};
   uint64_t button{HOUR}, owner{soon(40000, 200000)}, fault{soon(80000, 700000)}, switch_flips{soon(200000, 900000)};
-  uint64_t empties{NEVER}, emptied{NEVER}, second_press{NEVER};
+  uint64_t empties{NEVER}, emptied{NEVER}, second_press{NEVER}, globe_known{0};
+  uint32_t globe_off{0};  // seconds
 
   bool hurry{false};
   std::string heard;             // the state Home Assistant last saw
@@ -820,6 +839,28 @@ struct Life {
     }
   }
 
+  // The card shows the globe where the module says it is. It hears of it once a second.
+  void check_globe() {
+    if (!this->board.turning()) {
+      this->globe_known = sim::booted_ms;
+      return;
+    }
+    // A module that restarted in the middle of a cycle has to wait for a magnet first.
+    if (this->globe_known != sim::booted_ms || sim::now_ms - sim::booted_ms < MIN || std::isnan(this->module->globe.state))
+      return;
+    const double off = std::abs(this->module->globe.state - this->board.globe);
+    worst_globe = std::max(worst_globe, off);
+    // An answer that crosses with news is wrong until the next one: a second in the wrong direction.
+    this->globe_off = off > (trouble == 0 ? 17 : 25) ? this->globe_off + 1 : 0;
+    if (this->globe_off > 3) {
+      char text[96];
+      std::snprintf(text, sizeof(text), "the globe is at %.0f degrees, not at %.0f", this->board.globe, this->module->globe.state);
+      note(text);
+      violation("the globe is somewhere else than the module says");
+      this->globe_known = 0;
+    }
+  }
+
   void check() {
     const uint64_t now = sim::now_ms;
     if (this->smart_flips != 0 && now >= this->smart_flips) {  // off and on again
@@ -846,9 +887,10 @@ struct Life {
     if (alarm && !this->alarm_before) {
       total.alarms++;
       note("ALARM");
-      // A robot that is fine and has only forgotten a visit is cleaned long before that.
+      // A robot that is fine and has only forgotten a visit is cleaned long before that. After a jam that is
+      // up to the owner.
       if (trouble == 0 && this->board.status == ROBOT_READY && !this->board.broken && !this->board.curtain_stuck &&
-          this->board.owner_said_no <= this->board.last_visit && now - this->broken_until > HOUR &&
+          this->board.owner_said_no <= this->board.last_visit && this->broken_until <= this->board.last_visit &&
           now - this->board.stopped_until > 15 * MIN && now - sim::booted_ms > 30 * MIN)
         violation("the alarm came although a cycle would have helped");
       // A module that restarted while the globe emptied cannot know. If the robot then stops for its full
@@ -891,6 +933,8 @@ struct Life {
     this->listen();
     if ((sim::now_ms - sim::booted_ms) % MIN == 0)
       preferences.flush();
+    if (sim::now_ms % SEC == 0)
+      this->check_globe();
     if (sim::now_ms % MIN == 0)
       this->check();
     return true;
@@ -993,12 +1037,12 @@ int main(int argc, char **argv) {
       std::printf("seed %u: %d violations\n", seed, violations - before);
   }
   std::printf("%u days, %llu visits, %llu others, %llu noticed, %llu told, %llu counted, %llu cycles, %llu extra, %llu alarms, "
-              "%llu needless alarms, %llu resets, %llu own restarts, %llu stops, %d violations\n",
+              "%llu needless alarms, %llu resets, %llu own restarts, %llu stops, %.0f degrees off at worst, %d violations\n",
               days * lives, (unsigned long long) total.visits, (unsigned long long) total.others,
               (unsigned long long) total.finished,
               (unsigned long long) total.told, (unsigned long long) total.counted, (unsigned long long) total.cycles,
               (unsigned long long) total.extra, (unsigned long long) total.alarms,
               (unsigned long long) total.needless_alarms, (unsigned long long) total.resets,
-              (unsigned long long) total.own_restarts, (unsigned long long) total.stops, violations);
+              (unsigned long long) total.own_restarts, (unsigned long long) total.stops, worst_globe, violations);
   return violations == 0 ? 0 : 1;
 }

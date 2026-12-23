@@ -12,6 +12,7 @@ from esphome.const import (
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
+    UNIT_DEGREES,
     UNIT_MILLIAMP,
     UNIT_MILLIMETER,
     UNIT_PERCENT,
@@ -114,6 +115,15 @@ DERIVED = {
             state_class=STATE_CLASS_MEASUREMENT,
             accuracy_decimals=0,
             **_PERCENT,
+        ),
+    ),
+    "globe_position": (
+        "set_globe_position",
+        sensor.sensor_schema(
+            icon="mdi:rotate-360",
+            unit_of_measurement=UNIT_DEGREES,
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+            accuracy_decimals=0,
         ),
     ),
     "drawer_cycles_left": (

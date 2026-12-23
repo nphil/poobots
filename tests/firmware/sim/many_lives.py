@@ -62,7 +62,8 @@ def main(robots: int = 200, spoiled: int = 1, first: int = 1) -> int:
             print(*lines[:-1], sep="\n", end="\n" if lines[1:] else "")
             for part in lines[-1].split(", "):
                 number, _, what = part.partition(" ")
-                totals[what] = totals.get(what, 0) + int(number)
+                before = totals.get(what, 0)
+                totals[what] = max(before, int(number)) if "worst" in what else before + int(number)
     print(", ".join(f"{number} {what}" for what, number in totals.items()))
     return int(totals["violations"] > 0)
 

@@ -899,6 +899,83 @@ static void sleep_schedule() {
   CHECK(plan.on() && plan.sleep() == 1320 && board.times[6] == 480);
 }
 
+// Three cycles recorded on a real robot, in seconds: when the motor stopped and went on, and when the magnet at
+// the waste position and the one at home were read.
+static void globe() {
+  struct Recording {
+    double turned, back, waste, waste_again, phase4, home, level, settle, done;
+  };
+  constexpr Recording CYCLES[] = {{52.4, 54.7, 51.0, 56.4, 59.8, 105.0, 114.4, 116.5, 124.1},
+                                  {52.7, 54.7, 51.1, 57.0, 60.1, 105.8, 114.6, 116.6, 124.2},
+                                  {52.6, 54.6, 50.8, 56.3, 60.0, 104.9, 114.1, 116.1, 123.7}};
+  const auto ms = [](double seconds) { return static_cast<uint32_t>(100000 + seconds * 1000); };
+  for (const auto &c : CYCLES) {
+    GlobeTracker globe;
+    CHECK(std::isnan(globe.position(ms(-9))));
+    globe.on_sub_status(1, ms(-8));
+    globe.on_phase(1, ms(-8));
+    CHECK(globe.position(ms(-1)) == 0 && !globe.turning());
+    globe.on_sub_status(3, ms(0));
+    globe.on_phase(2, ms(0));
+    globe.on_magnet(30, ms(0.2));
+    CHECK(std::fabs(globe.position(ms(10)) + 35.4f) < 0.1f);
+    globe.on_magnet(49, ms(20));
+    // At the magnets it is where it should be without any help, so nothing jumps.
+    CHECK(std::fabs(globe.position(ms(c.waste)) + 180) < 4);
+    globe.on_magnet(70, ms(c.waste));
+    globe.on_sub_status(12, ms(c.turned));
+    const float over = globe.position(ms(c.turned));
+    CHECK(over < -180 && over > -192 && globe.position(ms(c.back)) == over);
+    globe.on_sub_status(3, ms(c.back));
+    globe.on_phase(3, ms(c.back));
+    CHECK(std::fabs(globe.position(ms(c.waste_again)) + 180) < 4);
+    globe.on_magnet(72, ms(c.waste_again));
+    globe.on_phase(4, ms(c.phase4));
+    CHECK(std::fabs(globe.position(ms(c.home)) + 6) < 5);
+    globe.on_magnet(33, ms(c.home));
+    globe.on_sub_status(12, ms(c.level));
+    CHECK(globe.position(ms(c.level)) > 20 && globe.position(ms(c.level)) < 32);
+    globe.on_sub_status(3, ms(c.settle));
+    globe.on_phase(5, ms(c.settle));
+    globe.on_sub_status(12, ms(c.done));
+    CHECK(std::fabs(globe.position(ms(c.done))) < 4);
+    globe.on_sub_status(1, ms(c.done + 2));
+    globe.on_phase(1, ms(c.done + 2));
+    CHECK(globe.position(ms(c.done + 3)) == 0);
+  }
+
+  // A cat stops it, for as long as it likes.
+  GlobeTracker globe;
+  globe.on_sub_status(1, 0);
+  globe.on_phase(1, 0);
+  globe.on_sub_status(3, 1000);
+  globe.on_phase(2, 1000);
+  globe.on_sub_status(4, 11000);
+  CHECK(std::fabs(globe.position(600000) + 35.4f) < 0.1f && !globe.turning());
+  globe.on_sub_status(3, 600000);
+  CHECK(std::fabs(globe.position(610000) + 70.8f) < 0.1f);
+  // Another register's value in the middle of nowhere is not the magnet.
+  globe.on_magnet(78, 610000);
+  globe.on_magnet(20, 610000);
+  CHECK(std::fabs(globe.position(610000) + 70.8f) < 0.1f);
+  // Emptying goes the other way round.
+  GlobeTracker emptying;
+  emptying.on_sub_status(1, 0);
+  emptying.on_phase(1, 0);
+  emptying.on_phase(6, 0);
+  emptying.on_sub_status(3, 0);
+  CHECK(std::fabs(emptying.position(30000) - 106.2f) < 0.1f);
+  emptying.on_phase(7, 30000);
+  CHECK(std::fabs(emptying.position(50000) - 35.4f) < 0.1f);
+  // Restarted in the middle of a cycle: unknown until the first magnet.
+  GlobeTracker restarted;
+  restarted.on_phase(4, 0);
+  restarted.on_sub_status(3, 0);
+  CHECK(std::isnan(restarted.position(5000)));
+  restarted.on_magnet(28, 20000);
+  CHECK(std::fabs(restarted.position(22000) - 1.08f) < 0.01f);
+}
+
 static void recovery() {
   CHECK(!offline_restart_due(29 * MIN, true) && offline_restart_due(30 * MIN, true));
   // The first restart did not help: Home Assistant itself is down, so do not keep restarting.
@@ -917,6 +994,7 @@ int main() {
   overdue();
   hopper();
   drawer();
+  globe();
   commands();
   sleep_schedule();
   recovery();

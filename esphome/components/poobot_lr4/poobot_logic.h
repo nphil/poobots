@@ -917,6 +917,82 @@ class HopperMonitor {
 };
 
 // ---------------------------------------------------------------------------
+// Globe position
+// ---------------------------------------------------------------------------
+
+// Where the globe is, in degrees seen from the front: 0 at rest, below zero counterclockwise (cleaning), above
+// zero clockwise (emptying). The mainboard does not tell. But every one of its steps turns one way, it says
+// when the motor runs, the speed is constant, and one magnet passes the sensor at home and one where the
+// waste drops. With that, recorded cycles end within two degrees of where they began.
+class GlobeTracker {
+ public:
+  static constexpr float SPEED = 3.54f;           // degrees a second
+  static constexpr float HOME_MAGNET = -6.0f;     // coming back from the waste position; it rests just past it
+  static constexpr float WASTE_MAGNET = -180.0f;  // or 180, when it came the other way
+  static constexpr float LATE = 6.0f;   // a magnet is read once a second, so this much says nothing
+  static constexpr float LOST = 25.0f;  // and more than this is somebody else's answer
+
+  // -1 counterclockwise, 1 clockwise, 0 for steps in which nothing turns.
+  static int direction(uint8_t phase) {
+    constexpr uint32_t COUNTERCLOCKWISE = 1 << 2 | 1 << 5 | 1 << 7 | 1 << 8 | 1 << 9 | 1 << 12 | 1 << 14 | 1 << 16 | 1 << 18;
+    constexpr uint32_t CLOCKWISE = 1 << 3 | 1 << 4 | 1 << 6 | 1 << 10 | 1 << 15 | 1 << 17 | 1 << 19 | 1 << 20 | 1 << 21;
+    if (phase > 31)
+      return 0;
+    return (CLOCKWISE >> phase & 1) - (COUNTERCLOCKWISE >> phase & 1);
+  }
+
+  void on_phase(uint8_t phase, uint32_t now) {
+    this->advance_(now);
+    this->phase_ = phase;
+    this->rest_();
+  }
+  void on_sub_status(uint16_t sub_status, uint32_t now) {
+    this->advance_(now);
+    this->sub_status_ = sub_status;
+    this->rest_();
+  }
+  void on_magnet(float percent, uint32_t now) {
+    this->advance_(now);
+    if (!this->turning())
+      return;
+    // It reads 48 to 50 between the magnets, 21 to 33 at home, and 60 to 78 where the waste drops.
+    if (percent >= 58.0f && percent <= 85.0f) {
+      this->correct_(this->position_ > 0 ? -WASTE_MAGNET : WASTE_MAGNET);
+    } else if (percent >= 15.0f && percent <= 40.0f) {
+      this->correct_(HOME_MAGNET);
+    }
+  }
+
+  bool turning() const { return this->sub_status_ == 3 && direction(this->phase_) != 0; }
+  // Unknown after a restart in the middle of a cycle, until a magnet passes.
+  float position(uint32_t now) {
+    this->advance_(now);
+    return this->position_;
+  }
+
+ protected:
+  void advance_(uint32_t now) {
+    if (this->turning())
+      this->position_ += direction(this->phase_) * SPEED * (now - this->at_) / 1000.0f;
+    this->at_ = now;
+  }
+  void rest_() {
+    if (this->phase_ == 1 && this->sub_status_ == 1)
+      this->position_ = 0.0f;
+  }
+  void correct_(float magnet) {
+    const float error = std::fabs(this->position_ - magnet);
+    if (std::isnan(error) || (error > LATE && error < LOST))
+      this->position_ = magnet;
+  }
+
+  float position_{NAN};
+  uint32_t at_{0};
+  uint16_t sub_status_{0};
+  uint8_t phase_{0};
+};
+
+// ---------------------------------------------------------------------------
 // Waste drawer
 // ---------------------------------------------------------------------------
 

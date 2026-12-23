@@ -120,18 +120,26 @@ The STM32H563 implements **83 active READ registers** (4-byte jump tables at `0x
 
 An 18-entry `0x24`-byte table at `0x0801E2C8`–`0x0801E568` (paired with the 18-state cycle sub-machine at `0x0800DD44` and 24-state robot status machine at `0x0800C078`) defines per-step motor speed/PWM, timeout, and over-current limits (`500.0f` / `250.0f` / `13.0f` thresholds) used by `RobotTask` to detect globe jams, over-torque, and pinch events independently of the ESP32.
 
-**Live Clean-Cycle Kinematics (verified at 1 Hz over UART, `128.2 s` total, constant `~3.4°/s`):**
-The STM32 automatically pushes `0x4E` (`Cycle Phase`) and `0x4F` (`Cycle Sub-Status`) on every transition (`sub_status = 3` motor running, `12` dwell pause, `1` idle, `>= 100` interrupt pause). Combined with `0x53` (Hall sensor: Home magnet `21–26%`, mid-travel `48–50%`, Dump magnet `67–76%`) and `0x54` (Globe Motor Current), `poobot-card.js` tracks the physical globe angle in real time:
+**Live Clean-Cycle Kinematics (verified at 1 Hz over UART, `126 s` total, constant `3.54°/s` both ways):**
+The STM32 automatically pushes `0x4E` (`Cycle Phase`) and `0x4F` (`Cycle Sub-Status`) on every transition (`sub_status = 3` motor running, `12` dwell pause, `1` idle, `>= 100` interrupt pause). Together with `0x53` (Hall sensor: Home magnet `21–33%`, mid-travel `48–50%`, Dump magnet `60–78%`) that is enough to know the globe's angle at any moment. `GlobeTracker` in `poobot_logic.h` does it, and the `Globe Position` sensor reports it. Degrees as seen from the front: `0°` at rest, negative is counterclockwise:
 
 | `0x4E` Phase | `0x4F` Sub-Status | Duration | Physical Globe Angle | Hall Landmark (`0x53`) |
 |---|---|---|---|---|
 | `1` | `1` | Idle | `0°` (Home) | `21%` (Home magnet) |
-| `2` | `3` | `53.5 s` | `0° → -180°` (Sifting to dump) | Leaves `21%` → `49%` → hits Dump `67%` at `t=51.3 s` |
-| `2` | `12` | `2.0 s` | Held at `-180°` (Dump pause, `0 mA`) | `48%` |
-| `3` | `3` | `5.4 s` | `-180° → -162°` (Clearing dump) | Crosses Dump `76%` |
-| `4` | `3` | `55.6 s` | `-162° → 0° → +32°` (Returning & leveling overshoot) | Crosses Home `26%` at `+46.4 s` (`waste_drawer_level` updates at `+6.8 s`) |
-| `4` | `12` | `1.9 s` | Held at `+32°` (Leveling pause, `0 mA`) | `49%` |
-| `5` | `3` → `12` | `7.7 s` | `+32° → 0°` (Settling home) | Locks Home `21%` |
+| `2` | `3` | `52.6 s` | `0° → -186°` (Sifting to dump) | Leaves `21%` → `49%` → hits Dump `67–78%` at `t=51 s` (`-180°`) |
+| `2` | `12` | `2.0 s` | Held at `-186°` (Dump pause, `0 mA`) | `48%` |
+| `3` | `3` | `5.4 s` | `-186° → -167°` (Clearing dump) | Crosses Dump `60–76%` |
+| `4` | `3` | `54.3 s` | `-167° → 0° → +25°` (Returning & leveling overshoot) | Crosses Home `25–33%` at `+45 s` (`-6°`; `waste_drawer_level` updates at `+6.8 s`) |
+| `4` | `12` | `2.1 s` | Held at `+25°` (Leveling pause, `0 mA`) | `49%` |
+| `5` | `3` → `12` | `7.6 s` | `+25° → 0°` (Settling home) | Locks Home `21%` |
+
+**Which way each step turns** (from the profile table: `36` bytes a step from `0x0801E2C8 + 12`, and `0x0800B074`, which maps its `96` steps to the phases by dividing by five):
+
+| Direction | `0x4E` phases, with the longest time the mainboard allows |
+|---|---|
+| Counterclockwise | `2` (61 s), `5` (8 s), `7` (46 s, back from emptying the globe), `8` (46 s), `9` (60 s), `12` (68 s, looking for home after a power-up), `14` (68 s, to the filter position), `16` (3 s), `18` (61 s) |
+| Clockwise | `3` (8 s), `4` (60 s), `6` (46 s, emptying the globe), `10` (2 s), `15` (8 s), `17` (3 s), `19` (8 s), `20` (60 s), `21` (20 s) |
+| None | `1`, `11`, `13` |
 
 ---
 

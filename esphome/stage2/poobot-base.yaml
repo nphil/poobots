@@ -262,6 +262,8 @@ sensor:
       name: "Last Cycle Peak Current"
     hopper_level:
       name: "Hopper Level"
+    globe_position:
+      name: "Globe Position"
     drawer_cycles_left:
       name: "Drawer Cycles Until Full"
     drawer_days_left:

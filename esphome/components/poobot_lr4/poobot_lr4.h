@@ -44,6 +44,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   void set_cycle_peak_current(sensor::Sensor *sensor) { this->cycle_peak_current_ = sensor; }
   void set_drawer_cycles_left(sensor::Sensor *sensor) { this->drawer_cycles_left_ = sensor; }
   void set_hopper_level(sensor::Sensor *sensor) { this->hopper_level_ = sensor; }
+  void set_globe_position(sensor::Sensor *sensor) { this->globe_position_ = sensor; }
   void set_drawer_days_left(sensor::Sensor *sensor) { this->drawer_days_left_ = sensor; }
 
   void set_scale_ready(binary_sensor::BinarySensor *sensor) { this->scale_ready_ = sensor; }
@@ -106,6 +107,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   void publish_cycle_();
   void publish_hopper_();
   void publish_drawer_();
+  void publish_globe_(uint32_t now);
   void publish_numbers_();
   void publish_sleep_();
   void write_(uint8_t reg, uint16_t value);
@@ -127,7 +129,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   float sent_[READING_COUNT];
   sensor::Sensor *visit_duration_{nullptr}, *visit_weight_{nullptr}, *cycle_duration_{nullptr},
       *cycle_peak_current_{nullptr}, *drawer_cycles_left_{nullptr}, *drawer_days_left_{nullptr},
-      *hopper_level_{nullptr};
+      *globe_position_{nullptr}, *hopper_level_{nullptr};
   binary_sensor::BinarySensor *scale_ready_{nullptr}, *usb_fault_{nullptr}, *laser_dirty_{nullptr},
       *hopper_empty_{nullptr}, *cleaning_overdue_{nullptr}, *mainboard_link_{nullptr};
   text_sensor::TextSensor *hopper_status_{nullptr}, *last_visit_{nullptr}, *last_cycle_{nullptr},
@@ -141,6 +143,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   OverdueWatch overdue_;
   HopperMonitor hopper_;
   WasteDrawer drawer_;
+  GlobeTracker globe_;
   SleepPlan sleep_plan_;
   ESPPreferenceObject visit_pref_, queue_pref_, cleaning_pref_, hopper_pref_, drawer_pref_;
   VisitRecord last_visit_record_{0, 0, NAN, false};
@@ -150,7 +153,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
 
   Cycle finished_{};
   uint32_t finished_at_{0}, emptied_at_{0}, clean_tried_{0}, last_count_read_{0}, last_wait_saved_{0}, last_reset_{0},
-      attended_at_{0}, last_confirmed_{0};
+      attended_at_{0}, last_confirmed_{0}, globe_told_{0};
   bool has_pending_cycle_{false}, emptied_known_{false}, attended_known_{false}, was_reset_{false}, was_running_{false},
       unsaved_{false};
 
