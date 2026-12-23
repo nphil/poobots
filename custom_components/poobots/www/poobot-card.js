@@ -6,7 +6,7 @@
  * control the connected firmware offers.
  */
 
-const CARD_VERSION = "0.4.0";
+const CARD_VERSION = "0.4.1";
 
 // Role -> [domain, entity id ending] candidates, best first.
 const ROLE_CANDIDATES = {
@@ -89,9 +89,7 @@ const ROLE_CANDIDATES = {
     daysUntilFull: [["sensor", "days_until_drawer_full"]],
     cyclesUntilFull: [["sensor", "drawer_cycles_until_full"]],
     cyclesSinceFull: [["sensor", "cycles_since_drawer_full"]],
-    zoneLeft: [["sensor", "drawer_zone_left"]],
-    zoneCenter: [["sensor", "drawer_zone_center"]],
-    zoneRight: [["sensor", "drawer_zone_right"]],
+    highestPile: [["sensor", "drawer_highest_pile"]],
     cyclePhase: [["sensor", "cycle_phase"]],
     cycleSubStatus: [["sensor", "cycle_sub_status"]],
     hallSensor: [["sensor", "hall_sensor"]],
@@ -253,7 +251,7 @@ const CYCLE_PHASES = {
 const CYCLE_SECONDS = 138;
 
 const MOTOR_EFFORT_HIGH_MA = 600; // a normal cycle peaks at 300 to 360 mA
-const LOCKOUT_CYCLES = 3; // cycles the robot still runs after it reports a full drawer
+const LOCKOUT_CYCLES = 3; // the cycle that finds the drawer full and two more; then the robot ignores cats until Reset
 const SMALLEST_CAT_LB = 1.5;
 // Cycle phases: 2 turning over, 3 waste dropped, 4 turning back, 5 settling. For a new filter the
 // globe turns in phase 14 and waits upside down in phase 15 until Reset is pressed.
@@ -501,20 +499,14 @@ function describeRobot(states, map, now) {
   const drawer = num("wasteDrawer");
   const cyclesLeft = num("cyclesUntilFull");
   const daysLeft = num("daysUntilFull");
-  view.drawer = {
-    percent: drawer === null ? null : Math.max(0, Math.min(100, drawer)),
-    full: drawerFull,
-    note: "",
-    zones: null,
-  };
-  if (drawerFull) view.drawer.note = "empty it soon";
+  // The level is the average of three piles, but the drawer counts as full as soon as the highest one is.
+  const percent = drawer === null ? null : Math.max(0, Math.min(100, drawer));
+  const top = Math.max(percent ?? 0, Math.min(100, num("highestPile") ?? 0));
+  view.drawer = { percent, full: drawerFull, note: "", top, sides: Math.max(0, (3 * (percent ?? 0) - top) / 2) };
+  if (drawerFull) view.drawer.note = percent !== null && percent < 80 ? "full, one high pile" : "empty it soon";
+  else if (cyclesLeft !== null && cyclesLeft <= 2) view.drawer.note = "nearly full";
   else if (daysLeft !== null && daysLeft > 0) view.drawer.note = daysLeft < 1.5 ? "about a day left" : `about ${Math.round(daysLeft)} days left`;
   else if (cyclesLeft !== null && cyclesLeft > 0) view.drawer.note = `about ${plural(cyclesLeft, "cycle")} left`;
-  const zones = [num("zoneLeft"), num("zoneCenter"), num("zoneRight")];
-  if (drawer !== null && drawer > 0 && zones.every((z) => z !== null) && zones[1] > 0) {
-    // The lasers read the raw pile; the drawer percentage follows the centre one.
-    view.drawer.zones = zones.map((z) => Math.max(0, Math.min(100, (z * drawer) / zones[1])));
-  }
 
   const litter = num("litterLevel");
   view.litter = {
@@ -2062,13 +2054,12 @@ class PoobotCard extends HTMLElement {
     const level = toNumber(brightness) ?? { low: 25, medium: 50, high: 100 }[String(brightness).toLowerCase()] ?? 50;
     e.nightWash.setAttribute("opacity", mode === "off" || view.tone === "muted" ? "0" : String(Math.max(0.15, level / 100).toFixed(2)));
 
-    // Waste in the drawer, heaped the way the three lasers see it.
-    const drawer = view.drawer.percent ?? 0;
-    const [left, center, right] = (view.drawer.zones || [drawer, drawer, drawer]).map((pct) => 266 - (pct / 100) * 32);
+    // Waste in the drawer, with its highest pile in the middle.
+    const [side, top] = [view.drawer.sides, view.drawer.top].map((pct) => (266 - (pct / 100) * 32).toFixed(1));
     e.drawerFill.setAttribute(
       "d",
-      drawer > 0
-        ? `M80,268 L80,${left.toFixed(1)} C108,${left.toFixed(1)} 122,${center.toFixed(1)} 150,${center.toFixed(1)} S192,${right.toFixed(1)} 220,${right.toFixed(1)} L220,268 Z`
+      view.drawer.percent > 0
+        ? `M80,268 L80,${side} C108,${side} 122,${top} 150,${top} S192,${side} 220,${side} L220,268 Z`
         : "M80,268 Z"
     );
     e.drawerFill.setAttribute("fill", { ok: "url(#pb-drawer-ok)", amber: "url(#pb-drawer-warn)", coral: "url(#pb-drawer-full)" }[this._drawerTone()]);

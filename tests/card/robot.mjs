@@ -15,9 +15,7 @@ const BASE = {
   [`sensor.${P}_days_until_drawer_full`]: "2.4",
   [`sensor.${P}_drawer_cycles_until_full`]: "12",
   [`sensor.${P}_cycles_since_drawer_full`]: "0",
-  [`sensor.${P}_drawer_zone_left`]: "74",
-  [`sensor.${P}_drawer_zone_center`]: "94",
-  [`sensor.${P}_drawer_zone_right`]: "85",
+  [`sensor.${P}_drawer_highest_pile`]: "67",
   [`sensor.${P}_cycle_phase`]: "1",
   [`sensor.${P}_cycle_sub_status`]: "1",
   [`sensor.${P}_hall_sensor`]: "22",
@@ -98,8 +96,7 @@ export const SCENARIOS = {
   },
   drawerFull: {
     [b("waste_drawer_full")]: "on", [s("waste_drawer_level")]: "90", [s("cycles_since_drawer_full")]: "1",
-    [s("days_until_drawer_full")]: "0", [s("drawer_cycles_until_full")]: "0", [s("drawer_zone_left")]: "117",
-    [s("drawer_zone_center")]: "148", [s("drawer_zone_right")]: "130",
+    [s("days_until_drawer_full")]: "0", [s("drawer_cycles_until_full")]: "0", [s("drawer_highest_pile")]: "106",
   },
   problems: {
     [b("cleaning_overdue")]: "on", [b("hopper_empty")]: "on", [s("hopper_status")]: "Needs refill", [s("hopper_level")]: "0",

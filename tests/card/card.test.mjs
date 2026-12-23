@@ -208,6 +208,12 @@ test("a full drawer says when cleaning will stop", () => {
   assert.equal(look("drawerFull").view.alerts[0].text, "Stops cleaning after 2 more cycles");
   assert.equal(look("drawerFull", { [box("sensor.cycles_since_drawer_full")]: "3" }).view.alerts[0].text, "Cleaning has stopped");
   assert.equal(look("ready").view.drawer.note, "about 2 days left");
+  // One high pile is enough for the robot, so 74% can be full. The heap keeps the volume of the level.
+  const heap = look("drawerFull", { [box("sensor.waste_drawer_level")]: "74", [box("sensor.drawer_highest_pile")]: "101" }).view.drawer;
+  assert.deepEqual([heap.note, heap.percent, heap.top, heap.sides], ["full, one high pile", 74, 100, 61]);
+  const flat = look("ready", { [box("sensor.drawer_highest_pile")]: "unavailable" }).view.drawer;
+  assert.deepEqual([flat.percent, flat.top, flat.sides], [60, 60, 60]);
+  assert.equal(look("ready", { [box("sensor.drawer_cycles_until_full")]: "2" }).view.drawer.note, "nearly full");
   // From then on the robot refuses to clean, but it still has to be told the drawer was emptied.
   assert.equal(look("drawerFull").buttons.clean.enabled, true);
   const locked = look("drawerFull", { [box("sensor.cycles_since_drawer_full")]: "3" }).buttons;
