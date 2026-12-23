@@ -247,7 +247,7 @@ def flash(
             "port": 0,
             "serve": broker.serve,
             "state_timeout_s": 1.0,
-            "download_timeout_s": 5.0,
+            "download_timeout_s": 60.0,  # a busy computer is slow; a test about running out of time sets its own
             "result_timeout_s": 2.0,
         }
         await async_run_stage1_ota(**{**options, **changes})

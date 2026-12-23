@@ -954,10 +954,16 @@ static void globe() {
   CHECK(std::fabs(globe.position(600000) + 35.4f) < 0.1f && !globe.turning());
   globe.on_sub_status(3, 600000);
   CHECK(std::fabs(globe.position(610000) + 70.8f) < 0.1f);
-  // Another register's value in the middle of nowhere is not the magnet.
-  globe.on_magnet(78, 610000);
-  globe.on_magnet(20, 610000);
+  // Another register's value in the middle of nowhere is not the magnet, so it is asked again.
+  CHECK(globe.on_magnet(78, 610000));
+  CHECK(globe.on_magnet(20, 610000));
+  CHECK(!globe.on_magnet(49, 610000));
   CHECK(std::fabs(globe.position(610000) + 70.8f) < 0.1f);
+  // Seen twice in a row it is: we were the ones who had lost our way.
+  CHECK(globe.on_magnet(28, 611000));
+  CHECK(globe.position(611000) < -70);
+  CHECK(!globe.on_magnet(28, 611200));
+  CHECK(globe.position(611200) == GlobeTracker::HOME_MAGNET);
   // Emptying goes the other way round.
   GlobeTracker emptying;
   emptying.on_sub_status(1, 0);
@@ -972,7 +978,8 @@ static void globe() {
   restarted.on_phase(4, 0);
   restarted.on_sub_status(3, 0);
   CHECK(std::isnan(restarted.position(5000)));
-  restarted.on_magnet(28, 20000);
+  CHECK(restarted.on_magnet(28, 19800) && std::isnan(restarted.position(19800)));
+  CHECK(!restarted.on_magnet(28, 20000));
   CHECK(std::fabs(restarted.position(22000) - 1.08f) < 0.01f);
 }
 

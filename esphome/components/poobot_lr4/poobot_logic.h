@@ -938,8 +938,7 @@ class GlobeTracker {
   static constexpr float SPEED = 3.54f;           // degrees a second
   static constexpr float HOME_MAGNET = -6.0f;     // coming back from the waste position; it rests just past it
   static constexpr float WASTE_MAGNET = -180.0f;  // or 180, when it came the other way
-  static constexpr float LATE = 6.0f;   // a magnet is read once a second, so this much says nothing
-  static constexpr float LOST = 25.0f;  // and more than this is somebody else's answer
+  static constexpr float LATE = 6.0f;  // a magnet is read once a second, so this much says nothing
 
   // -1 counterclockwise, 1 clockwise, 0 for steps in which nothing turns.
   static int direction(uint8_t phase) {
@@ -960,16 +959,24 @@ class GlobeTracker {
     this->sub_status_ = sub_status;
     this->rest_();
   }
-  void on_magnet(float percent, uint32_t now) {
+  // Returns true to be read again at once: a single reading may be somebody else's answer, so two must agree
+  // before the position gives way. A magnet stays in sight for about a second.
+  bool on_magnet(float percent, uint32_t now) {
     this->advance_(now);
-    if (!this->turning())
-      return;
     // It reads 48 to 50 between the magnets, 21 to 33 at home, and 60 to 78 where the waste drops.
-    if (percent >= 58.0f && percent <= 85.0f) {
-      this->correct_(this->position_ > 0 ? -WASTE_MAGNET : WASTE_MAGNET);
-    } else if (percent >= 15.0f && percent <= 40.0f) {
-      this->correct_(HOME_MAGNET);
+    float magnet = NAN;
+    if (this->turning() && percent >= 58.0f && percent <= 85.0f) {
+      magnet = this->position_ > 0 ? -WASTE_MAGNET : WASTE_MAGNET;
+    } else if (this->turning() && percent >= 15.0f && percent <= 40.0f) {
+      magnet = HOME_MAGNET;
     }
+    const bool confirmed = magnet == this->magnet_;
+    this->magnet_ = magnet;
+    if (std::isnan(magnet) || std::fabs(this->position_ - magnet) <= LATE)
+      return false;
+    if (confirmed)
+      this->position_ = magnet;
+    return !confirmed;
   }
 
   bool turning() const { return this->sub_status_ == 3 && direction(this->phase_) != 0; }
@@ -989,13 +996,9 @@ class GlobeTracker {
     if (this->phase_ == 1 && this->sub_status_ == 1)
       this->position_ = 0.0f;
   }
-  void correct_(float magnet) {
-    const float error = std::fabs(this->position_ - magnet);
-    if (std::isnan(error) || (error > LATE && error < LOST))
-      this->position_ = magnet;
-  }
 
   float position_{NAN};
+  float magnet_{NAN};  // the last reading's, if it was at one
   uint32_t at_{0};
   uint16_t sub_status_{0};
   uint8_t phase_{0};

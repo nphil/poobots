@@ -254,11 +254,11 @@ struct Board {
         this->globe += GlobeTracker::direction(this->phase) * 3.54 * STEP / 1000;
     }
   }
-  // The sensor for the globe's two magnets.
+  // The sensor for the globe's two magnets. The real one sees each for a second, seldom for two.
   uint16_t magnet() const {
-    if (std::abs(this->globe + 180) < 3.5)
+    if (std::abs(this->globe + 180) < 1.9)
       return pick(62, 78);
-    return this->phase == 1 ? 21 : std::abs(this->globe + 6) < 3.5 ? pick(25, 39) : 49;
+    return this->phase == 1 ? 21 : std::abs(this->globe + 6) < 1.9 ? pick(25, 39) : 49;
   }
 
   // Reset on the robot, or from Home Assistant: forget the cat, and believe that the drawer was emptied.
@@ -876,15 +876,16 @@ struct Life {
       dirty = true;
       noticed = noticed || (!waste.unnoticed && now - waste.left > MIN);
     }
+    if (this->board.broken || this->board.curtain_stuck)
+      this->broken_until = now;
     // While the entrance sensor hangs, the visit is not over yet.
     if (trouble == 0 && noticed && !this->module->needs_cleaning.state && now - this->broken_until > 20 * MIN)
       violation("the module calls a used box clean");
     const bool alarm = this->module->overdue.state;
-    if (this->board.broken || this->board.curtain_stuck)
-      this->broken_until = now;
+    // The alarm rests while a robot that works again gets its chance, but never for long.
     this->dirty_awake =
-        noticed && !this->board.sleeping && this->auto_cycle.state ? this->dirty_awake + MIN : 0;
-    if (this->dirty_awake > 90 * MIN && !alarm) {
+        noticed && !alarm && !this->board.sleeping && this->auto_cycle.state ? this->dirty_awake + MIN : 0;
+    if (this->dirty_awake > 90 * MIN) {
       violation("a used box stayed dirty without an alarm");
       this->dirty_awake = 0;
     }

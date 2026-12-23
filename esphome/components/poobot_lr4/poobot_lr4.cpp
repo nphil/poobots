@@ -234,7 +234,8 @@ void PoobotLr4::on_register_(uint8_t reg, uint16_t value) {
       if (this->visits_.on_live_weight(reading, now) && this->weight_detected_ != nullptr)
         this->weight_detected_->publish_state(false);
     } else if (reg == REG_HALL) {
-      this->globe_.on_magnet(reading, now);
+      if (this->globe_.on_magnet(reading, now))
+        this->read_(REG_HALL);
     } else if (reg >= REG_CURTAIN_LEFT && reg <= REG_CURTAIN_RIGHT) {
       this->entrance_[reg - REG_CURTAIN_LEFT] = reading;
       if (reg == REG_CURTAIN_RIGHT && this->visits_.on_entrance(entrance_free(this->entrance_), now) &&
