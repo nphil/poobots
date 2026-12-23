@@ -1,0 +1,41 @@
+/** Loading this module registers `custom:poobot-card` and lists it in Home Assistant's card picker. */
+import { LuButton, LuChoice, LuHoldButton, LuRoot, LuSetting, LuSheet, LuSlider, LuSwitch, defineElements } from "lucent-ha";
+import { PoobotCard } from "./card.ts";
+import { PoobotDay } from "./ui/day.ts";
+import { PoobotCardEditor } from "./ui/editor.ts";
+import { PoobotHub } from "./ui/hub.ts";
+import { PoobotPicture } from "./ui/picture.ts";
+import { PoobotSettings } from "./ui/settings.ts";
+import { PoobotDrawerSheet, PoobotLitterSheet, PoobotVisitsSheet } from "./ui/sheets.ts";
+import { PoobotTrend } from "./ui/trend.ts";
+import pkg from "../package.json" with { type: "json" };
+
+export const CARD_VERSION = pkg.version;
+
+const ELEMENTS: Record<string, CustomElementConstructor> = {
+  "poobot-picture": PoobotPicture,
+  "poobot-day": PoobotDay,
+  "poobot-trend": PoobotTrend,
+  "poobot-drawer-sheet": PoobotDrawerSheet,
+  "poobot-litter-sheet": PoobotLitterSheet,
+  "poobot-visits-sheet": PoobotVisitsSheet,
+  "poobot-settings": PoobotSettings,
+  "poobot-hub": PoobotHub,
+  "poobot-card-editor": PoobotCardEditor,
+  "poobot-card": PoobotCard,
+};
+
+defineElements("poobot", [LuButton, LuChoice, LuHoldButton, LuRoot, LuSetting, LuSheet, LuSlider, LuSwitch]);
+for (const [name, element] of Object.entries(ELEMENTS)) if (!customElements.get(name)) customElements.define(name, element);
+
+const page = window as unknown as { customCards?: Array<Record<string, unknown>> };
+page.customCards ??= [];
+if (!page.customCards.some((card) => card["type"] === "poobot-card")) {
+  page.customCards.push({
+    type: "poobot-card",
+    name: "Poobot Litter-Robot 4",
+    description: `The robot as it moves, its levels, your cats' visits and every control (version ${CARD_VERSION})`,
+    documentationURL: "https://github.com/nphil/poobots",
+    preview: true,
+  });
+}

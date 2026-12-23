@@ -1,0 +1,69 @@
+/** What every part of the card shares: following the controller, and a few looks the toolkit does not have. */
+import { LitElement, css, html, nothing } from "lit";
+import type { PropertyValues, TemplateResult } from "lit";
+import { renderIcon } from "lucent-ha";
+import type { Controller } from "./controller.ts";
+
+/** A part of the screen that redraws, at most once a frame, whenever the controller says something changed. */
+export abstract class Part extends LitElement {
+  static properties = { c: { attribute: false } };
+  declare c: Controller;
+  private stop: (() => void) | null = null;
+  private frame = 0;
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.follow();
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.stop?.();
+    this.stop = null;
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+  }
+
+  protected willUpdate(changed: PropertyValues): void {
+    if (changed.has("c")) this.follow();
+  }
+
+  private follow(): void {
+    this.stop?.();
+    this.stop = this.c && this.isConnected ? this.c.subscribe(() => (this.frame ||= requestAnimationFrame(() => {
+      this.frame = 0;
+      this.requestUpdate();
+    }))) : null;
+  }
+
+  /** What became of an action, under the button that started it. Nothing when there is nothing to say. */
+  protected problem(...keys: string[]): TemplateResult | typeof nothing {
+    const message = keys.map((key) => this.c.ops.error(key)).find(Boolean);
+    return message ? html`<p class="problem" role="alert">${renderIcon("mdi:alert-circle-outline")}<span>${message}</span></p>` : nothing;
+  }
+}
+
+export const shared = css`
+  :host { display: block; min-width: 0; color: var(--lu-ink); font: 400 var(--lu-type-body)/1.4 var(--lu-font); }
+  [hidden] { display: none !important; }
+  *, *::before, *::after { box-sizing: border-box; }
+  h2, h3, p, ol, dl, dd { margin: 0; padding: 0; }
+  h3 { font: 600 var(--lu-type-body)/1.3 var(--lu-font); }
+  button { font: inherit; color: inherit; border: 0; background: none; text-align: start; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  button:focus-visible { outline: 2px solid var(--lu-focus); outline-offset: 2px; }
+  .icon { --lu-icon: 20px; flex: none; }
+  .quiet { color: var(--lu-ink-2); font-size: var(--lu-type-label); line-height: 1.4; }
+  .problem { display: flex; gap: 8px; align-items: flex-start; font-size: var(--lu-type-label); line-height: 1.4; overflow-wrap: anywhere; }
+  .problem .icon { color: var(--lu-danger); }
+  .bar { position: relative; display: block; height: 7px; border-radius: 999px; background: var(--lu-track-off); }
+  .bar i { position: absolute; inset: 0 auto 0 0; min-width: 8px; border-radius: inherit; background: var(--tone, var(--lu-positive)); transition: width 400ms var(--lu-ease); }
+  .bar b { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -3px; border-radius: 2px; background: var(--tone, var(--lu-positive)); }
+  .ok { --tone: var(--lu-positive); }
+  .warn { --tone: var(--lu-warning); }
+  .bad { --tone: var(--lu-danger); }
+  .face { flex: none; display: grid; place-items: center; width: var(--face, 40px); aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: color-mix(in srgb, var(--cat) 22%, transparent); color: color-mix(in srgb, var(--cat) 75%, var(--lu-ink)); box-shadow: 0 0 0 2px var(--cat); }
+  .face img { width: 100%; height: 100%; object-fit: cover; }
+  .sheet { display: flex; flex-direction: column; gap: 24px; padding: 10px 0 8px; }
+  .sheet section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+`;

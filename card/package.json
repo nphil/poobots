@@ -1,0 +1,26 @@
+{
+  "name": "poobot-card",
+  "version": "0.5.0",
+  "description": "Poobot: a Home Assistant dashboard card for the Litter-Robot 4, in the Lucent design language.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "lucent-card build src/main.ts ../www/poobot-card.js --also ../dist/poobot-card.js --also ../custom_components/poobots/www/poobot-card.js",
+    "check": "npm run build -- --check",
+    "dev": "lucent-card dev dev/harness.ts",
+    "shots": "lucent-card shots dev/harness.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "lit": "^3.2.1",
+    "lucent-ha": "file:../../../lucent-ha-worktrees/v0.2.0"
+  },
+  "devDependencies": {
+    "@mdi/js": "^7.4.47",
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.3"
+  }
+}
