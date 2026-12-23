@@ -14,6 +14,8 @@ export interface PoobotConfig extends RobotConfig {
   type?: string;
   /** Opens the owner's own pop-up instead of the built-in settings, for example `#my-settings`. */
   settings_hash?: string;
+  /** The owner's own places, at the end of the first settings page: a pop-up of this dashboard (`#my-alerts`) or a path in Home Assistant. */
+  links?: Array<{ name: string; detail?: string; path: string }>;
   /** The colour of the robot in the picture. */
   shell?: "white" | "black";
   cats?: CatConfig[];
@@ -189,12 +191,18 @@ export class Controller {
   open(page: Page): void {
     const hash = this.config.settings_hash;
     if (hash && page !== "drawer" && page !== "litter" && page !== "visits") {
-      history.pushState(null, "", hash);
-      window.dispatchEvent(new Event("location-changed"));
+      this.leave(hash);
       return;
     }
     this.page = page;
     this.changed();
+  }
+
+  /** Goes somewhere else in Home Assistant, the way its own links do. */
+  leave(path: string): void {
+    this.close();
+    history.pushState(null, "", path);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
   }
 
   close(): void {

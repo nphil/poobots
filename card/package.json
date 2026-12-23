@@ -1,6 +1,6 @@
 {
   "name": "poobot-card",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Poobot: a Home Assistant dashboard card for the Litter-Robot 4, in the Lucent design language.",
   "license": "MIT",
   "private": true,

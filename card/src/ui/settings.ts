@@ -57,6 +57,7 @@ export class PoobotSettings extends Part {
       this.toggle("smartDetection", "Ignore false alarms", "A cat only counts when the scale and the entrance both see one"),
       this.toggle("odorControl", "Clean sooner after a smelly visit"),
       this.toggle("buttonLock", "Lock the buttons on the robot"),
+      this.c.config.links?.map(({ name, detail = "", path }) => html`<poobot-lu-setting heading=${name} detail=${detail}><poobot-lu-button label="Open" @click=${() => this.c.leave(path)}></poobot-lu-button></poobot-lu-setting>`),
     ];
   }
 

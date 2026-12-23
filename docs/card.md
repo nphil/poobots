@@ -12,6 +12,7 @@ All optional, and all but `prefix`, `preset` and `entities` are in the dashboard
 | `name` | the device's name | Title on the card |
 | `shell` | `white` | `black` for a black robot |
 | `cats` | none | A list of `name`, `weight` (an entity with that cat's usual weight), `picture` (an image, person or camera entity, or an address) and `color`. The visit's weight decides who it was |
+| `links` | none | Your own places at the end of the first settings page: a list of `name`, `detail` and `path`, a pop-up of the dashboard (`#my-alerts`) or a path in Home Assistant |
 | `settings_hash` | none | The gear opens your own pop-up (for example `#my-settings`) instead of the built-in settings |
 | `prefix` | none | Find entities by the start of their id, for setups without a device |
 | `preset` | from the integration | Force `esphome`, `whiskerless` (also the Poobots local integration) or `litterrobot` (cloud) |

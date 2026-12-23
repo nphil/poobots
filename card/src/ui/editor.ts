@@ -24,12 +24,27 @@ const SCHEMA = [
       },
     },
   },
+  {
+    name: "links",
+    selector: {
+      object: {
+        multiple: true,
+        label_field: "name",
+        fields: {
+          name: { label: "Name", required: true, selector: { text: {} } },
+          detail: { label: "What it is", selector: { text: {} } },
+          path: { label: "Address, for example #my-alerts", required: true, selector: { text: {} } },
+        },
+      },
+    },
+  },
   { name: "settings_hash", selector: { text: {} } },
 ];
-const LABELS: Record<string, string> = { device_id: "Robot", name: "Name", shell: "Colour of the robot", cats: "Cats", settings_hash: "Open my own pop-up for settings" };
+const LABELS: Record<string, string> = { device_id: "Robot", name: "Name", shell: "Colour of the robot", cats: "Cats", links: "My own links in the settings", settings_hash: "Open my own pop-up for settings" };
 const HELP: Record<string, string> = {
   device_id: "Leave empty to find it automatically",
   cats: "The visit's weight decides who it was",
+  links: "A pop-up of this dashboard, or a path in Home Assistant",
   settings_hash: "For example #my-settings. Leave empty to use the built-in settings",
 };
 

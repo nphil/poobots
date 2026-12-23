@@ -102,7 +102,7 @@ mountHarness({
   },
   create: (hass, params) => {
     const card = document.createElement("poobot-card") as PoobotCard;
-    card.setConfig({ ...(params.get("shell") === "black" ? { shell: "black" as const } : {}), ...(params.get("cats") === "0" ? {} : { cats: CATS.map((cat) => ({ ...cat, picture: `image.${cat.name.toLowerCase()}` })) }) });
+    card.setConfig({ links: [{ name: "Phone alerts", detail: "Who gets them, and about what", path: "#my-alerts" }], ...(params.get("shell") === "black" ? { shell: "black" as const } : {}), ...(params.get("cats") === "0" ? {} : { cats: CATS.map((cat) => ({ ...cat, picture: `image.${cat.name.toLowerCase()}` })) }) });
     card.hass = Object.assign(hass.view(), { config: { components: ["poobots"] } }) as unknown as PoobotCard["hass"];
     const page = params.get("page") as Page | null;
     if (page) setTimeout(() => card.controller.open(page), 60);
