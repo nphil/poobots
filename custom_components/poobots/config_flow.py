@@ -10,8 +10,6 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from bleak.exc import BleakError
-import voluptuous as vol
-
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,

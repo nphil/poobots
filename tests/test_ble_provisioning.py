@@ -4,17 +4,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import ipaddress
-from typing import Any
 
 import pytest
 
 from custom_components.poobots import ble_provisioning as bp
 from custom_components.poobots.ble_provisioning import (
+    REASON_WIFI_AUTH_FAILED,
+    USER_DESC_UUID,
     CertificateType,
     EndpointType,
     LR4BleProvisionError,
-    REASON_WIFI_AUTH_FAILED,
-    USER_DESC_UUID,
     WifiConnectFailedReason,
     WifiStationState,
     async_provision_lr4,
@@ -39,7 +38,6 @@ from custom_components.poobots.ble_provisioning import (
     wifi_set_config,
 )
 from custom_components.poobots.const import LR4_PROV_SERVICE_UUID
-
 
 # ---------------------------------------------------------------------------
 # Proto3 Wire Round-Trip Tests

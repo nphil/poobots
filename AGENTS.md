@@ -1,6 +1,6 @@
-# AGENTS.md — `nphil/poobots`
+# AGENTS.md: `nphil/poobots`
 
-Public repository for the unified Home Assistant Litter-Robot 4 integration (`custom_components/poobots`, `v0.3.0`), bundled animated dashboard card (`custom:poobot-card`), public ESPHome Stage 1/2 packages, and complete `LR4S` ESP32 + `STM32H563` reverse-engineering documentation.
+Home Assistant integration (`custom_components/poobots`), animated card (`custom:poobot-card`) and ESPHome firmware for the Whisker Litter-Robot 4. Start with `README.md`, then `docs/architecture.md`.
 
 ## STRICT PUBLIC REPOSITORY PRIVACY RULE
 
@@ -12,39 +12,42 @@ This repo is **public on GitHub** (`https://github.com/nphil/poobots`).
 
 Run a `git grep` check before every commit and push. Keep live device configs, secrets, and raw firmware dumps in private local directories outside this repository.
 
-## Repository Layout
+## Layout
 
-- `custom_components/poobots/` — Zero-dependency (`requirements: []`) HA Integration (`v0.3.0`):
-  - `acme.py` & `certs.py` — 3-mode Amazon Root CA 1 cert provisioning (`poobots.15ch.uk` Quick Setup relay, AWS ACM Public ACME, Manual Cert) + local 25-year Device CA + mTLS & OTA HTTPS SSL contexts.
-  - `protocol.py` & `mqtt_server.py` — Pure-Python TLS 1.2 mTLS MQTT 3.1.1 broker (`:8883`), unsafe-opcode blocklist (`0xA3`/`0xA4`/`0xAC`/`0xAD`), Option A telemetry/commands, and AWS IoT Jobs OTA dispatch.
-  - `ble_provisioning.py` — Pure-Python Protocomm protobuf codec + native HA Bluetooth / BLE proxy guided pairing (`b7ee1c20-dcfd-4208-8813-14845cac5212`).
-  - `ota_manager.py` — Option B anti-brick wireless ESPHome orchestrator (strict `LR4S` + `ESP 1.4.4` allowlist, idle/cat/bonnet/fault gate, SHA-256 + `0xE9` magic validation, Stage 1 `/info` audit with auto `/boot-stock` revert, mandatory double-verified 8 MiB backup gate, resumable checkpoints, Stage 2 YAML generator).
-  - `support_report.py` & `diagnostics.py` — 400-line ring buffer + strict `Redactor` for privacy-scrubbed "Copy report for GitHub" (also exposed via `poobots/support_report` WS and card Settings menu).
-  - `hub.py`, `config_flow.py`, `websocket_api.py`, `__init__.py`, `entity.py`, `sensor.py`, `binary_sensor.py`, `button.py`, `switch.py`, `select.py`, `number.py`.
-- `www/poobot-card.js`, `dist/poobot-card.js`, & `custom_components/poobots/www/poobot-card.js` — Zero-dependency ES module Lovelace card (`custom:poobot-card`, currently `v0.3.2`, including one-tap ESPHome firmware updates with idle/cat safety guard). **Always keep all three copies byte-identical.**
-- `esphome/` — Clean public Stage 1 (`poobot-stage1.yaml`, zero-secret `poobot-stage1-improv.yaml` with hardware-RNG per-boot backup token, `lr4_stage1` `/info`, `/flash.bin`, `/boot-stock`) and Stage 2 (`poobot-base.yaml`, `poobot-ble-proxy.yaml`, `poobot-improv.yaml` with `http_request` OTA self-updater via `poobot-improv-manifest.json`) packages.
-- `tests/` — Pytest suite covering cert/ACME, mTLS MQTT broker, BLE Protocomm, all 6 Option B anti-brick guards, support-report redaction, and HA integration imports. Run with `/data/home/.cache/therafree-venv/bin/pytest -v tests/`.
-- `hacs.json` — HACS / HA Marketplace **Integration** manifest (auto-registers bundled `poobot-card.js`).
-- `docs/wireless-ota-re.md` — Zero-disassembly wireless OTA migration from stock `ESP 1.4.4` → `esphome-litter-robot`, verified 8 MiB stock flash backup procedure, Wi-Fi hardening, and active 3-slot BLE proxy benchmarks (`11 h+` soak, `0` Wi-Fi drops, `102 KB` free heap).
-- `docs/stm32h563-re.md` — Strictly read-only AN3155 dump & 100% disassembly of the `LR4S` `STM32H563` mainboard MCU (83 read / 26 write UART registers, ADC scaling, I2C1 `3× VL53L0X` curtain ToF sensors, 5-segment LED arch driver, unclamped DFI drawer math, verified 128.2 s live cycle kinematics, and zero-solder USB-A `WasteSense` path).
-- `docs/protocol.md` — BLE onboarding, local TLS MQTT (`whiskerless`), and UART register summary.
-- `docs/esphome-flashing.md` — Wireless OTA (Option A) and physical UART pad flashing (Option B) guides.
-- `docs/architecture.md` & `docs/dashboard-plan.md` — Dashboard, notification, and multi-cat attribution architecture.
-- `examples/` — Sanitized dashboard, notification, and cat-attribution YAML templates.
+| Path | What |
+|---|---|
+| `custom_components/poobots/` | The integration. `hub.py` owns everything; `protocol.py` + `mqtt_server.py` stock firmware over local MQTT; `certs.py` + `acme.py` certificates; `ble_provisioning.py` pairing; `ota_manager.py` wireless upgrade; `support_report.py` redaction. No PyPI requirements |
+| `www/poobot-card.js` | The card. Byte-identical copies in `dist/` and `custom_components/poobots/www/`. See `docs/card.md` |
+| `esphome/components/poobot_lr4/` | Our firmware component. Decisions live in `poobot_logic.h` (plain C++, tested on a PC) |
+| `esphome/stage2/`, `esphome/stage1/` | Firmware packages, and the backup bootstrap for wireless installs. See `docs/firmware.md` |
+| `tests/` | `pytest`; `tests/card/` for the card; `tests/firmware/` for the firmware's decisions, and `sim/`, a pretend robot that lives through months of cats and trouble with the real component |
+| `examples/` | One dashboard, cat attribution, alerts |
+| `docs/` | How it works now. `*-re.md` are the reverse-engineering references |
 
-## Testing & Releasing `poobot-card.js`
+## Test
 
-1. Edit `www/poobot-card.js`, bump `CARD_VERSION`, and copy to `dist/poobot-card.js`:
-   ```bash
-   cp www/poobot-card.js dist/poobot-card.js
-   ```
-2. Syntax check as an ES module (`node --check` requires `.mjs`):
-   ```bash
-   cp www/poobot-card.js /tmp/check_poobot.mjs && node --check /tmp/check_poobot.mjs && rm -f /tmp/check_poobot.mjs
-   ```
-3. Smoke-test `PoobotCard._render()` against live or mocked Home Assistant states in Node before tagging (catches `this._map` typos and entity-suffix collisions).
-4. Release to GitHub (`vX.Y.Z` annotated tag + `gh release create vX.Y.Z`), then refresh HA Marketplace and install via `update.install` on `update.poobots_card`.
+```bash
+coverage run -m pytest && coverage report          # integration, examples, and the firmware logic (needs g++)
+mypy && ruff check custom_components tests
+node --test tests/card/card.test.mjs
+esphome compile tests/firmware/poobot-ci.yaml      # ESPHome 2026.12+
+```
 
-## Hardware Safety Boundary
+`.github/workflows/ci.yml` runs the same checks and shows what to install. Settings are in `pyproject.toml`. Use `coverage run`, not `pytest --cov`: the plugin starts too early for Home Assistant's own imports.
 
-- **Never** send STM32 flash erase/write/unprotect commands (`0x44`, `0x31`, `0x73`, `0x92`) over the AN3155 bootloader. The `STM32H563` enforces all physical cat-safety interlocks (anti-pinch, weight/curtain pause, motor current limits). All hardware monitoring and controls (`0x38` USB power, `0x03` scale tare, `0x0C` manual hopper dispense, `0x4E`/`0x4F` cycle telemetry) use the standard UART register protocol.
+## Release
+
+1. Set one version everywhere: `manifest.json`, `CARD_VERSION` in `www/poobot-card.js` (copy the file to its two other places), `poobots_version` and the example `ref:` in `esphome/stage2/poobot-base.yaml`. A test fails when they differ.
+2. Commit, tag `vX.Y.Z`, push, `gh release create`. The firmware packages fetch `poobot_lr4` from that tag, so tag before building the images.
+3. Build `poobot-improv.yaml` and Stage 1 Improv, attach the images, `SHA256SUMS.txt` and `poobot-improv-manifest.json`.
+4. Update the integration through the Home Assistant Marketplace and restart Home Assistant.
+
+## Safety rules
+
+- Never send STM32 bootloader erase, write or unprotect commands (`0x44`, `0x31`, `0x73`, `0x92`), or the macros `0xA3`, `0xA4`, `0xAC`, `0xAD`. The mainboard holds every cat-safety stop.
+- Anything that moves litter or zeroes the scale must go through `safe_to_act()` in the firmware, and be locked in the card.
+- `Smart Cat Detection` presses Reset by design; never add another automatic button press without a test for "cat still inside". The cycles we start ourselves (`clean_forgotten_`) go through the same checks as a command. Whatever counts as a visit must also reach it through `on_cat_confirmed`, or that visit is never cleaned.
+- Read the robot's status rarely (see `STATUS_RECHECK_MS`): each answer restarts upstream's 10 and 60 second timers.
+- Stage 1 must stay unable to confirm itself, to take an update or to erase settings before the backup is verified.
+- An unknown status or reading is unknown. Never treat it as Ready. One message, or one reading, never decides anything important: any of them can be lost or garbled.
+- After a change in `esphome/components/poobot_lr4/`, run `python tests/firmware/sim/many_lives.py 200 1`, not only the few lives in the test suite. It found what three careful reviews did not.

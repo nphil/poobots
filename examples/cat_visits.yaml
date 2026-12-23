@@ -1,0 +1,88 @@
+# Works out which of two cats visited, by weight. A package: put it in /config/packages/.
+# Needs the Poobots ESPHome firmware. Change "poobot" to your robot's name, and set both weights
+# once under Settings > Devices & services > Helpers.
+#
+# It triggers on the time of the visit, not on the weight, so two visits with the same weight both
+# count. The firmware keeps the visits made while Home Assistant is away and hands them over one by
+# one; the helper remembers the last one handled, so none is counted twice.
+input_number:
+  cat_a_weight: { name: Cat A weight, min: 2, max: 30, step: 0.01, unit_of_measurement: lb }
+  cat_b_weight: { name: Cat B weight, min: 2, max: 30, step: 0.01, unit_of_measurement: lb }
+counter:
+  cat_a_visits_today: { name: Cat A visits today }
+  cat_b_visits_today: { name: Cat B visits today }
+input_datetime:
+  last_counted_visit: { name: Last counted visit, has_date: true, has_time: true }
+
+automation:
+  - id: litter_box_count_visit
+    alias: Litter box - Count the visit for the right cat
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: sensor.poobot_last_visit
+        not_to: [unknown, unavailable]
+    actions:
+      - variables:
+          visit: "{{ as_timestamp(trigger.to_state.state, 0) }}"
+          last: "{{ state_attr('input_datetime.last_counted_visit', 'timestamp') | float(0) }}"
+      # Not a condition of the automation: a run that waits in the queue must be checked when its turn comes.
+      - alias: This visit has not been counted yet
+        condition: template
+        value_template: "{{ visit > last + 1 }}"
+      - alias: After a reconnect the weight may arrive just behind the time
+        wait_template: "{{ states('sensor.poobot_last_visit_weight') | is_number }}"
+        timeout: 5 # visits are at least ten seconds apart
+      - variables:
+          # Without a weight of its own, a visit must not borrow that of the next one.
+          weight: >
+            {{ (states('sensor.poobot_last_visit') == trigger.to_state.state) | int
+               * states('sensor.poobot_last_visit_weight') | float(0)
+               * (2.20462 if state_attr('sensor.poobot_last_visit_weight', 'unit_of_measurement') == 'kg' else 1) }}
+          to_a: "{{ (weight - states('input_number.cat_a_weight') | float(0)) | abs }}"
+          to_b: "{{ (weight - states('input_number.cat_b_weight') | float(0)) | abs }}"
+          cat: >
+            {{ 'cat_a' if to_a <= 1.2 and to_a + 0.15 < to_b else 'cat_b' if to_b <= 1.2 and to_b + 0.15 < to_a else '' }}
+          today: "{{ now().strftime('%Y-%m-%d') }}"
+      - alias: The first visit of a new day starts at zero, also when midnight was missed
+        if:
+          - condition: template
+            value_template: "{{ last | timestamp_custom('%Y-%m-%d') != today }}"
+        then:
+          - action: counter.reset
+            target: { entity_id: [counter.cat_a_visits_today, counter.cat_b_visits_today] }
+      - alias: The weight clearly belongs to one cat
+        if:
+          - condition: template
+            value_template: "{{ cat != '' }}"
+        then:
+          - action: input_number.set_value
+            target: { entity_id: "input_number.{{ cat }}_weight" }
+            data: { value: "{{ weight | round(2) }}" }
+          - alias: A visit just before midnight, or during a long outage, was not today
+            if:
+              - condition: template
+                value_template: "{{ visit | timestamp_custom('%Y-%m-%d') == today }}"
+            then:
+              - action: counter.increment
+                target: { entity_id: "counter.{{ cat }}_visits_today" }
+      - action: input_datetime.set_datetime
+        target: { entity_id: input_datetime.last_counted_visit }
+        data: { timestamp: "{{ visit }}" }
+
+  - id: litter_box_new_day
+    alias: Litter box - Start the day at zero visits
+    triggers:
+      - trigger: time
+        at: "00:00:00"
+      - trigger: homeassistant # it may have been off at midnight
+        event: start
+    conditions:
+      - alias: No visit was counted today yet
+        condition: template
+        value_template: >
+          {{ state_attr('input_datetime.last_counted_visit', 'timestamp') | float(0) | timestamp_custom('%Y-%m-%d')
+             != now().strftime('%Y-%m-%d') }}
+    actions:
+      - action: counter.reset
+        target: { entity_id: [counter.cat_a_visits_today, counter.cat_b_visits_today] }

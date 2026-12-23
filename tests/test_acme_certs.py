@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -16,7 +16,6 @@ from custom_components.poobots.acme import (
     validate_lr4_chain,
 )
 from custom_components.poobots.certs import PoobotsCertStore
-
 from tests.conftest import (
     InMemoryHAStore,
     generate_self_signed_rsa_cert,
@@ -64,7 +63,7 @@ async def test_cert_store_creates_25y_device_ca_and_mints_robot_creds() -> None:
     cn_attrs = dev_cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
     assert [attr.value for attr in cn_attrs] == ["LR4S000001"]
     assert dev_cert.issuer == ca_cert.subject
-    assert dev_cert.not_valid_after_utc - datetime.now(timezone.utc) > timedelta(
+    assert dev_cert.not_valid_after_utc - datetime.now(UTC) > timedelta(
         days=365 * 24
     )
     eku = dev_cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
@@ -100,7 +99,7 @@ def test_validate_lr4_chain_accepts_valid_amazon_chain_and_rejects_key_mismatch(
     not_before, not_after = validate_lr4_chain(
         fullchain_pem, key_pem, "broker.example.com"
     )
-    assert not_before < datetime.now(timezone.utc) < not_after
+    assert not_before < datetime.now(UTC) < not_after
 
     _, wrong_key_pem = generate_self_signed_rsa_cert("broker.example.com")
     with pytest.raises(CertProvisionError) as exc_info:

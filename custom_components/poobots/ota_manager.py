@@ -168,10 +168,8 @@ class RobotCheckpoint:
         raw = data or {}
         raw_port = raw.get("stage1_port")
         try:
-            stage1_port = (
-                int(raw_port) if raw_port is not None else DEFAULT_STAGE1_HTTP_PORT
-            )
-        except (TypeError, ValueError):
+            stage1_port = int(raw_port) if raw_port is not None else DEFAULT_STAGE1_HTTP_PORT
+        except TypeError, ValueError:
             stage1_port = DEFAULT_STAGE1_HTTP_PORT
         return cls(
             serial=serial,
@@ -234,7 +232,7 @@ class CheckpointStore:
         if store is not None:
             self._store = store
         elif hass is not None:
-            from homeassistant.helpers.storage import Store  # noqa: PLC0415
+            from homeassistant.helpers.storage import Store
 
             # The checkpoint holds the Stage 1 token.
             self._store = Store[dict[str, Any]](hass, storage_version, storage_key, private=True)
@@ -691,6 +689,20 @@ async def _emit_progress(
         await outcome
 
 
+def _url_host(host: str) -> str:
+    """A validated host or IP literal, safe to place in a URL."""
+    clean = host.strip()
+    if _HOSTNAME_RE.fullmatch(clean):
+        return clean
+    try:
+        address = ipaddress.ip_address(clean.strip("[]"))
+    except ValueError:
+        raise OtaSafetyAbortError(
+            "invalid_host", "That is not a host name or IP address."
+        ) from None
+    return f"[{address}]" if address.version == 6 else str(address)
+
+
 class LocalOtaHttpsServer:
     """Single-image temporary HTTPS server for stock ``esp_https_ota`` downloads.
 
@@ -852,6 +864,93 @@ class LocalOtaHttpsServer:
 # =============================================================================
 
 
+def _check_token(token: str) -> str:
+    clean = (token or "").strip()
+    if not _TOKEN_RE.fullmatch(clean):
+        raise OtaSafetyAbortError(
+            "invalid_token", "The backup token is empty or has characters Stage 1 never uses."
+        )
+    return clean
+
+
+def _stage1_url(host: str, port: int, path: str) -> str:
+    if not 0 < port < 65536:
+        raise OtaSafetyAbortError("invalid_host", "The Stage 1 port must be between 1 and 65535.")
+    return f"http://{_url_host(host)}:{port}{path}"
+
+
+async def _stage1_call(
+    session: aiohttp.ClientSession,
+    method: str,
+    host: str,
+    port: int,
+    path: str,
+    token: str,
+    code: str,
+) -> tuple[int, bytes]:
+    """One small Stage 1 request with a deadline, no redirects and a bounded reply."""
+    url = _stage1_url(host, port, path)
+    params = {"token": _check_token(token)}
+    body = bytearray()
+    try:
+        async with session.request(
+            method, url, params=params, timeout=_STAGE1_TIMEOUT, allow_redirects=False
+        ) as resp:
+            async for chunk in resp.content.iter_chunked(4096):
+                body += chunk
+                if len(body) > _MAX_JSON_BYTES:
+                    raise OtaSafetyAbortError(code, f"Stage 1 {path} sent an oversized reply.")
+            return resp.status, bytes(body)
+    except (aiohttp.ClientError, TimeoutError, OSError, ValueError) as err:
+        # The error text can contain the URL with the token; keep only its type.
+        raise OtaSafetyAbortError(
+            code, f"Could not talk to Stage 1 {path}: {type(err).__name__}."
+        ) from None
+
+
+def _json_reply(status: int, body: bytes, path: str, code: str) -> dict[str, Any]:
+    if status != 200:
+        raise OtaSafetyAbortError(code, f"Stage 1 {path} answered HTTP {status}.")
+    try:
+        data = json.loads(body)
+    except ValueError, RecursionError:
+        data = None
+    if not isinstance(data, dict):
+        raise OtaSafetyAbortError(code, f"Stage 1 {path} did not return a JSON object.")
+    return data
+
+
+async def async_trigger_boot_stock(
+    session: aiohttp.ClientSession,
+    host: str,
+    port: int = DEFAULT_STAGE1_HTTP_PORT,
+    token: str = "",
+) -> dict[str, Any]:
+    """Send ``POST /boot-stock`` to Stage 1 to revert to stock ESP 1.4.4."""
+    status, body = await _stage1_call(
+        session, "POST", host, port, "/boot-stock", token, "boot_stock_failed"
+    )
+    data = _json_reply(status, body, "/boot-stock", "boot_stock_failed")
+    if not isinstance(data.get("rebooting_to"), str):
+        raise OtaSafetyAbortError(
+            "boot_stock_failed", "Stage 1 did not confirm that it is rebooting into stock."
+        )
+    return data
+
+
+async def _async_unlock_stage1_ota(
+    session: aiohttp.ClientSession, host: str, port: int, token: str
+) -> None:
+    """Tell Stage 1 the backup is safe, so it may accept the Stage 2 upload."""
+    status, body = await _stage1_call(
+        session, "POST", host, port, "/unlock-ota", token, "unlock_failed"
+    )
+    if status == 404:  # a Stage 1 without the OTA lock
+        return
+    if _json_reply(status, body, "/unlock-ota", "unlock_failed").get("ota_unlocked") is not True:
+        raise OtaSafetyAbortError("unlock_failed", "Stage 1 did not unlock OTA.")
+
+
 @dataclass(frozen=True, slots=True)
 class Stage1AuditResult:
     """Validated partition and flash metadata reported by Stage 1 ``/info``."""
@@ -910,11 +1009,12 @@ def audit_stage1_info(info: dict[str, Any]) -> Stage1AuditResult:
         physical_size = _info_int(info.get("flash_physical_size"))
     except ValueError:
         raise OtaSafetyAbortError(
-            "invalid_flash_size",
-            f"Stage 1 reported a non-numeric flash_size: {info.get('flash_size')!r}.",
-        ) from exc
-
-    if flash_size != OTA_REQUIRED_FLASH_SIZE_BYTES:
+            "invalid_flash_size", "Stage 1 did not report a numeric flash size."
+        ) from None
+    if (
+        flash_size != OTA_REQUIRED_FLASH_SIZE_BYTES
+        or physical_size != OTA_REQUIRED_FLASH_SIZE_BYTES
+    ):
         raise OtaSafetyAbortError(
             "unexpected_flash_size",
             (
@@ -931,16 +1031,18 @@ def audit_stage1_info(info: dict[str, Any]) -> Stage1AuditResult:
             "Stage 1 /info is missing 'running' or 'next_ota' partition metadata.",
         )
 
-    try:
-        running_addr = int(running["address"])
-        running_size = int(running["size"])
-        next_addr = int(next_ota["address"])
-        next_size = int(next_ota["size"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise OtaSafetyAbortError(
-            "invalid_ota_partitions",
-            "Stage 1 /info contains malformed OTA partition address or size fields.",
-        ) from exc
+    slots: dict[str, tuple[int, int]] = {}
+    for key, slot in (("running", running), ("next_ota", next_ota)):
+        try:
+            if slot["type"] != 0 or slot["subtype"] not in _APP_SUBTYPES:
+                raise ValueError("not an OTA app slot")
+            slots[key] = (_info_int(slot["address"]), _info_int(slot["size"]))
+        except KeyError, ValueError:
+            raise OtaSafetyAbortError(
+                "invalid_ota_partitions",
+                f"Stage 1 /info does not describe '{key}' as an OTA application slot.",
+            ) from None
+    (running_addr, running_size), (next_addr, next_size) = slots["running"], slots["next_ota"]
 
     for label, size, code in (
         ("Running", running_size, "running_slot_too_small"),

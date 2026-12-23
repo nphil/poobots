@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import sys
 from typing import Any
@@ -59,7 +59,7 @@ def generate_self_signed_rsa_cert(
 ) -> tuple[str, str]:
     """Generate a test RSA certificate + private key PEM pair."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=key_size)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hostname)])
     issuer = (
         x509.Name(
@@ -107,7 +107,7 @@ def generate_test_amazon_chain(
 ) -> tuple[str, str, str]:
     """Generate a synthetic CA -> leaf chain whose issuer matches Amazon Root CA 1."""
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     ca_name = x509.Name(
         [
             x509.NameAttribute(NameOID.COUNTRY_NAME, "US"),

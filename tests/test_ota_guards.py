@@ -26,28 +26,40 @@ from custom_components.poobots.ota_manager import (
     validate_esp32_app_image,
     validate_firmware_image,
 )
-
 from tests.conftest import InMemoryHAStore, generate_test_amazon_chain
-
 
 SERIAL = "LR4S000001"
 
 
-def test_preflight_passes_safe_lr4s_144_ready() -> None:
-    """Guard 1 & 2 pass when LR4S + ESP 1.4.4 + Ready + connected + clear interlocks."""
-    res = evaluate_ota_preflight(
-        serial="LR4S000001",
-        esp_version="1.4.4",
-        mainboard_version="1.1.2",
-        status="ready",
-        cat_detected=False,
-        bonnet_removed=False,
-        fault=None,
-        connected=True,
-    )
-    assert res.allowed is True
-    assert res.blockers == []
-    assert res.warnings == []
+def make_app_image(
+    project: str = "litter-robot",
+    *,
+    payload: int = 4096,
+    flash_code: int = 3,
+    chip_id: int = 0,
+    append_hash: bool = True,
+) -> bytes:
+    """A structurally complete ESP32 application image (header, segments, checksum, hash)."""
+    descriptor = bytearray(256)
+    descriptor[0:4] = b"\x32\x54\xcd\xab"
+    descriptor[16 : 16 + 5] = b"1.4.4"
+    descriptor[48 : 48 + len(project)] = project.encode()
+    first = bytes(descriptor)
+    second = bytes(range(256)) * (payload // 256) + bytes(payload % 256)
+    header = bytearray(24)
+    header[0:4] = bytes([0xE9, 2, 2, flash_code << 4])
+    header[12:14] = chip_id.to_bytes(2, "little")
+    header[23] = int(append_hash)
+    image = bytearray(header)
+    checksum = 0xEF
+    for address, data in ((0x3F400020, first), (0x400D0020, second)):
+        image += struct.pack("<II", address, len(data)) + data
+        for byte in data:
+            checksum ^= byte
+    image += bytes((len(image) | 15) - len(image)) + bytes([checksum])
+    if append_hash:
+        image += hashlib.sha256(image).digest()
+    return bytes(image)
 
 
 PARTITIONS: tuple[tuple[int, int, int, int, str], ...] = (
@@ -108,9 +120,20 @@ def stage1_info() -> dict[str, Any]:
         "app_version": "2026.12.2",
         "flash_size": OTA_REQUIRED_FLASH_SIZE_BYTES,
         "flash_physical_size": OTA_REQUIRED_FLASH_SIZE_BYTES,
-        "running": {"label": "ota_1", "address": 0x210000, "size": 0x200000},
-        "next_ota": {"label": "ota_0", "address": 0x010000, "size": 0x200000},
-        "app_version": "stage1-1.0.0",
+        "running": {
+            "label": "ota_1",
+            "type": 0,
+            "subtype": 17,
+            "address": 0x210000,
+            "size": 0x200000,
+        },
+        "next_ota": {
+            "label": "ota_0",
+            "type": 0,
+            "subtype": 16,
+            "address": 0x10000,
+            "size": 0x200000,
+        },
     }
 
 

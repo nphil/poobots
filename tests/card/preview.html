@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- Every state of the card without a robot. Serve the repository root and open
+     /tests/card/preview.html?theme=light&width=375&state=cleaning&settings=1 -->
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Poobot card preview</title>
+<style>
+  :root { color-scheme: dark; --primary-text-color: #e8eaed; --secondary-text-color: #a4acb8; --card-background-color: #1c2128; --page: #101418; }
+  :root.light { color-scheme: light; --primary-text-color: #1b1f24; --secondary-text-color: #5c6672; --card-background-color: #ffffff; --page: #eef1f5; }
+  body { margin: 0; padding: 16px; background: var(--page); color: var(--primary-text-color); font: 16px system-ui, sans-serif; }
+  main { display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--w, 560px)), var(--w, 1fr))); align-items: start; }
+  h3 { margin: 0 0 6px; font-size: 13px; font-weight: 500; }
+  ha-card { display: block; border-radius: 12px; background: var(--card-background-color); }
+</style>
+<main></main>
+<script type="module">
+  import "../../www/poobot-card.js";
+  import { SCENARIOS, makeHass } from "./robot.mjs";
+  const query = new URLSearchParams(location.search);
+  const dark = query.get("theme") !== "light";
+  document.documentElement.classList.toggle("light", !dark);
+  const main = document.querySelector("main");
+  if (query.get("width")) main.style.setProperty("--w", `${query.get("width")}px`);
+  window.calls = [];
+  for (const name of query.get("state") ? [query.get("state")] : Object.keys(SCENARIOS)) {
+    const box = document.createElement("section");
+    const card = document.createElement("poobot-card");
+    card.setConfig({});
+    box.append(Object.assign(document.createElement("h3"), { textContent: name }), card);
+    main.append(box);
+    card.hass = makeHass(name, { dark, calls: window.calls });
+    if (query.get("settings")) card.shadowRoot.querySelector(".pb-gear").click();
+  }
+</script>

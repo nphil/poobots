@@ -1,0 +1,87 @@
+# The alerts worth a phone notification. A package: put it in /config/packages/.
+# Needs the Poobots ESPHome firmware. Change "poobot" and notify.notify to your names.
+#
+# The helper remembers what was announced. So a problem that began while Home Assistant was away is
+# still announced, and one that lasts is not announced again after every restart.
+input_text:
+  litter_box_announced: { name: Litter box problems already announced, max: 255 }
+
+automation:
+  - id: litter_box_problem
+    alias: Litter box - Tell me when it needs me
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.poobot_cleaning_overdue
+          - binary_sensor.poobot_waste_drawer_full
+          - binary_sensor.poobot_hopper_empty
+          - binary_sensor.poobot_mainboard_link
+          - sensor.poobot_fault
+        not_to: [unknown, unavailable]
+        for: "00:00:30"
+      # A problem that was there before this automation started listening causes no change any more.
+      - { trigger: homeassistant, event: start }
+      - { trigger: event, event_type: automation_reloaded }
+      - { trigger: time_pattern, hours: "/1" }
+    actions:
+      - alias: Right after a start, let everything report first
+        if:
+          - condition: template
+            value_template: "{{ trigger.platform in ['homeassistant', 'event'] }}"
+        then:
+          - delay: "00:00:40"
+      - repeat:
+          for_each:
+            - what: cleaning_overdue
+              entity: binary_sensor.poobot_cleaning_overdue
+              healthy: "off"
+              message: A cat visited, but the litter box was not cleaned. Please have a look.
+            - what: waste_drawer_full
+              entity: binary_sensor.poobot_waste_drawer_full
+              healthy: "off"
+              message: The waste drawer is full. Cleaning stops after three more cycles.
+            - what: hopper_empty
+              entity: binary_sensor.poobot_hopper_empty
+              healthy: "off"
+              message: The LitterHopper needs litter.
+            - what: mainboard_link
+              entity: binary_sensor.poobot_mainboard_link
+              healthy: "on"
+              message: The litter box does not respond. Unplug it for ten seconds.
+            - what: fault
+              entity: sensor.poobot_fault
+              healthy: "None"
+              message: The litter box stopped
+          sequence:
+            - variables:
+                solved: "{{ is_state(repeat.item.entity, repeat.item.healthy) }}"
+                # Something that lasts, not a flicker noticed while looking at another problem.
+                problem: >
+                  {{ states(repeat.item.entity) not in ['unknown', 'unavailable', repeat.item.healthy]
+                     and (now() - states[repeat.item.entity].last_changed).total_seconds() >= 29 }}
+                mark: "{{ repeat.item.what }}={{ states(repeat.item.entity) | slugify }}"
+                announced: "{{ states('input_text.litter_box_announced') | replace('unknown', '') }}"
+            - alias: This is news
+              if:
+                - condition: template
+                  value_template: "{{ problem and mark not in announced.split() }}"
+              then:
+                - action: notify.notify
+                  data:
+                    title: Litter box
+                    message: >
+                      {{ repeat.item.message }}{{ ': ' ~ states(repeat.item.entity) if repeat.item.what == 'fault' else '' }}
+                    data:
+                      tag: "litter_box_{{ repeat.item.what }}"
+            - alias: Remember it, or forget it when it is solved
+              if:
+                - condition: template
+                  value_template: "{{ problem or solved }}"
+              then:
+                - action: input_text.set_value
+                  target: { entity_id: input_text.litter_box_announced }
+                  data:
+                    value: >
+                      {{ (announced.split() | reject('match', repeat.item.what ~ '=') | list
+                          + ([mark] if problem else [])) | join(' ') }}

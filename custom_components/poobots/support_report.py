@@ -18,6 +18,10 @@ import re
 import time
 from typing import Any
 
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+
 from .const import ISSUES_URL, VERSION
 
 _PACKAGE = __name__.rsplit(".", 1)[0]
