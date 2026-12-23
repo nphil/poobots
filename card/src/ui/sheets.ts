@@ -6,7 +6,7 @@ import { renderIcon } from "lucent-ha";
 import { toNumber } from "../core/hass.ts";
 import type { Role } from "../core/roles.ts";
 import type { CatConfig, Visit } from "../core/visits.ts";
-import { ago, clock, duration, levels, plural } from "../core/words.ts";
+import { ago, clock, duration, hopperWords, levels, plural } from "../core/words.ts";
 import type { Page } from "../core/words.ts";
 import { Part, shared } from "./base.ts";
 import type { Point } from "./trend.ts";
@@ -104,7 +104,14 @@ export class PoobotDrawerSheet extends LevelSheet {
 }
 
 export class PoobotLitterSheet extends LevelSheet {
-  static styles = [shared, footer, css`.tile { padding: 10px 16px; border-radius: var(--lu-radius-row); background: var(--lu-tile); }`];
+  static styles = [
+    shared,
+    footer,
+    css`
+      .tile { padding: 10px 16px; border-radius: var(--lu-radius-row); background: var(--lu-tile); }
+      .hopper { display: flex; align-items: center; gap: 16px; padding-bottom: 6px; }
+    `,
+  ];
   protected readonly page = "litter";
   protected readonly level = "litterLevel";
 
@@ -114,9 +121,9 @@ export class PoobotLitterSheet extends LevelSheet {
     const says = !litter ? "" : litter.low ? "Low. Fill up to the line inside the globe" : "";
     return this.sheet("Litter", says, () => {
       const enabled = c.state("hopperEnabled");
+      const isSwitch = enabled?.entity_id.startsWith("switch.");
       const amount = c.state("dispenseTime");
       const seconds = toNumber(amount?.state);
-      const fill = !hopper ? "Not connected" : hopper.stuck ? "Jammed" : hopper.running ? "Adding litter" : hopper.empty ? "Needs litter" : hopper.percent === null ? "Ready" : `${Math.round(hopper.percent)}% full`;
       return html`
         <section class="gauge ${litter!.low ? "warn" : "ok"}">
           <div><strong>${litter!.percent === null ? "Not known" : `${Math.round(litter!.percent)}%`}</strong><span class="quiet">in the globe</span></div>
@@ -124,9 +131,9 @@ export class PoobotLitterSheet extends LevelSheet {
         </section>
         ${enabled || c.state("hopperStatus")
           ? html`<section>
-              <h3>LitterHopper</h3>
-              <poobot-lu-setting heading="Top up by itself" detail=${fill} ?busy=${c.ops.busy("hopperEnabled")} error=${c.ops.error("hopperEnabled")}>
-                ${enabled?.entity_id.startsWith("switch.") ? html`<poobot-lu-switch label="Top up by itself" .checked=${live(c.ops.shown("hopperEnabled", enabled.state) === "on")} ?disabled=${!c.known("hopperEnabled")} @lu-change=${(e: CustomEvent<{ value: boolean }>) => c.setSwitch("hopperEnabled", e.detail.value)}></poobot-lu-switch>` : nothing}
+              <div class="hopper"><poobot-hopper .robot=${c.robot} .shell=${c.config.shell ?? "white"} .dark=${c.hass!.themes?.darkMode === true}></poobot-hopper><div><h3>LitterHopper</h3><p class="quiet">${isSwitch && enabled!.state === "off" ? "Switched off" : hopperWords(c.robot!).state}</p></div></div>
+              <poobot-lu-setting heading="Top up by itself" detail="During a clean, when the globe runs low" ?busy=${c.ops.busy("hopperEnabled")} error=${c.ops.error("hopperEnabled")}>
+                ${isSwitch ? html`<poobot-lu-switch label="Top up by itself" .checked=${live(c.ops.shown("hopperEnabled", enabled!.state) === "on")} ?disabled=${!c.known("hopperEnabled")} @lu-change=${(e: CustomEvent<{ value: boolean }>) => c.setSwitch("hopperEnabled", e.detail.value)}></poobot-lu-switch>` : nothing}
               </poobot-lu-setting>
               ${amount && seconds !== null
                 ? html`<div class="tile"><poobot-lu-slider stack label="Amount to add by hand" unit="s" min=${Number(amount.attributes["min"] ?? 1)} max=${Number(amount.attributes["max"] ?? 20)} step=${Number(amount.attributes["step"] ?? 1)} .value=${live(c.ops.shown("dispenseTime", seconds))} @lu-change=${(e: CustomEvent<{ value: number }>) => c.setNumber("dispenseTime", e.detail.value)}></poobot-lu-slider></div>`

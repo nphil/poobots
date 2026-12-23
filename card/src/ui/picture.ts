@@ -8,6 +8,8 @@ import type { Clump } from "../core/litter.ts";
 import type { Robot } from "../core/robot.ts";
 import { lightOf } from "../core/words.ts";
 import { ART, WINDOW } from "./art.ts";
+import { shell } from "./base.ts";
+import { showHopper, tank } from "./hopper.ts";
 
 /** The globe turns so slowly that more pictures a second than this cannot be told apart. */
 const FRAME_MS = 38;
@@ -21,17 +23,16 @@ export class PoobotPicture extends LitElement {
     dark: { type: Boolean, reflect: true },
     active: { type: Boolean },
   };
-  static styles = css`
-    :host { display: block; min-width: 0; --shell: #eef1f5; --shell-high: #fff; --shell-low: #c9d2dc; --edge: #9aa6b3; --seam: #b3bdc8; --waste: #8f8878; --waste-light: #b9b1a0; --clump: #857b6c; --clump-light: #a89d8c; --fur: #d2c9bd; --fur-low: #a69c8f; --fur-high: #efe9e0; --light: transparent; }
-    :host([dark]) { --shell: #e4e8ed; --shell-high: #f7f9fa; --shell-low: #b9c3ce; --edge: #8995a2; }
-    :host([shell="black"]) { --shell: #2b3038; --shell-high: #3d444e; --shell-low: #171b20; --edge: #0d1013; --seam: #4a525d; }
-    :host([shell="black"][dark]) { --edge: #59626e; }
+  static styles = [shell, tank, css`
+    :host { display: block; min-width: 0; --waste: #8f8878; --waste-light: #b9b1a0; --clump: #857b6c; --clump-light: #a89d8c; --fur: #d2c9bd; --fur-low: #a69c8f; --fur-high: #efe9e0; --light: transparent; }
     svg { display: block; width: 100%; height: 100%; overflow: visible; transition: opacity var(--lu-motion-layer, 220ms) ease; }
     svg[data-asleep] { opacity: 0.55; }
     [data-part="globe"] { visibility: hidden; }
     [data-open] [data-part="globe"] { visibility: visible; }
     [data-part="bonnet"] { transform-origin: 60px 190px; transition: transform 420ms cubic-bezier(0.3, 0, 0.2, 1); }
     [data-open] [data-part="bonnet"] { transform: rotate(5deg) translateY(-7px); }
+    [data-part="hopper"] > * { vector-effect: non-scaling-stroke; }
+    [data-hopper="gone"] [data-part="hopper"] { visibility: hidden; }
     [data-part="cat"] { opacity: 0; transition: opacity 260ms ease; }
     [data-cat] [data-part="cat"] { opacity: 1; }
     [data-part="light"] { transition: stroke 260ms ease; }
@@ -45,7 +46,7 @@ export class PoobotPicture extends LitElement {
     }
     @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
     @keyframes pour { to { transform: translateY(var(--fall, 126px)); } }
-  `;
+  `];
 
   declare robot: Robot | null;
   /** Visits that have not been cleaned up yet. */
@@ -99,6 +100,7 @@ export class PoobotPicture extends LitElement {
     svg.toggleAttribute("data-blink", light.blink);
     svg.toggleAttribute("data-pouring", r.hopper?.running === true);
     svg.dataset["full"] = r.drawer.tone;
+    showHopper(svg, r);
     this.style.setProperty("--light", { blue: "#2f6bff", red: "#f0402f", green: "#22c55e", yellow: "#f5b301", purple: "#8b5cf6", off: "transparent" }[light.color]);
     this.parts["night"]![0]!.setAttribute("opacity", light.color === "off" ? "0" : String(this.night));
 

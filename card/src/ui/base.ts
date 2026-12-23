@@ -43,6 +43,14 @@ export abstract class Part extends LitElement {
   }
 }
 
+/** The colours of the robot's plastic, for everything drawn of it. */
+export const shell = css`
+  :host { --shell: #eef1f5; --shell-high: #fff; --shell-low: #c9d2dc; --edge: #9aa6b3; --seam: #b3bdc8; }
+  :host([dark]) { --shell: #e4e8ed; --shell-high: #f7f9fa; --shell-low: #b9c3ce; --edge: #8995a2; }
+  :host([shell="black"]) { --shell: #2b3038; --shell-high: #3d444e; --shell-low: #171b20; --edge: #0d1013; --seam: #4a525d; }
+  :host([shell="black"][dark]) { --edge: #59626e; }
+`;
+
 export const shared = css`
   :host { display: block; min-width: 0; color: var(--lu-ink); font: 400 var(--lu-type-body)/1.4 var(--lu-font); }
   [hidden] { display: none !important; }

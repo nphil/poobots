@@ -3,6 +3,7 @@ import { LuButton, LuChoice, LuHoldButton, LuRoot, LuSetting, LuSheet, LuSlider,
 import { PoobotCard } from "./card.ts";
 import { PoobotDay } from "./ui/day.ts";
 import { PoobotCardEditor } from "./ui/editor.ts";
+import { PoobotHopper } from "./ui/hopper.ts";
 import { PoobotHub } from "./ui/hub.ts";
 import { PoobotPicture } from "./ui/picture.ts";
 import { PoobotSettings } from "./ui/settings.ts";
@@ -12,6 +13,7 @@ import { version } from "../package.json";
 
 const ELEMENTS: Record<string, CustomElementConstructor> = {
   "poobot-picture": PoobotPicture,
+  "poobot-hopper": PoobotHopper,
   "poobot-day": PoobotDay,
   "poobot-trend": PoobotTrend,
   "poobot-drawer-sheet": PoobotDrawerSheet,

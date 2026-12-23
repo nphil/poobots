@@ -29,7 +29,7 @@ export class PoobotHub extends Part {
       .levels { display: grid; gap: 2px; }
       .level { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 18px; align-items: center; gap: 8px 10px; width: calc(100% + 20px); min-height: 56px; margin-inline: -10px; padding: 8px 6px 10px 10px; border-radius: var(--lu-radius-control); }
       .level .note { color: var(--lu-ink-2); font-size: var(--lu-type-label); line-height: 1.3; text-align: end; }
-      .level.warn .note, .level.bad .note { color: var(--lu-ink); font-weight: 500; }
+      .level.loud .note { color: var(--lu-ink); font-weight: 500; }
       .level strong { min-width: 2.8em; font-weight: 600; text-align: end; font-variant-numeric: tabular-nums; }
       .level > .icon { --lu-icon: 18px; color: var(--lu-ink-3); }
       .level .bar { grid-column: 1 / 4; }
@@ -72,7 +72,7 @@ export class PoobotHub extends Part {
         <div class="act">${this.act()}</div>
         ${this.problem("clean", "reset", "power")}
         <div class="levels">
-          ${levels(r).map((level) => html`<button class="level ${level.tone}" @click=${() => c.open(level.page)}>
+          ${levels(r).map((level) => html`<button class="level ${level.tone} ${level.loud ? "loud" : ""}" @click=${() => c.open(level.page)}>
             <span>${level.label}</span><span class="note">${level.note}</span><strong>${level.percent === null ? "" : `${Math.round(level.percent)}%`}</strong>${renderIcon("mdi:chevron-right")}
             <span class="bar"><i style=${level.percent ? `width:${level.percent}%` : "width:0;min-width:0"}></i>${level.mark === null ? nothing : html`<b style=${`left:${level.mark}%`}></b>`}</span>
           </button>`)}

@@ -15,6 +15,36 @@ export const WINDOW = { bottom: 290, height: 28 };
 const RECESS = "M90 259Q160 264 230 259V267C229 281 214 288.500 190 290H130C106 288.500 91 281 90 267Z";
 const BODY = "M63.500 203C64 225 66 250 70.500 280C73 296 76 309 79 316C83 325 90 329 101 331.500C118 334.500 138 335 160 335S202 334.500 219 331.500C230 329 237 325 241 316C244 309 247 296 249.500 280C254 250 256 225 256.500 203Z";
 
+/** Litter, in the globe and, finer because it is drawn larger, in the hopper. */
+const GRAINS = `<circle cx="3" cy="4" r="1" fill="#8d8577"/><circle cx="11" cy="2.5" r=".8" fill="#f3eee4"/><circle cx="8" cy="9.5" r="1.1" fill="#a59c8d"/><circle cx="15" cy="8" r=".8" fill="#80786b"/>`;
+const LITTER_FILLS = `<linearGradient id="litter" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ddd6c9"/><stop offset=".5" stop-color="#bfb7a9"/><stop offset="1" stop-color="#9c9486"/></linearGradient>
+    <pattern id="grains" width="17" height="13" patternUnits="userSpaceOnUse">${GRAINS}</pattern>`;
+
+/** The LitterHopper as you see it when you fill it, drawn from a photo: 43 wide, 49 high. `.fill` is the litter in it. */
+const GLASS = "M2.300 5H40.700L37.500 27.700C37.100 29.900 35.500 30.900 32.700 30.900H10.300C7.500 30.900 5.900 29.900 5.500 27.700Z";
+const FOOT = "M5.500 27.700C5.900 29.900 7.500 30.900 10.300 30.900H32.700C35.500 30.900 37.100 29.900 37.500 27.700L35 43.800C34.600 46.300 33.300 47.500 30.900 47.500H12.100C9.700 47.500 8.400 46.300 8 43.800Z";
+const TANK_FILLS = `<linearGradient id="smoke" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a434f"/><stop offset="1" stop-color="#12161c"/></linearGradient>
+    <linearGradient id="foot" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="var(--shell-low)"/><stop offset=".25" stop-color="var(--shell)"/><stop offset=".55" stop-color="var(--shell-high)"/><stop offset="1" stop-color="var(--shell-low)"/></linearGradient>
+    <pattern id="fine" width="17" height="13" patternUnits="userSpaceOnUse" patternTransform="scale(.42)">${GRAINS}</pattern>
+    <clipPath id="tank"><path d="${GLASS}"/></clipPath>`;
+const TANK = `<path d="${FOOT}" fill="url(#foot)" stroke="var(--edge)"/>
+    <path d="${GLASS}" fill="url(#smoke)"/>
+    <g clip-path="url(#tank)">
+      <g class="fill"><path d="M0 9.500C5 8 9 7.700 14 8.200S23 9.700 29 8.600S38 8 43 9V60H0Z" fill="url(#litter)"/><path d="M0 9.500H43V60H0Z" fill="url(#fine)" opacity=".6"/></g>
+      <path d="M37 5L33.800 31" stroke="#fff" stroke-opacity=".2" stroke-width="1.500"/>
+    </g>
+    <path class="glass" d="${GLASS}" fill="none" stroke="var(--edge)"/>
+    <rect x="1" y="1.200" width="41" height="4" rx="1.500" fill="var(--shell)" stroke="var(--edge)"/>`;
+
+export const HOPPER_ART = `
+<svg viewBox="0 0 43 49" aria-hidden="true" focusable="false">
+  <defs>
+    ${LITTER_FILLS}
+    ${TANK_FILLS}
+  </defs>
+  ${TANK}
+</svg>`;
+
 export const ART = `
 <svg viewBox="30 6 260 338" aria-hidden="true" focusable="false">
   <defs>
@@ -28,8 +58,8 @@ export const ART = `
     <linearGradient id="lip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--shell-high)"/><stop offset=".35" stop-color="var(--shell)"/><stop offset="1" stop-color="var(--shell-low)"/></linearGradient>
     <radialGradient id="inside" gradientUnits="userSpaceOnUse" cx="160" cy="112" r="104"><stop offset="0" stop-color="#2c343f"/><stop offset=".7" stop-color="#1a1f27"/><stop offset="1" stop-color="#0e1116"/></radialGradient>
     <radialGradient id="night" gradientUnits="userSpaceOnUse" cx="160" cy="44" r="150"><stop offset="0" stop-color="#ffe9c4" stop-opacity=".62"/><stop offset=".5" stop-color="#ffd9a0" stop-opacity=".18"/><stop offset="1" stop-color="#ffd9a0" stop-opacity="0"/></radialGradient>
-    <linearGradient id="litter" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ddd6c9"/><stop offset=".5" stop-color="#bfb7a9"/><stop offset="1" stop-color="#9c9486"/></linearGradient>
-    <pattern id="grains" width="17" height="13" patternUnits="userSpaceOnUse"><circle cx="3" cy="4" r="1" fill="#8d8577"/><circle cx="11" cy="2.5" r=".8" fill="#f3eee4"/><circle cx="8" cy="9.5" r="1.1" fill="#a59c8d"/><circle cx="15" cy="8" r=".8" fill="#80786b"/></pattern>
+    ${LITTER_FILLS}
+    ${TANK_FILLS}
     <pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(38)"><circle cx="4" cy="4" r="1.9" fill="#12161c"/></pattern>
     <clipPath id="opening"><circle cx="160" cy="132" r="90"/></clipPath>
     <clipPath id="chamber"><path data-part="front" d="${FRONT_CHAMBER}"/></clipPath>
@@ -40,6 +70,7 @@ export const ART = `
 
   <ellipse cx="160" cy="333.500" rx="112" ry="8.500" fill="url(#ground)"/>
 
+  <g data-part="hopper" transform="translate(178 58) scale(2.900)">${TANK}</g>
   <path d="${BODY}" fill="url(#base)" stroke="var(--edge)"/>
   <path d="M67 214C68 232 70 246 72.500 257C76 278 80 294 88 306C97 320 118 330 160 330S223 320 232 306C240 294 244 278 247.500 257C250 246 252 232 253 214Z" fill="url(#front)" stroke="var(--seam)" stroke-width=".9"/>
   <path d="M72.500 256.500Q160 265.500 247.500 256.500" fill="none" stroke="var(--seam)" stroke-width="1.100"/>

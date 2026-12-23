@@ -90,6 +90,7 @@ test("every scenario gets its own state, a headline and at most one bright butto
   const expected: Record<Scenario, string> = {
     ready: "ready", used: "ready", cat: "cat_detected", waiting: "waiting", cleaning: "cleaning", dispensing: "cleaning", paused: "paused", drawerFull: "drawer_full",
     stopped: "drawer_full", problems: "ready", bonnet: "bonnet_removed", fault: "fault", filter: "filter", sleeping: "sleep", off: "off", offline: "offline",
+    hopperLow: "ready", hopperEmpty: "ready", hopperGone: "ready",
   };
   for (const name of Object.keys(SCENARIOS) as Scenario[]) {
     const { robot, said, acts: buttons } = look(name);
@@ -260,10 +261,10 @@ test("a full drawer says when cleaning will stop, and what to do", () => {
 
 test("levels carry their own notes", () => {
   const notes = (scenario: Scenario, change = {}): string[] => levels(look(scenario, change).robot).map((level) => `${level.label}: ${level.note}`);
-  assert.deepEqual(notes("ready"), ["Drawer: about 2 days left", "Litter: ", "Hopper: "]);
-  assert.deepEqual(notes("problems").slice(1), ["Litter: low", "Hopper: needs litter"]);
+  assert.deepEqual(notes("ready"), ["Drawer: about 2 days left", "Litter: "]);
+  assert.equal(notes("problems")[1], "Litter: low, hopper empty");
   assert.equal(notes("ready", { [box("sensor.drawer_cycles_until_full")]: "2" })[0], "Drawer: nearly full");
-  assert.equal(notes("dispensing")[2], "Hopper: adding litter");
+  assert.equal(notes("dispensing")[1], "Litter: adding litter");
   // One high pile is enough for the robot, so 74% can be full. The heap keeps the volume of the level.
   const heap = { [box("sensor.waste_drawer_level")]: "74", [box("sensor.drawer_highest_pile")]: "101" };
   assert.equal(notes("drawerFull", heap)[0], "Drawer: full, one high pile");
@@ -272,13 +273,26 @@ test("levels carry their own notes", () => {
   assert.equal(look("ready", { [box("sensor.drawer_highest_pile")]: "unavailable" }).robot.drawer.top, 46);
 });
 
+test("the hopper says whether there is litter, never how much", () => {
+  const fill = (change: Record<string, string>) => look("ready", change).robot.hopper!.fill;
+  const level = box("sensor.hopper_level");
+  // The firmware's level is how hard the feeder works: it drops below 40% only with the last top-ups.
+  assert.deepEqual(["100", "45", "40", "39", "5"].map((state) => fill({ [level]: state })), ["some", "some", "some", "low", "low"]);
+  assert.equal(fill({ [level]: "unknown" }), null);
+  assert.equal(fill({ [level]: "100", [box("binary_sensor.hopper_empty")]: "on" }), "empty");
+  for (const state of ["100", "unknown"]) assert.deepEqual(levels(look("ready", { [level]: state }).robot).map(({ label, note, loud }) => [label, note, loud])[1], ["Litter", "", false]);
+  // Other integrations measure something else there. Their status is what counts.
+  const other = describe(make("poobots", { "sensor.box_status": "ready", "sensor.box_waste_drawer_level": "40", "sensor.box_hopper_status": "ready", "sensor.box_hopper_level": "20" }));
+  assert.equal(other.robot.hopper!.fill, "some");
+  assert.equal(look("ready", { [box("switch.hopper")]: "off" }).robot.hopper, null);
+});
+
 test("quiet when all is well, clear when it is not", () => {
   assert.deepEqual(look("ready").notices, []);
   assert.deepEqual(look("problems").notices, ["Wipe the lasers at the entrance", "Automatic cleaning is off"]);
   const gone = look("ready", { [box("sensor.hopper_status")]: "Not connected" });
   assert.equal(gone.robot.hopper, null);
-  assert.deepEqual(gone.notices, ["Hopper not connected"]);
-  assert.equal(levels(gone.robot).length, 2);
+  assert.deepEqual([gone.notices, levels(gone.robot)[1]!.note, levels(gone.robot)[1]!.loud], [[], "hopper not connected", true]);
 });
 
 test("an offline robot claims nothing", () => {
@@ -309,11 +323,11 @@ test("still reads the stock cloud and local integrations", () => {
   assert.deepEqual([cloud.found.preset, cloud.robot.status], ["litterrobot", "cleaning"]);
   // "Last seen" is the robot checking in, not a cat.
   const idle = describe(make("litterrobot", { "sensor.box_status_code": "rdy", "sensor.box_waste_drawer": "40", "sensor.box_last_seen": "2026-12-22T10:00:00+00:00", "button.box_reset": "", "sensor.box_hopper_status": "empty" }));
-  assert.deepEqual([idle.said.headline, idle.said.detail, levels(idle.robot).at(-1)!.note], ["Ready", "", "needs litter"]);
+  assert.deepEqual([idle.said.headline, idle.said.detail, levels(idle.robot)[1]!.note], ["Ready", "", "hopper empty"]);
   const local = describe(make("poobots", { "sensor.box_status": "cat_sensor_timing", "sensor.box_waste_drawer_level": "40" }));
   assert.deepEqual([local.found.preset, local.robot.status], ["whiskerless", "waiting"]);
   const low = describe(make("litterrobot", { "sensor.box_status_code": "rdy", "sensor.box_waste_drawer": "10", "sensor.box_hopper_status": "litter_low" }));
-  assert.deepEqual(low.notices, ["Hopper is running low"]);
+  assert.equal(levels(low.robot)[1]!.note, "hopper low");
 });
 
 test("a robot that says it is locked out is believed without the counter", () => {

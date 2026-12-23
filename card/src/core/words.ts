@@ -173,11 +173,6 @@ export interface Notice {
 export function notices(r: Robot, update: "none" | "ready" | "running"): Notice[] {
   const list: Notice[] = [];
   const add = (text: string, tone: Notice["tone"], page: Page, icon: string): void => void list.push({ text, tone, page, icon });
-  if (r.hopperMissing) add("Hopper not connected", "warn", "litter", "mdi:cup-off-outline");
-  // Without a level the hopper has no row of its own to say this.
-  else if (r.hopper && r.hopper.percent === null) {
-    if (r.hopper.low) add("Hopper is running low", "warn", "litter", "mdi:cup-outline");
-  }
   if (r.dirtyLasers) add("Wipe the lasers at the entrance", "warn", "robot", "mdi:creation-outline");
   if (r.usbOverloaded) add("USB port overloaded", "warn", "robot", "mdi:usb-port");
   if (!r.automatic) add("Automatic cleaning is off", "warn", "cleaning", "mdi:timer-off-outline");
@@ -187,6 +182,23 @@ export function notices(r: Robot, update: "none" | "ready" | "running"): Notice[
   return list;
 }
 
+/** The hopper in words: its state, and a `note` for the card's face only when something goes on or needs you. */
+export function hopperWords({ hopper, hopperMissing }: Robot): { state: string; note: string; tone: Tone } {
+  if (!hopper) return { state: "Not connected", note: hopperMissing ? "hopper not connected" : "", tone: hopperMissing ? "warn" : "ok" };
+  if (hopper.stuck) return { state: "Jammed", note: "hopper jammed", tone: "bad" };
+  if (hopper.running) return { state: "Adding litter", note: "adding litter", tone: "ok" };
+  switch (hopper.fill) {
+    case "empty":
+      return { state: "Empty", note: "hopper empty", tone: "warn" };
+    case "low":
+      return { state: "Running low", note: "hopper low", tone: "warn" };
+    case "some":
+      return { state: "Has litter", note: "", tone: "ok" };
+    case null:
+      return { state: "Not known until it next adds litter", note: "", tone: "ok" };
+  }
+}
+
 export interface Level {
   page: "drawer" | "litter";
   label: string;
@@ -194,26 +206,24 @@ export interface Level {
   /** A second mark on the bar: the highest pile. */
   mark: number | null;
   note: string;
+  /** The note needs you. */
+  loud: boolean;
   tone: Tone;
 }
 
 export function levels(r: Robot): Level[] {
-  const { drawer, litter, hopper } = r;
+  const { drawer, litter } = r;
+  const hopper = hopperWords(r);
   const forecast =
     drawer.full ? (drawer.percent !== null && drawer.percent < 80 ? "full, one high pile" : "full")
     : drawer.cyclesLeft !== null && drawer.cyclesLeft <= 2 ? "nearly full"
     : drawer.daysLeft !== null && drawer.daysLeft > 0 ? (drawer.daysLeft < 1.5 ? "about a day left" : `about ${Math.round(drawer.daysLeft)} days left`)
     : drawer.cyclesLeft !== null && drawer.cyclesLeft > 0 ? `about ${plural(drawer.cyclesLeft, "cycle")} left`
     : "";
-  const list: Level[] = [
-    { page: "drawer", label: "Drawer", percent: drawer.percent, mark: drawer.percent !== null && drawer.top - drawer.percent >= 5 ? drawer.top : null, note: forecast, tone: drawer.tone },
-    { page: "litter", label: "Litter", percent: litter.percent, mark: null, note: litter.low ? "low" : "", tone: litter.low ? "warn" : "ok" },
+  return [
+    { page: "drawer", label: "Drawer", percent: drawer.percent, mark: drawer.percent !== null && drawer.top - drawer.percent >= 5 ? drawer.top : null, note: forecast, loud: drawer.tone !== "ok", tone: drawer.tone },
+    { page: "litter", label: "Litter", percent: litter.percent, mark: null, note: [litter.low ? "low" : "", hopper.note].filter(Boolean).join(", "), loud: litter.low || hopper.tone !== "ok", tone: litter.low ? "warn" : "ok" },
   ];
-  if (hopper && (hopper.percent !== null || hopper.running || hopper.empty || hopper.stuck)) {
-    const note = hopper.stuck ? "jammed" : hopper.running ? "adding litter" : hopper.empty ? "needs litter" : hopper.low ? "running low" : "";
-    list.push({ page: "litter", label: "Hopper", percent: hopper.percent, mark: null, note, tone: hopper.stuck ? "bad" : hopper.empty || hopper.low ? "warn" : "ok" });
-  }
-  return list;
 }
 
 export type Light = { color: "blue" | "red" | "green" | "yellow" | "purple" | "off"; blink: boolean };

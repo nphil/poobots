@@ -83,6 +83,16 @@ const SMALLEST_CAT_LB = 1.5;
 
 export type Tone = "ok" | "warn" | "bad";
 
+export interface Hopper {
+  /** Whether there is litter in it, never how much: the robot only feels how hard the feeder works. Null while it has not fed any since it was refilled. */
+  fill: "some" | "low" | "empty" | null;
+  stuck: boolean;
+  running: boolean;
+}
+
+/** The firmware's hopper level, in percent, says how hard the feeder works. From here on it is sure of litter; lower comes with the last top-ups before the end. */
+const FEEDS_WELL = 40;
+
 export interface Robot {
   /** False when the card's settings point at no robot. */
   found: boolean;
@@ -137,7 +147,7 @@ export interface Robot {
     cycles: number | null;
   };
   litter: { percent: number | null; low: boolean };
-  hopper: { empty: boolean; low: boolean; stuck: boolean; running: boolean; percent: number | null } | null;
+  hopper: Hopper | null;
   /** A hopper that is wanted but not there. */
   hopperMissing: boolean;
   visit: { at: number | null; weight: number | null; unit: string; seconds: number | null };
@@ -236,6 +246,8 @@ export function readRobot(states: States, { preset, map }: Found, now: number): 
   // The stock integration hides its "connected" sensor by default, but its status says enough.
   const hopperHere = (isKnown(hopperState) ? hopperState !== "off" : hopperText !== "") && !["not connected", "disabled", "motor disconnected"].includes(hopperText);
   const hopperEmpty = on("hopperEmpty") || ["needs refill", "empty"].includes(hopperText);
+  const feeds = preset === "esphome" && map.hopperLevel ? num("hopperLevel") : 100;
+  const hopperFill = hopperEmpty ? "empty" : feeds === null ? null : feeds < FEEDS_WELL || ["low", "litter low"].includes(hopperText) ? "low" : "some";
   const hopperRuns = hopperText === "running" || hopperText.includes("dispens") || (num("hopperCurrent") ?? 0) > 20;
 
   const lastVisit = toTime(get("lastVisit"));
@@ -282,9 +294,7 @@ export function readRobot(states: States, { preset, map }: Found, now: number): 
       cycles: num("drawerCycles"),
     },
     litter: { percent: litter === null ? null : clamp(litter, 0, 100), low: litter !== null && litter <= 25 },
-    hopper: hopperHere
-      ? { empty: hopperEmpty, low: !hopperEmpty && ["low", "litter low"].includes(hopperText), stuck: /jam|fault|ot amps/.test(hopperText), running: hopperRuns, percent: hopperEmpty ? 0 : num("hopperLevel") }
-      : null,
+    hopper: hopperHere ? { fill: hopperFill, stuck: /jam|fault|ot amps/.test(hopperText), running: hopperRuns } : null,
     hopperMissing: !hopperHere && ["not connected", "motor disconnected"].includes(hopperText) && hopperState !== "off",
     visit: { at: lastVisit, weight: weight !== null && weight > 1 ? weight : null, unit: unit("catWeight"), seconds: num("visitDuration") },
     cleanedAt,
