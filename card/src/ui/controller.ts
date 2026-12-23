@@ -29,6 +29,9 @@ const RECORDED_MS = 6_000;
 /** Between the two presses on Reset after emptying the drawer: the first says so, the second zeroes the scale. */
 const SECOND_RESET_MS = 4_000;
 
+/** When the history does not answer, it is asked again after this. */
+const ASK_AGAIN_MS = 15_000;
+
 const CAT_COLOURS = ["#3fa7a0", "#9a5b9e", "#d08a3c", "#4b7fc4", "#b8566b"];
 
 export class Controller {
@@ -37,6 +40,7 @@ export class Controller {
   found: Found = { preset: "esphome", map: {} };
   robot: Robot | null = null;
   now = Date.now();
+  /** Null until the history has answered: then nobody knows how many visits there were, which is not the same as none. */
   diary: Diary | null = null;
   /** The sheet that is open. */
   page: Page | null = null;
@@ -127,9 +131,12 @@ export class Controller {
     try {
       this.diary = readDiary(await fetchHistory(this.hass!, ids, Date.now() - WEEK_MS), map, this.hass!.states);
     } catch (error) {
-      // Without the recorder the card simply has no past.
       console.warn("Poobot: no history", error);
-      this.diary ??= { visits: [], cleans: [], since: Infinity };
+      this.reading = window.setTimeout(() => {
+        this.diaryFor = "";
+        if (this.active) this.look();
+      }, ASK_AGAIN_MS);
+      return;
     }
     this.changed();
   }

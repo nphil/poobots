@@ -200,7 +200,7 @@ export class PoobotVisitsSheet extends Sheet {
     const facts = [cat ? c.usualWeight(cat) : "", usual ? `usually stays ${duration(usual)}` : ""].filter(Boolean).join(", ");
     return html`<section style=${`--cat:${cat?.color ?? "var(--lu-ink-2)"}`}>
       ${cat ? html`<div class="cat"><span class="face">${picture ? html`<img src=${picture} alt="">` : renderIcon("mdi:cat")}</span><div><strong>${cat.name}</strong><span class="quiet">${facts}</span></div></div>` : html`<h3>Visits a day</h3>`}
-      <div class="days">${days.map(({ from, count, before }) => html`<div class="day ${from === midnight ? "now" : before ? "before" : ""}"><span>${count || ""}</span><i style=${`height:${(count / most) * 58}px`}></i><span>${weekday.format(from)}</span></div>`)}</div>
+      <div class="days">${days.map(({ from, count, before }) => html`<div class="day ${from === midnight ? "now" : ""} ${before ? "before" : ""}"><span>${count || ""}</span><i style=${`height:${(count / most) * 58}px`}></i><span>${weekday.format(from)}</span></div>`)}</div>
     </section>`;
   }
 
@@ -224,7 +224,7 @@ export class PoobotVisitsSheet extends Sheet {
               })}
             </div>
             ${visits.length > latest.length ? html`<poobot-lu-button fill label=${`All ${visits.length} of this week`} @click=${() => (this._all = true)}></poobot-lu-button>` : nothing}</section>`
-          : html`<p class="quiet">No visits yet. They appear here as soon as a cat was there.</p>`}
+          : html`<p class="quiet">${c.diary ? "No visits yet. They appear here as soon as a cat was there." : "Looking up the last visits…"}</p>`}
       `;
     });
   }

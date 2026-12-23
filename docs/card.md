@@ -38,7 +38,7 @@ With `device_id` or `prefix` the card shows that robot or none; it never falls b
 - **One headline and one line** (`say()` in `src/core/words.ts`). "Clean and ready" only when the firmware knows it (`Needs Cleaning`). A status the card does not know is shown as it is, never as Ready. A robot whose mainboard went silent is **Not responding**.
 - **One button that makes sense now** (`acts()`): Clean now, Carry on, Turn on, Reset, Done after a new filter, or Empty the drawer. It is bright only when nobody else is going to do it. While something runs, its place shows how far it is.
 - **Levels.** Their notes sit beside them; what the hopper needs (low, empty, jammed, not connected) is a note of the litter, and there is none while all is well. A tap on the drawer opens the way to empty it: the button there presses Reset, waits until the robot has noticed, and presses it once more to zero the scale. A tap on the litter opens the hopper.
-- **The last 24 hours.** Every visit in its cat's colour, taller for a longer stay, hollow until it was cleaned up. Drag to look one up. "Visits" shows the week. All of it comes from Home Assistant's own history.
+- **The last 24 hours.** Every visit in its cat's colour, taller for a longer stay, hollow until it was cleaned up. Drag to look one up. "Visits" shows the week. All of it comes from Home Assistant's own history; until that has answered the numbers stay blank instead of 0, and it is asked again every 15 seconds.
 - **Settings** on four pages. Below the levels, short notes for what needs you and has no better place.
 
 ## What it never does
@@ -62,7 +62,7 @@ npm run typecheck
 npm run build       # writes the three copies
 ```
 
-The test page takes `?state=stopped&theme=glass-dark&width=390&page=drawer`. `state=cycle&from=40` plays a recorded clean in real time, `refuse=1` lets the robot ignore commands, `shell=black` and `cats=0` change the card. The pretend robot is `dev/robot.ts`; its numbers come from recordings.
+The test page takes `?state=stopped&theme=glass-dark&width=390&page=drawer`. `state=cycle&from=40` plays a recorded clean in real time, `refuse=1` lets the robot ignore commands, `history=20` keeps the history silent for 20 seconds (`never`: for good), `shell=black` and `cats=0` change the card. The pretend robot is `dev/robot.ts`; its numbers come from recordings.
 
 `npm run shots -- --cdp <browser> --out <folder>` takes pictures of every state in four themes and reports text that overlaps, is cut off or leaves the card. Look at 320 and 390 px, at a wide card, in light and dark, flat and glass, before a release.
 

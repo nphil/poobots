@@ -1,5 +1,6 @@
 /** The test page: `npm run dev`. Besides the states of dev/robot.ts there is `cycle`, a recorded clean played in real time (`from=40` starts 40 seconds in).
- *  `page=drawer|litter|visits|cleaning|night|care|robot` opens a sheet, `shell=black`, `cats=0`, `refuse=1` lets the robot ignore every command. */
+ *  `page=drawer|litter|visits|cleaning|night|care|robot` opens a sheet, `shell=black`, `cats=0`, `refuse=1` lets the robot ignore every command.
+ *  `history=20` lets the history fail for the first 20 seconds, `history=never` for good. */
 import { mountHarness } from "lucent-ha/harness";
 import type { FakeHass } from "lucent-ha/harness";
 import "../src/main.ts";
@@ -45,6 +46,8 @@ function behave(hass: FakeHass): void {
     if (message.type !== "history/history_during_period") throw new Error(`unknown ${message.type}`);
     const [first] = message["entity_ids"] as string[];
     const now = Date.now();
+    const silent = asked.get("history");
+    if (silent === "never" || performance.now() < Number(silent ?? 0) * 1000) throw new Error("no history yet");
     // A level: the drawer fills until it is emptied, the litter sinks until it is topped up.
     if (first!.endsWith("_level")) {
       const end = Number(hass.states[first!]!.state);

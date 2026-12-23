@@ -97,7 +97,7 @@ export class PoobotDay extends Part {
     const midnight = new Date(c.now).setHours(0, 0, 0, 0);
     const hours = [-3, -2, -1, 0, 1, 2, 3].map((i) => midnight + i * SIX_HOURS_MS).filter((at) => left(at) > 5 && left(at) < 95);
     return html`
-      <header><h3>Last 24 hours</h3><button @click=${() => c.open("visits")}>${plural(visits.length, "visit")}${renderIcon("mdi:chevron-right")}</button></header>
+      <header><h3>Last 24 hours</h3><button aria-label=${c.diary ? nothing : "Visits"} @click=${() => c.open("visits")}>${c.diary ? plural(visits.length, "visit") : nothing}${renderIcon("mdi:chevron-right")}</button></header>
       <div class="track ${this._chosen === null ? "" : "looking"}" role="slider" tabindex="0" aria-label="Visits in the last 24 hours" aria-valuemin="0" aria-valuemax=${visits.length} aria-valuenow=${shown ? visits.indexOf(shown) + 1 : 0} aria-valuetext=${told}
         @pointerdown=${this.look} @pointermove=${this.look} @keydown=${this.step}>
         <span class="axis"></span>
@@ -116,7 +116,7 @@ export class PoobotDay extends Part {
               const picture = c.picture(cat);
               return html`<button class="cat" style=${`--cat:${cat.color}`} @click=${() => c.open("visits")}>
                 <span class="face">${picture ? html`<img src=${picture} alt="" loading="lazy">` : renderIcon("mdi:cat")}</span>
-                <div><strong>${cat.name}</strong><span class="quiet">${[plural(count, "visit"), c.usualWeight(cat)].filter(Boolean).join(", ")}</span></div>
+                <div><strong>${cat.name}</strong><span class="quiet">${[c.diary ? plural(count, "visit") : "", c.usualWeight(cat)].filter(Boolean).join(", ")}</span></div>
               </button>`;
             })}
           </div>`
