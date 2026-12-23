@@ -8,7 +8,9 @@ The ESP32 still talks over UART to the factory PIC/STM32 mainboard, so physical 
 
 - **Option A — Zero-Disassembly Wireless OTA (Recommended if already on local MQTT / `whiskerless`):**
   No screwdriver, no soldering, no `ESP-Prog-2`, and still captures a **double-verified 8 MiB stock flash backup** before flashing full ESPHome. Uses the stock firmware's local AWS IoT Jobs HTTPS OTA path + a minimal Stage 1 flash-dumper image.
-  👉 See [**`docs/wireless-ota-re.md`**](wireless-ota-re.md) for the complete reverse-engineering findings, partition map, dead ends, and step-by-step wireless workflow.
+  In Home Assistant: **Settings > Devices & services > Poobots > Configure > Upgrade to ESPHome wirelessly**. It checks that the robot is idle with no cat near, installs a small bootstrap (Stage 1) in the free slot, reads all 8 MB twice, stores the backup and only then unlocks the last step.
+  **Until the backup is verified nothing is final:** any restart or power cut brings the original firmware back, and Stage 1 refuses updates. If it finds no Wi-Fi within 30 minutes it goes back by itself.
+  Background and partition map: [`wireless-ota-re.md`](wireless-ota-re.md).
 - **Option B — Wired Serial Flashing (`ESP-Prog-2`):**
   Use the wired procedure below if you prefer direct USB-UART access, are recovering a bricked ESP32, or are opening the chassis anyway to add an I2C WasteSense sensor (`BME688`/`SGP41`).
 
@@ -102,16 +104,11 @@ esptool --port /dev/ttyACM0 --baud 921600 write_flash 0x0 lr4_stock_backup_1.bin
 
 ---
 
-## 6. Post-Flash Home Assistant Setup & Drop-In Migration
+## 6. After flashing
 
-1. Join the robot's initial captive portal hotspot (`litter-robot4-XXXXXX`) and configure your Wi-Fi network.
-2. **Adopt** the auto-discovered node in **ESPHome Device Builder**, then immediately secure its API Noise key, OTA password, AP fallback password, and web UI password via `secrets.yaml` (never leave the shared default password exposed on your LAN).
-3. Enable desired ESPHome packages in the adopted YAML:
-   - `packages/litter-robot4/hopper.yaml` (LitterHopper)
-   - `packages/litter-robot4/smart-detection.yaml` (weight + curtain dual confirmation)
-   - `packages/litter-robot4/auto-cycle.yaml` (pause automatic post-visit cycling)
-   - `packages/litter-robot4/maintenance.yaml` (`Days Until Drawer Full`, `Filter Due`, `Needs Attention`)
-   - `packages/litter-robot4/waste-sense.yaml` + `cat_tracker` (if WasteSense / BLE collar tags added)
-4. **Update your Dashboard & Notifications cleanly (zero card rewrite):**
-   - Switch `custom:poobot-card` in your HA dashboard from `preset: whiskerless` to `preset: esphome` with the new ESPHome `device_id` (see [`examples/dashboard-esphome.yaml`](../examples/dashboard-esphome.yaml)).
-   - Point any cat-attribution helpers/notifications from `whiskerless` events to the native ESPHome `cat_tracker` / alert entities, then run an orphaned-statistics audit after removing the retired `whiskerless` config entry.
+1. **Join Wi-Fi.** The ready-made image offers itself over Bluetooth in the Home Assistant app, or as the network **Poobot Setup**. A Device Builder image already knows your Wi-Fi.
+2. **Add it.** Home Assistant discovers the robot under **Settings > Devices & services**. With Device Builder, use your own encryption key and passwords in `secrets.yaml`.
+3. **Add the card.** Set up the Poobots integration as **ESPHome only** if you have not already; the card finds the robot by itself.
+4. **Coming from another integration?** Remove its entry, then clear its leftover long-term statistics under **Developer tools > Statistics**.
+
+What the firmware does and every entity: [firmware.md](firmware.md).

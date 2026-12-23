@@ -13,7 +13,10 @@
 #   wifi_password: "<your Wi-Fi password>"
 #   ap_password: "<fallback AP password, min 8 chars>"
 #   web_password: "<local web UI password>"
-#   backup_token: "<random hex token for /info, /flash.bin, /boot-stock>"
+#   backup_token: "<random token, 16-64 of A-Z a-z 0-9 - _ (e.g. openssl rand -hex 16)>"
+#
+# Until the backup is verified, any reboot or power cut returns the robot to stock and
+# OTA uploads are refused (see components/lr4_stage1).
 
 esphome:
   name: poobot-stage1
@@ -21,10 +24,16 @@ esphome:
 
 esp32:
   board: esp32dev
+  flash_size: 8MB
   framework:
     type: esp-idf
     sdkconfig_options:
       CONFIG_HTTPD_MAX_URI_LEN: "256"
+      # Keeps PHY calibration out of the stock firmware's NVS partition.
+      CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE: n
+
+safe_mode:
+  storage: rtc
 
 logger:
   level: INFO
@@ -48,11 +57,11 @@ wifi:
 
 captive_portal:
 
-# Optional: uncomment esp32_improv (and remove wifi ssid/password above) if you
+# Optional: uncomment improv_ble (and remove wifi ssid/password above) if you
 # want a generic Stage 1 image that accepts Wi-Fi credentials over Bluetooth Improv
 # instead of compiling credentials into the binary.
 #
-# esp32_improv:
+# improv_ble:
 #   authorizer: none
 
 web_server:

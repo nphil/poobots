@@ -1,0 +1,17 @@
+# Compiles the full firmware from this checkout: personal build plus Bluetooth proxy.
+substitutions:
+  poobots_components: ../../esphome/components
+packages:
+  base: !include ../../esphome/stage2/poobot-base.yaml
+  ble_proxy: !include ../../esphome/stage2/poobot-ble-proxy.yaml
+api:
+  encryption:
+    key: "Q0kgYnVpbGQga2V5LCBub3QgdXNlZCBieSByb2JvdHM="
+ota:
+  - platform: esphome
+    password: "ci-only"
+wifi:
+  ssid: "ci-only"
+  password: "ci-only-password"
+  ap:
+    password: "ci-only-password"

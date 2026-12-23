@@ -1,14 +1,5 @@
-# Poobots Stage 2 Optional Add-On — Active 3-Slot Bluetooth Proxy & Diagnostics
-#
-# Include alongside `poobot-base.yaml` in your `packages:` block to turn the
-# Litter-Robot 4's ESP32 into an active Home Assistant Bluetooth Proxy (3 GATT
-# slots) with automatic 25 s API-loss link release and heap/loop/disconnect
-# diagnostics.
-#
-# Example:
-#   packages:
-#     base: !include poobot-base.yaml
-#     ble_proxy: !include poobot-ble-proxy.yaml
+# Optional add-on for poobot-base.yaml: turns the robot into a Home Assistant Bluetooth proxy with
+# three connections, and adds memory and connection counters.
 
 esp32_ble_tracker:
   scan_parameters:
@@ -18,7 +9,7 @@ bluetooth_proxy:
   active: true
 
 debug:
-  update_interval: 30s
+  update_interval: 60s
 
 globals:
   - id: wifi_disconnects
@@ -62,25 +53,30 @@ sensor:
     free:
       name: "Free Heap"
       entity_category: diagnostic
+      filters:
+        - delta: 4096
     block:
       name: "Largest Heap Block"
       entity_category: diagnostic
+      filters:
+        - delta: 4096
     loop_time:
       name: "Loop Time"
       entity_category: diagnostic
+      disabled_by_default: true
   - platform: template
     name: "Wi-Fi Disconnects"
     lambda: return id(wifi_disconnects);
     accuracy_decimals: 0
     state_class: total_increasing
-    update_interval: 30s
+    update_interval: 60s
     entity_category: diagnostic
   - platform: template
     name: "API Disconnects"
     lambda: return id(api_disconnects);
     accuracy_decimals: 0
     state_class: total_increasing
-    update_interval: 30s
+    update_interval: 60s
     entity_category: diagnostic
 
 text_sensor:

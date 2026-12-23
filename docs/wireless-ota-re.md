@@ -108,7 +108,8 @@ Documented here so nobody repeats these traps:
    - **Fix:** Temporarily disable the `whiskerless` HA integration during the 10-second OTA push, and serve the firmware in **2048-byte chunks with `TCP_NODELAY` and 15 ms pacing**. Transfer completed cleanly at **102.6 KB/s in 8.92 s**.
 5. **Double-read 8 MiB flash backup differed on first two reads:** Reading the full 8 MiB flash immediately after booting Stage 1 showed 63 bytes changing in `nvs` (`0x7f3000`/`0x7f4000`) and a sector flip in `otadata` (`0xe000`) between reads.
    - **Cause:** ESPHome's `safe_mode` calls `esp_ota_mark_app_valid_cancel_rollback()` at `t = 60 s` after boot, writing `otadata` once.
-   - **Fix:** Wait `> 65 s` after Stage 1 boots (after rollback confirmation completes), then perform two consecutive full 8 MiB reads. Reads 3 and 4 matched **100% bit-for-bit** with identical SHA-256 checksums.
+   - **Then:** Waiting `> 65 s` after boot gave two reads that matched bit for bit.
+   - **Now:** Stage 1 never confirms itself and never writes the stock settings partition, so there is nothing to wait for. The integration reads twice and refuses a backup whose reads differ.
 6. **`binary_sensor: platform: status` compile collision:** Adding ESPHome's generic `status` binary sensor in YAML collides with `esphome-litter-robot`'s `custom-status.yaml` (`id: status`). Omit `platform: status` — Home Assistant tracks ESPHome API connection availability natively.
 
 ---
@@ -122,12 +123,13 @@ Documented here so nobody repeats these traps:
    - A small token-gated read-only HTTP server exposing:
      - `/info` (chip revision, flash size, partition table, running slot)
      - `/flash.bin` (streams raw `spi_flash_read` across all `8,388,608` bytes in 4 KB chunks)
-     - `/boot-stock` (optional helper to switch `otadata` back to `ota_0` if ever needed)
+     - `/boot-stock` (checks the stock image in the other slot, selects it and restarts)
+     - `/unlock-ota` (after the backup is verified: confirms Stage 1 and allows the next update)
 2. Temporarily disable the `whiskerless` HA integration so no MQTT polling commands arrive mid-OTA.
 3. Point a temporary LAN DNS record for your public-CA-certified hostname to your local HTTPS server (`2048 B` chunks, `TCP_NODELAY`, `15 ms` pacing).
 4. Publish the AWS IoT Job on your local Mosquitto broker (`$aws/things/<SERIAL>/jobs/start-next/accepted`).
 5. Wait ~10 seconds for `SUCCEEDED` and reboot into `ota_1`. Remove the temporary LAN DNS record immediately afterward.
-6. Wait **> 65 seconds** for Stage 1 to mark itself valid, then pull `/flash.bin` **twice** and verify both 8 MiB files have an identical `sha256sum`. Store the backup offline with `chmod 600` (it contains your factory AWS keys and NVS).
+6. Pull `/flash.bin` **twice** and verify both 8 MiB files have an identical `sha256sum`. Until `/unlock-ota` is called, any restart or power cut boots the stock firmware again, and Stage 1 refuses every update, because one would overwrite the only copy of the stock firmware. Store the backup offline with `chmod 600` (it contains your factory AWS keys and NVS).
 
 ### Stage 2: Full Wi-Fi-Hardened `esphome-litter-robot` Firmware
 

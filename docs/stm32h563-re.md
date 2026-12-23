@@ -90,7 +90,7 @@ The STM32H563 implements **83 active READ registers** (4-byte jump tables at `0x
 | **`0x03`** | **W** | `0x0800D5B4` | **Manual Scale Tare / Re-Zero** (sets scale state = `3` when Ready) |
 | **`0x04`** | **R** | `0x0800D5EC` | **Scale Ready & Tared Flag** *(Correction: NOT USB Power! Returns `1` when calibrated, stable, and tared)* |
 | **`0x08`** | **W** | `0x0800D61C` | **Scale Sensitivity Mode** (`1`, `2`, or `3`) |
-| **`0x0C`** | **R/W** | `0x08007C00` / `0x08007BE0` | **LitterHopper Enable & Hidden Manual Dispense:** `0x0000`/`0x0001` = disable/enable; **`0x01XX`** (`bit 8 = 1`, `XX = 1..255`) triggers a **manual LitterHopper dispense run** of `XX` seconds (`XX * 100` 10 ms ticks; e.g., `0x0103` = 3 s) |
+| **`0x0C`** | **R/W** | `0x08007C00` / `0x08007BE0` | **LitterHopper:** `0x0000`/`0x0001` = off/on; `0x0020` = on, `0x0030` = not connected. Writing **`0x01XX`** runs the auger for `XX` seconds (`0x0103` = 3 s). During every dispense the mainboard also sends events here: `0x01XX` started, **`0x1XXX` = fill gauge** (low 12 bits: about 85 to 97 stocked, 72 or less empty; it follows the auger motor's average current in `0x55`), `0x20XX` stopped |
 | **`0x2C`** | **R/W** | `0x08002C58` / `0x08002C6C` | **Ambient Light Auto-Dim Thresholds:** `(high_pct << 8) \| low_pct` (range `1–100`, defaults `40%` / `70%`, saved persistently in EEPROM slots `7` & `8`) |
 | **`0x38`** | **R/W** | `0x0800E3C0` / `0x0800E3CC` | **Hidden 5 V / 1 A USB-A Port Power Switch** (`0` = OFF, `1` = ON, saved persistently in EEPROM slot `0x16` and echoed back!) |
 | **`0x39`** | **R** | `0x0800E430` | **USB-A Port Over-Current Fault Flag** (`0` = OK) |
@@ -101,6 +101,12 @@ The STM32H563 implements **83 active READ registers** (4-byte jump tables at `0x
 | **`0x69`** | **R** | `0x080082F0` | Calibrated litter-bed ToF baseline (`401–499 mm`, saved in EEPROM slot `0x7E` as `mm - 400`) |
 | **`0x77` / `0x78` / `0x7B`** | **R** | `0x0800E8E8` / `0x0800AEC8` / `0x0800CFB0` | `0x77`=board tag (`"ZZ"`), `0x78`=factory-default/first-boot RTC flag, `0x7B`=RTC config index (`0..13`) |
 | **`0x9A`–`0x9C`** | **R** | `0x08005078` | 3× **signed 16-bit** factory/calibrated waste-drawer ToF zero offsets (`-70..+70 mm`, EEPROM slots `0x7B`–`0x7D`) |
+
+**`0x4F` values:** `1` idle, `3` moving, `12`/`15` short planned pauses, `4` safety pause because a cat came in, `100` and up other interrupts.
+
+**Impossible answers happen.** A read is sometimes answered with another register's value (seen live: `0x2065`, a hopper event, returned for `0x4F`). Always range-check readings.
+
+**Reset (`0x01` = `0x0401`)** accepted while Ready zeroes the drawer registers (`0x42` to `0x46`) until the next cycle measures the drawer again. If it was not emptied, the old count comes back.
 
 *(Note: `0x06` (`0x0800A91C`) is a deprecated stub returning `0`.)*
 
@@ -115,7 +121,7 @@ The STM32H563 implements **83 active READ registers** (4-byte jump tables at `0x
 An 18-entry `0x24`-byte table at `0x0801E2C8`–`0x0801E568` (paired with the 18-state cycle sub-machine at `0x0800DD44` and 24-state robot status machine at `0x0800C078`) defines per-step motor speed/PWM, timeout, and over-current limits (`500.0f` / `250.0f` / `13.0f` thresholds) used by `RobotTask` to detect globe jams, over-torque, and pinch events independently of the ESP32.
 
 **Live Clean-Cycle Kinematics (verified at 1 Hz over UART, `128.2 s` total, constant `~3.4°/s`):**
-The STM32 automatically pushes `0x4E` (`Cycle Phase`) and `0x4F` (`Cycle Sub-Status`) on every transition (`sub_status = 3` motor running, `12` dwell pause, `1` idle, `>= 100` interrupt pause). Combined with `0x53` (Hall sensor: Home magnet `21–26%`, mid-travel `48–50%`, Dump magnet `67–76%`) and `0x54` (Globe Motor Current), `poobot-card.js` `v0.2.0` tracks the physical globe angle in real time:
+The STM32 automatically pushes `0x4E` (`Cycle Phase`) and `0x4F` (`Cycle Sub-Status`) on every transition (`sub_status = 3` motor running, `12` dwell pause, `1` idle, `>= 100` interrupt pause). Combined with `0x53` (Hall sensor: Home magnet `21–26%`, mid-travel `48–50%`, Dump magnet `67–76%`) and `0x54` (Globe Motor Current), `poobot-card.js` tracks the physical globe angle in real time:
 
 | `0x4E` Phase | `0x4F` Sub-Status | Duration | Physical Globe Angle | Hall Landmark (`0x53`) |
 |---|---|---|---|---|

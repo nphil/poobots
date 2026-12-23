@@ -10,6 +10,9 @@
 #   2. Provision Wi-Fi via Bluetooth Improv (HA app / browser) or AP "Poobot Stage 1 Setup"
 #   3. Adopt the device in HA, copy "Backup Token", and run the mandatory 8 MiB backup
 #   4. Upgrade to Stage 2 (poobot-improv.bin or personal ESPHome YAML), or POST /boot-stock
+#
+# Until the backup is verified, any reboot or power cut returns the robot to stock and
+# OTA uploads are refused (see components/lr4_stage1).
 
 esphome:
   name: poobot-stage1
@@ -18,13 +21,16 @@ esphome:
 
 esp32:
   board: esp32dev
+  flash_size: 8MB
   framework:
     type: esp-idf
-    advanced:
-      include_builtin_idf_components:
-        - esp_http_server
     sdkconfig_options:
       CONFIG_HTTPD_MAX_URI_LEN: "256"
+      # Keeps PHY calibration out of the stock firmware's NVS partition.
+      CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE: n
+
+safe_mode:
+  storage: rtc
 
 logger:
   level: INFO
@@ -42,7 +48,7 @@ wifi:
 
 captive_portal:
 
-esp32_improv:
+improv_ble:
   authorizer: none
 
 external_components:
