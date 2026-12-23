@@ -448,6 +448,15 @@ struct Cycle {
   bool emptied_seen;    // false when we only saw the globe on its way back
 };
 
+// The last cycle as Home Assistant shows it. Kept in flash, so an update does not turn it into "unknown".
+struct CycleRecord {
+  uint32_t ended;  // a date
+  uint32_t duration_s;
+  float peak_current_ma;
+  CycleResult result;
+  bool timed;
+} __attribute__((packed));
+
 inline bool is_cleaning(uint16_t status) { return status == ROBOT_CLEAN_CYCLE || status == ROBOT_POWER_UP_CYCLE; }
 
 // Follows one clean cycle from start to finish so wear, jams and interruptions become visible.

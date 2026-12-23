@@ -52,6 +52,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   void set_laser_dirty(binary_sensor::BinarySensor *sensor) { this->laser_dirty_ = sensor; }
   void set_hopper_empty(binary_sensor::BinarySensor *sensor) { this->hopper_empty_ = sensor; }
   void set_cleaning_overdue(binary_sensor::BinarySensor *sensor) { this->cleaning_overdue_ = sensor; }
+  void set_needs_cleaning(binary_sensor::BinarySensor *sensor) { this->needs_cleaning_ = sensor; }
   void set_mainboard_link(binary_sensor::BinarySensor *sensor) { this->mainboard_link_ = sensor; }
 
   void set_hopper_status(text_sensor::TextSensor *sensor) { this->hopper_status_ = sensor; }
@@ -131,7 +132,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
       *cycle_peak_current_{nullptr}, *drawer_cycles_left_{nullptr}, *drawer_days_left_{nullptr},
       *globe_position_{nullptr}, *hopper_level_{nullptr};
   binary_sensor::BinarySensor *scale_ready_{nullptr}, *usb_fault_{nullptr}, *laser_dirty_{nullptr},
-      *hopper_empty_{nullptr}, *cleaning_overdue_{nullptr}, *mainboard_link_{nullptr};
+      *hopper_empty_{nullptr}, *cleaning_overdue_{nullptr}, *needs_cleaning_{nullptr}, *mainboard_link_{nullptr};
   text_sensor::TextSensor *hopper_status_{nullptr}, *last_visit_{nullptr}, *last_cycle_{nullptr},
       *last_cycle_result_{nullptr}, *mainboard_{nullptr};
   switch_::Switch *usb_power_{nullptr}, *sleep_schedule_{nullptr};
@@ -145,8 +146,9 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   WasteDrawer drawer_;
   GlobeTracker globe_;
   SleepPlan sleep_plan_;
-  ESPPreferenceObject visit_pref_, queue_pref_, cleaning_pref_, hopper_pref_, drawer_pref_;
+  ESPPreferenceObject visit_pref_, queue_pref_, cycle_pref_, cleaning_pref_, hopper_pref_, drawer_pref_;
   VisitRecord last_visit_record_{0, 0, NAN, false};
+  CycleRecord last_cycle_record_{};
   VisitQueue visit_queue_{};
   LazyCallbackManager<void(float, uint32_t)> visit_callback_;
   LazyCallbackManager<void()> cat_confirmed_callback_;

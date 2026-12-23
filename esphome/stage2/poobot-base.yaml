@@ -203,6 +203,8 @@ binary_sensor:
       name: "Laser Dirty"
     mainboard_link:
       name: "Mainboard Link"
+    needs_cleaning:
+      name: "Needs Cleaning"
     scale_ready:
       name: "Scale Ready"
     usb_fault:

@@ -503,7 +503,7 @@ struct Module {
   Board &board;
   litter_robot4::LitterRobot4Component driver;
   time::RealTimeClock clock;
-  binary_sensor::BinarySensor weight, curtain, sleeping, overdue, link;
+  binary_sensor::BinarySensor weight, curtain, sleeping, overdue, needs_cleaning, link;
   text_sensor::TextSensor last_visit;
   sensor::Sensor visit_weight, globe;
   PoobotSwitch sleep_switch;
@@ -551,6 +551,7 @@ struct Module {
     this->poobot.set_weight_detected(&this->weight);
     this->poobot.set_curtain_detected(&this->curtain);
     this->poobot.set_cleaning_overdue(&this->overdue);
+    this->poobot.set_needs_cleaning(&this->needs_cleaning);
     this->poobot.set_mainboard_link(&this->link);
     this->poobot.set_last_visit(&this->last_visit);
     this->poobot.set_visit_weight(&this->visit_weight);
@@ -875,6 +876,9 @@ struct Life {
       dirty = true;
       noticed = noticed || (!waste.unnoticed && now - waste.left > MIN);
     }
+    // While the entrance sensor hangs, the visit is not over yet.
+    if (trouble == 0 && noticed && !this->module->needs_cleaning.state && now - this->broken_until > 20 * MIN)
+      violation("the module calls a used box clean");
     const bool alarm = this->module->overdue.state;
     if (this->board.broken || this->board.curtain_stuck)
       this->broken_until = now;

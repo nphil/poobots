@@ -32,6 +32,7 @@ SENSORS = {
     "cleaning_overdue": binary_sensor.binary_sensor_schema(
         icon="mdi:timer-alert-outline", device_class=DEVICE_CLASS_PROBLEM
     ),
+    "needs_cleaning": binary_sensor.binary_sensor_schema(icon="mdi:broom"),
     "mainboard_link": binary_sensor.binary_sensor_schema(
         device_class=DEVICE_CLASS_CONNECTIVITY, entity_category=ENTITY_CATEGORY_DIAGNOSTIC
     ),

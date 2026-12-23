@@ -122,6 +122,7 @@ void PoobotLr4::setup() {
 
   this->visit_pref_ = global_preferences->make_preference<VisitRecord>(fnv1_hash("poobot_lr4_visit"));
   this->queue_pref_ = global_preferences->make_preference<VisitQueue>(fnv1_hash("poobot_lr4_visit_queue"));
+  this->cycle_pref_ = global_preferences->make_preference<CycleRecord>(fnv1_hash("poobot_lr4_cycle"));
   this->cleaning_pref_ = global_preferences->make_preference<CleaningMemory>(fnv1_hash("poobot_lr4_cleaning"));
   this->hopper_pref_ = global_preferences->make_preference<HopperMemory>(fnv1_hash("poobot_lr4_hopper"));
   this->drawer_pref_ = global_preferences->make_preference<DrawerMemory>(fnv1_hash("poobot_lr4_drawer"));
@@ -139,9 +140,13 @@ void PoobotLr4::setup() {
     this->visit_queue_.on_start();
   if (this->visit_pref_.load(&this->last_visit_record_))
     this->publish_visit_();
+  if (this->cycle_pref_.load(&this->last_cycle_record_))
+    this->publish_cycle_();
 
   if (this->cleaning_overdue_ != nullptr)
     this->cleaning_overdue_->publish_initial_state(this->overdue_.overdue());
+  if (this->needs_cleaning_ != nullptr)
+    this->needs_cleaning_->publish_initial_state(this->overdue_.outstanding());
   if (this->hopper_empty_ != nullptr)
     this->hopper_empty_->publish_initial_state(this->hopper_.empty());
   if (auto *dispense = this->numbers_[static_cast<size_t>(NumberKind::DISPENSE_TIME)])
@@ -576,6 +581,10 @@ void PoobotLr4::tick_(uint32_t now) {
     this->tell_visits_(now, epoch);
     if (this->has_pending_cycle_) {
       this->has_pending_cycle_ = false;
+      const Cycle &cycle = this->finished_;
+      this->last_cycle_record_ = {epoch - (now - this->finished_at_) / 1000, cycle.duration_s, cycle.peak_current_ma,
+                                  cycle.result, cycle.timed};
+      this->cycle_pref_.save(&this->last_cycle_record_);
       this->publish_cycle_();
     }
     this->sync_clock_(now);
@@ -783,6 +792,8 @@ void PoobotLr4::track_cleaning_(uint32_t now) {
       ESP_LOGW(TAG, "The box was used and not cleaned in time");
     this->cleaning_overdue_->publish_state(this->overdue_.overdue());
   }
+  if (this->needs_cleaning_ != nullptr && this->needs_cleaning_->state != this->overdue_.outstanding())
+    this->needs_cleaning_->publish_state(this->overdue_.outstanding());
 }
 
 // The box was used, and the robot, which would say "Cat detected" until it cleans, says Ready. It forgets a
@@ -869,7 +880,7 @@ void PoobotLr4::publish_visit_() {
 }
 
 void PoobotLr4::publish_cycle_() {
-  const Cycle &cycle = this->finished_;
+  const CycleRecord cycle = this->last_cycle_record_;
   if (this->cycle_duration_ != nullptr)
     this->cycle_duration_->publish_state(cycle.timed ? cycle.duration_s : NAN);
   if (this->cycle_peak_current_ != nullptr)
@@ -881,7 +892,7 @@ void PoobotLr4::publish_cycle_() {
   }
   if (this->last_cycle_ != nullptr) {
     char buf[32];
-    format_utc(this->epoch_() - (millis() - this->finished_at_) / 1000, buf, sizeof(buf));
+    format_utc(cycle.ended, buf, sizeof(buf));
     this->last_cycle_->publish_state(buf);
   }
 }
