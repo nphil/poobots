@@ -2,7 +2,6 @@
 import { css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { renderIcon } from "lucent-ha";
-import { toNumber } from "../core/hass.ts";
 import type { Visit } from "../core/visits.ts";
 import { cleanedAfter } from "../core/visits.ts";
 import { clock, duration, plural } from "../core/words.ts";
@@ -33,7 +32,7 @@ export class PoobotDay extends Part {
       .told { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: var(--lu-type-label); line-height: 1.4; font-variant-numeric: tabular-nums; }
       .told span { min-width: 0; overflow-wrap: anywhere; }
       .told i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--cat); }
-      .cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+      .cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(156px, 1fr)); gap: 8px; }
       .cat { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 60px; padding: 8px 12px; border-radius: var(--lu-radius-row); background: var(--lu-tile); }
       .cat div { min-width: 0; overflow-wrap: anywhere; }
       .cat strong { display: block; font-weight: 600; line-height: 1.3; }
@@ -85,9 +84,7 @@ export class PoobotDay extends Part {
   private tell(visit: Visit): string {
     const { c } = this;
     const cat = c.catOf(visit);
-    const unit = c.robot!.visit.unit;
-    const weight = visit.weight === null ? "" : `${(unit === "kg" ? visit.weight / 2.20462 : visit.weight).toFixed(1)} ${unit}`;
-    return [clock(visit.at, c.hass!), cat?.name ?? (c.cats.length ? "not sure who" : ""), weight, visit.seconds ? duration(visit.seconds) : ""].filter(Boolean).join(", ");
+    return [clock(visit.at, c.hass!), cat?.name ?? (c.cats.length ? "not sure who" : ""), c.weightOf(visit), visit.seconds ? duration(visit.seconds) : ""].filter(Boolean).join(", ");
   }
 
   protected render(): TemplateResult | typeof nothing {
@@ -116,12 +113,10 @@ export class PoobotDay extends Part {
         ? html`<div class="cats">
             ${cats.map((cat) => {
               const count = visits.filter((visit) => c.catOf(visit) === undefined ? false : c.catOf(visit)!.name === cat.name).length;
-              const entity = cat.weight ? c.hass!.states[cat.weight] : undefined;
-              const weight = toNumber(entity?.state);
               const picture = c.picture(cat);
               return html`<button class="cat" style=${`--cat:${cat.color}`} @click=${() => c.open("visits")}>
                 <span class="face">${picture ? html`<img src=${picture} alt="" loading="lazy">` : renderIcon("mdi:cat")}</span>
-                <div><strong>${cat.name}</strong><span class="quiet">${plural(count, "visit")}${weight === null ? "" : `, ${weight.toFixed(1)} ${String(entity?.attributes["unit_of_measurement"] ?? c.robot!.visit.unit)}`}</span></div>
+                <div><strong>${cat.name}</strong><span class="quiet">${[plural(count, "visit"), c.usualWeight(cat)].filter(Boolean).join(", ")}</span></div>
               </button>`;
             })}
           </div>`

@@ -1,6 +1,6 @@
 /** Everything the card knows about the robot, worked out from entity states. Pure, so it can be tested. */
 import { CYCLE_SECONDS, PHASE_FILTER_PARKED, SPEED, angleByTime, direction, phaseByTime, secondsLeft } from "./globe.ts";
-import { isKnown, toNumber, toTime } from "./hass.ts";
+import { LB_PER_KG, isKnown, toNumber, toTime } from "./hass.ts";
 import type { States } from "./hass.ts";
 import type { Found, Preset, Role } from "./roles.ts";
 
@@ -80,7 +80,6 @@ const LOCKED: Record<string, true | undefined> = { drawer_full_lockout: true, df
 /** The cycle that finds the drawer full and two more; then the robot ignores cats until Reset. */
 const LOCKOUT_CYCLES = 3;
 const SMALLEST_CAT_LB = 1.5;
-const LB_PER_KG = 2.20462;
 
 export type Tone = "ok" | "warn" | "bad";
 

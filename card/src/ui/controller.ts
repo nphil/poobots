@@ -1,6 +1,6 @@
 /** The card's one place for state and actions. The parts of the screen read from it, call it, and redraw when it says something changed. */
 import { Ops } from "lucent-ha";
-import { isKnown, toNumber } from "../core/hass.ts";
+import { LB_PER_KG, isKnown, toNumber } from "../core/hass.ts";
 import type { Hass, HassState } from "../core/hass.ts";
 import { readRobot } from "../core/robot.ts";
 import type { Robot } from "../core/robot.ts";
@@ -8,6 +8,7 @@ import { findRobot } from "../core/roles.ts";
 import type { Found, RobotConfig, Role } from "../core/roles.ts";
 import { DIARY_ROLES, fetchHistory, readDiary, whose } from "../core/visits.ts";
 import type { CatConfig, Diary, Visit } from "../core/visits.ts";
+import { weighs } from "../core/words.ts";
 import type { Page, Press } from "../core/words.ts";
 
 export interface PoobotConfig extends RobotConfig {
@@ -128,7 +129,7 @@ export class Controller {
     } catch (error) {
       // Without the recorder the card simply has no past.
       console.warn("Poobot: no history", error);
-      this.diary ??= { visits: [], cleans: [] };
+      this.diary ??= { visits: [], cleans: [], since: Infinity };
     }
     this.changed();
   }
@@ -151,6 +152,11 @@ export class Controller {
     return this.config.name || device?.name_by_user || device?.name || "Litter-Robot";
   }
 
+  /** The robot's own firmware, without what it was built with. */
+  get version(): string | undefined {
+    return this.hass?.devices?.[this.deviceId]?.sw_version?.split(" (")[0];
+  }
+
   get deviceId(): string {
     return this.config.device_id || (this.found.map.status && this.hass?.entities?.[this.found.map.status]?.device_id) || "";
   }
@@ -168,6 +174,19 @@ export class Controller {
 
   catOf(visit: Visit): CatConfig | undefined {
     return this.cats[whose(visit.weight, this.cats, this.hass!.states)];
+  }
+
+  /** What a visitor weighed, in the owner's unit, or nothing. */
+  weightOf({ weight }: Visit): string {
+    const { unit } = this.robot!.visit;
+    return weight === null ? "" : weighs(unit === "kg" ? weight / LB_PER_KG : weight, unit);
+  }
+
+  /** What a cat usually weighs, or nothing. */
+  usualWeight(cat: CatConfig): string {
+    const entity = cat.weight ? this.hass!.states[cat.weight] : undefined;
+    const weight = toNumber(entity?.state);
+    return weight === null ? "" : weighs(weight, String(entity!.attributes["unit_of_measurement"] ?? this.robot!.visit.unit));
   }
 
   /** The name of whoever was there last, when that is clear. */

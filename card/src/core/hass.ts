@@ -12,7 +12,7 @@ export type States = Record<string, HassState | undefined>;
 export interface Hass {
   states: States;
   entities?: Record<string, { entity_id: string; device_id?: string | null; platform?: string } | undefined>;
-  devices?: Record<string, { name?: string | null; name_by_user?: string | null } | undefined>;
+  devices?: Record<string, { name?: string | null; name_by_user?: string | null; sw_version?: string | null } | undefined>;
   config?: { components?: string[] };
   locale?: { language?: string; time_format?: string };
   language?: string;
@@ -20,6 +20,8 @@ export interface Hass {
   callService(domain: string, service: string, data?: Record<string, unknown>): Promise<unknown>;
   callWS<T>(message: { type: string; [key: string]: unknown }): Promise<T>;
 }
+
+export const LB_PER_KG = 2.20462;
 
 export function isKnown(state: unknown): state is string {
   return state !== undefined && state !== null && state !== "" && state !== "unknown" && state !== "unavailable";

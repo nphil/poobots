@@ -27,7 +27,7 @@ export function duration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
   if (s < 60) return `${s} s`;
   const m = Math.floor(s / 60);
-  if (m < 60) return s % 60 ? `${m} min ${s % 60} s` : `${m} min`;
+  if (m < 60) return s % 60 && m < 5 ? `${m} min ${s % 60} s` : `${m} min`;
   const h = Math.floor(m / 60);
   if (h < 48) return m % 60 && h < 10 ? `${h} h ${m % 60} min` : `${h} h`;
   return `${Math.floor(h / 24)} days`;
@@ -40,6 +40,11 @@ export function ago(time: number, now: number): string {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours} h ago`;
   return hours < 48 ? "yesterday" : `${Math.floor(hours / 24)} days ago`;
+}
+
+/** A number that never parts from its unit. */
+export function weighs(value: number, unit: string): string {
+  return `${value.toFixed(1)}\u00a0${unit}`;
 }
 
 export function plural(count: number, word: string): string {
@@ -62,8 +67,8 @@ const STEP_WORDS: Readonly<Record<number, string>> = {
 
 /** `who`: whose visit the last one was, when that is clear. */
 export function say(r: Robot, now: number, locale: Locale, who = ""): Said {
-  const visit = r.visit.at === null ? (r.visit.weight === null ? "" : `Last visitor ${r.visit.weight.toFixed(1)} ${r.visit.unit}`) : `Last visit ${ago(r.visit.at, now)}${who ? `, ${who}` : r.visit.weight === null ? "" : `, ${r.visit.weight.toFixed(1)} ${r.visit.unit}`}`;
-  const scale = r.onScale ? `${r.onScale.value.toFixed(1)} ${r.onScale.unit}` : "";
+  const visit = r.visit.at === null ? (r.visit.weight === null ? "" : `Last visitor ${weighs(r.visit.weight, r.visit.unit)}`) : `Last visit ${ago(r.visit.at, now)}${who ? `, ${who}` : r.visit.weight === null ? "" : `, ${weighs(r.visit.weight, r.visit.unit)}`}`;
+  const scale = r.onScale ? weighs(r.onScale.value, r.onScale.unit) : "";
   if (!r.found) return { headline: "No robot found", detail: "Check which robot this card is set to" };
   if (r.silent) return { headline: "Not responding", detail: "The robot does not answer its Wi-Fi module. Switch it off and on again" };
   // A cat that never leaves is not a cat.

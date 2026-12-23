@@ -1,5 +1,5 @@
 /** Who was there, when, and when it was cleaned: read back from Home Assistant's history. */
-import { toNumber, toTime } from "./hass.ts";
+import { LB_PER_KG, toNumber, toTime } from "./hass.ts";
 import type { Hass, States } from "./hass.ts";
 import type { Entities, Role } from "./roles.ts";
 
@@ -28,6 +28,8 @@ export interface Clean {
 export interface Diary {
   visits: Visit[];
   cleans: Clean[];
+  /** Nothing is known about the time before. */
+  since: number;
 }
 
 /** One state change of an entity, oldest first. */
@@ -36,7 +38,6 @@ export interface Change {
   at: number;
 }
 
-const LB_PER_KG = 2.20462;
 const WEEK_MS = 7 * 86_400_000;
 export const DIARY_ROLES = ["lastVisit", "catWeight", "visitDuration", "lastCycle", "lastCycleResult"] as const satisfies readonly Role[];
 
@@ -75,7 +76,7 @@ export function readDiary(history: Record<string, Change[]>, map: Entities, stat
   }
   const oldest = Date.now() - WEEK_MS;
   const inOrder = <T extends { at: number }>(all: Iterable<T>): T[] => [...all].filter((one) => one.at >= oldest).sort((a, b) => a.at - b.at);
-  return { visits: inOrder(visits.values()), cleans: inOrder(cleans.values()) };
+  return { visits: inOrder(visits.values()), cleans: inOrder(cleans.values()), since: of("lastVisit")[0]?.at ?? Infinity };
 }
 
 /** Further from every cat than this, it was somebody else, or two at once. */

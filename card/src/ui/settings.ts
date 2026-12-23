@@ -16,13 +16,16 @@ const PAGES = [
   { value: "robot", label: "Robot" },
 ] as const satisfies ReadonlyArray<{ value: Page; label: string }>;
 type SettingsPage = (typeof PAGES)[number]["value"];
+const STAND_STILL = "The robot has to stand still, with nobody near";
 
 export class PoobotSettings extends Part {
   static styles = [
     shared,
     css`
       .tabs { position: sticky; top: 0; z-index: 1; margin: 0 -4px; padding: 0 4px 12px; background: linear-gradient(var(--lu-sheet) 80%, transparent); }
-      .list { display: flex; flex-direction: column; gap: 8px; }
+      /* Every page fills the sheet to its limit, so the tabs stay under the finger. */
+      .list { display: flex; flex-direction: column; gap: 8px; min-height: calc(90dvh - 180px); }
+      @media (min-width: 680px) { .list { min-height: calc(min(90dvh, 820px) - 180px); } }
       .tile { display: flex; flex-direction: column; gap: 4px; padding: 10px 16px; border-radius: var(--lu-radius-row); background: var(--lu-tile); }
       .times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9em), 1fr)); gap: 10px; padding-bottom: 4px; }
       .times label { display: grid; gap: 4px; min-width: 0; }
@@ -85,7 +88,7 @@ export class PoobotSettings extends Part {
     return [
       this.job("replaceFilter", "Change the filter", "Turns the globe so you can reach it", "Turn", r.resting),
       c.state("emptyCycle")
-        ? html`<poobot-lu-setting stack heading="Empty the globe" detail="For a deep clean: all litter goes into the drawer" error=${c.ops.error("emptyCycle")}>
+        ? html`<poobot-lu-setting stack heading="Empty the globe" detail=${r.canClean ? "For a deep clean: all litter goes into the drawer" : r.drawer.stopped ? "Empty the drawer first: all litter goes into it" : STAND_STILL} error=${c.ops.error("emptyCycle")}>
             <poobot-lu-hold-button kind="danger" icon="mdi:delete-sweep-outline" label="Hold to empty" confirm-label="Empty it" ?busy=${c.ops.pending("emptyCycle")} ?disabled=${!r.canClean} @lu-confirm=${() => void c.job("emptyCycle")}></poobot-lu-hold-button>
           </poobot-lu-setting>`
         : nothing,
@@ -103,11 +106,14 @@ export class PoobotSettings extends Part {
     const update = c.state("firmwareUpdate");
     const { installed_version: installed, latest_version: latest } = (update?.attributes ?? {}) as { installed_version?: string; latest_version?: string };
     const ready = c.update === "ready";
+    // An ESPHome dashboard offers new versions of ESPHome, not of the firmware itself.
+    const version = c.version ?? installed ?? "It";
+    const newer = version === installed ? latest : `ESPHome ${latest}`;
     return [
-      facts.length ? html`<div><p class="verdict ${odd ? "warn" : "ok"}">${renderIcon(odd ? "mdi:alert-outline" : "mdi:check-circle-outline")}${odd ? `${odd === 1 ? "One thing" : `${odd} things`} to look at` : "Everything looks normal"}</p>
+      facts.length ? html`<div><p class="verdict ${odd ? "warn" : "ok"}">${renderIcon(odd ? "mdi:alert-outline" : "mdi:check-circle-outline")}${odd ? `${odd === 1 ? "One thing" : `${odd} things`} to look at` : "The robot itself is fine"}</p>
         ${facts.map((fact) => html`<button class="fact" @click=${() => this.more(fact.role)}><span>${fact.label}</span><span>${fact.warn ? renderIcon("mdi:alert-outline") : nothing}${fact.value}</span></button>`)}</div>` : nothing,
       update && isKnown(update.state)
-        ? html`<poobot-lu-setting heading="Firmware" detail=${c.update === "running" ? "Updating" : ready ? `${installed ?? "This version"} can be updated to ${latest ?? "a newer one"}` : `${installed ?? "It"} is up to date`} error=${c.ops.error("firmwareUpdate")}>
+        ? html`<poobot-lu-setting heading="Firmware" detail=${c.update === "running" ? "Updating" : ready ? `${version} can be updated to ${newer}` : `${version} is up to date`} error=${c.ops.error("firmwareUpdate")}>
             ${ready || c.update === "running" ? html`<poobot-lu-button kind="primary" label="Update" ?loading=${c.update === "running" || c.ops.pending("firmwareUpdate")} ?disabled=${!c.robot!.resting} @click=${() => c.installUpdate()}></poobot-lu-button>` : nothing}
           </poobot-lu-setting>`
         : nothing,
@@ -158,7 +164,7 @@ export class PoobotSettings extends Part {
     const state = c.state(role);
     if (!state) return nothing;
     const able = ready && state.state !== "unavailable";
-    return html`<poobot-lu-setting heading=${heading} detail=${able ? detail : "The robot has to stand still, with nobody near"} error=${c.ops.error(role)}>
+    return html`<poobot-lu-setting heading=${heading} detail=${able ? detail : STAND_STILL} error=${c.ops.error(role)}>
       <poobot-lu-button label=${label} ?loading=${c.ops.pending(role)} ?disabled=${!able} @click=${() => void c.job(role)}></poobot-lu-button>
     </poobot-lu-setting>`;
   }

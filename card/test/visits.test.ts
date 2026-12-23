@@ -19,7 +19,8 @@ const NIGHT: Record<string, Change[]> = {
 };
 
 test("reads a real night back, each visit once", () => {
-  const { visits, cleans } = readDiary(NIGHT, MAP, {});
+  const { visits, cleans, since } = readDiary(NIGHT, MAP, {});
+  assert.equal(since, at("04:55:00"));
   assert.deepEqual(visits.map((visit) => [visit.at, visit.weight?.toFixed(2) ?? null, visit.seconds]), [[at("05:08:15"), "7.91", 113], [at("05:33:05"), "7.96", 76], [at("05:44:00"), null, 123]]);
   assert.deepEqual(cleans.map((clean) => [clean.at, clean.completed]), [[at("05:02:37"), true], [at("05:17:21"), true], [at("05:44:31"), false], [at("05:53:06"), true]]);
   // A clean that was cut short cleans nothing.
@@ -33,8 +34,8 @@ test("weights in kilograms are compared in pounds", () => {
 });
 
 test("nothing recorded, nothing claimed", () => {
-  assert.deepEqual(readDiary({}, MAP, {}), { visits: [], cleans: [] });
-  assert.deepEqual(readDiary({}, {}, {}), { visits: [], cleans: [] });
+  assert.deepEqual(readDiary({}, MAP, {}), { visits: [], cleans: [], since: Infinity });
+  assert.deepEqual(readDiary({}, {}, {}), { visits: [], cleans: [], since: Infinity });
 });
 
 test("a visit gets a name only when the weight is clear", () => {

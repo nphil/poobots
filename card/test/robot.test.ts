@@ -118,7 +118,7 @@ test("an unknown status is shown as it is, not as Ready", () => {
 test("nothing can be started with a cat inside", () => {
   const { robot, main, said } = look("cat");
   assert.deepEqual([robot.resting, robot.canDispense, robot.canReset, main!.enabled], [false, false, false, false]);
-  assert.equal(said.headline, "Cat inside, 7.8 lb");
+  assert.equal(said.headline, "Cat inside, 7.8\u00a0lb");
   // The scale notices the cat before the robot changes its status.
   assert.equal(look("ready", { [box("binary_sensor.weight_detected")]: "on" }).robot.status, "cat_detected");
 });
@@ -141,7 +141,7 @@ test("a paused cycle can go on once both sensors are clear", () => {
   const free = look("paused", clear);
   assert.deepEqual(free.acts.map((act) => [act.label, act.enabled]), [["Carry on", true], ["Reset", true]]);
   assert.equal(free.said.detail, "Goes on by itself in a moment");
-  assert.equal(look("paused").said.headline, "Paused, cat inside, 9.1 lb");
+  assert.equal(look("paused").said.headline, "Paused, cat inside, 9.1\u00a0lb");
   // The robot goes back to saying "in progress" when the cat leaves, although the globe still waits.
   const waiting = look("cleaning", { [box("sensor.cycle_sub_status")]: "4", [box("sensor.globe_motor_current")]: "0" });
   assert.deepEqual([waiting.robot.status, waiting.robot.secondsLeft, waiting.main!.enabled, waiting.robot.globe.velocity], ["paused", null, true, 0]);
@@ -180,7 +180,7 @@ test("a turning globe or a loaded scale blocks commands although the robot still
     assert.deepEqual([robot.resting, robot.canClean, robot.canDispense], [false, false, false], sensor);
     if (status !== "paused") assert.equal(robot.canReset, false, sensor);
   }
-  assert.equal(look("ready", { [box("sensor.live_scale_weight")]: "2.5" }).said.detail, "2.5 lb");
+  assert.equal(look("ready", { [box("sensor.live_scale_weight")]: "2.5" }).said.detail, "2.5\u00a0lb");
 });
 
 test("a sensor that Home Assistant has not restored yet does not count as clear", () => {

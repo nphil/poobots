@@ -159,6 +159,8 @@ export class PoobotVisitsSheet extends Sheet {
       .day i { width: 100%; max-width: 34px; min-height: 3px; border-radius: 6px; background: var(--cat); }
       .day.now { color: var(--lu-ink); font-weight: 600; }
       .day:not(.now) i { opacity: 0.55; }
+      .day.before { opacity: 0.6; }
+      .day.before i { visibility: hidden; }
       .list { display: flex; flex-direction: column; }
       .row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 48px; padding: 6px 4px; border-bottom: 1px solid var(--lu-track-off); }
       .row:last-of-type { border-bottom: 0; }
@@ -175,31 +177,23 @@ export class PoobotVisitsSheet extends Sheet {
     this._all = false;
   }
 
-  private weightOf(visit: Visit): string {
-    if (visit.weight === null) return "";
-    const { unit } = this.c.robot!.visit;
-    return `${(unit === "kg" ? visit.weight / 2.20462 : visit.weight).toFixed(1)} ${unit}`;
-  }
-
   /** One cat's week: the visits of each day, and how the weight went. */
   private week(visits: Visit[], cat: CatConfig | null): TemplateResult {
     const { c } = this;
     const midnight = new Date(c.now).setHours(0, 0, 0, 0);
     const days = Array.from({ length: 7 }, (_, i) => {
       const from = new Date(midnight).setDate(new Date(midnight).getDate() - 6 + i);
-      return { from, count: visits.filter((visit) => visit.at >= from && visit.at < from + DAY_MS).length };
+      return { from, count: visits.filter((visit) => visit.at >= from && visit.at < from + DAY_MS).length, before: from + DAY_MS <= (c.diary?.since ?? Infinity) };
     });
     const most = Math.max(4, ...days.map((day) => day.count));
     const weekday = new Intl.DateTimeFormat(c.hass!.locale?.language ?? c.hass!.language, { weekday: "short" });
     const stays = visits.map((visit) => visit.seconds).filter((seconds) => seconds !== null).sort((a, b) => a - b);
     const usual = stays[Math.floor(stays.length / 2)];
-    const entity = cat?.weight ? c.hass!.states[cat.weight] : undefined;
-    const weight = toNumber(entity?.state);
     const picture = cat ? c.picture(cat) : "";
-    const facts = [weight === null ? "" : `${weight.toFixed(1)} ${String(entity!.attributes["unit_of_measurement"] ?? c.robot!.visit.unit)}`, usual ? `usually stays ${duration(usual)}` : ""].filter(Boolean).join(", ");
+    const facts = [cat ? c.usualWeight(cat) : "", usual ? `usually stays ${duration(usual)}` : ""].filter(Boolean).join(", ");
     return html`<section style=${`--cat:${cat?.color ?? "var(--lu-ink-2)"}`}>
       ${cat ? html`<div class="cat"><span class="face">${picture ? html`<img src=${picture} alt="">` : renderIcon("mdi:cat")}</span><div><strong>${cat.name}</strong><span class="quiet">${facts}</span></div></div>` : html`<h3>Visits a day</h3>`}
-      <div class="days">${days.map(({ from, count }) => html`<div class="day ${from === midnight ? "now" : ""}"><span>${count || ""}</span><i style=${`height:${(count / most) * 58}px`}></i><span>${weekday.format(from)}</span></div>`)}</div>
+      <div class="days">${days.map(({ from, count, before }) => html`<div class="day ${from === midnight ? "now" : before ? "before" : ""}"><span>${count || ""}</span><i style=${`height:${(count / most) * 58}px`}></i><span>${weekday.format(from)}</span></div>`)}</div>
     </section>`;
   }
 
@@ -208,7 +202,8 @@ export class PoobotVisitsSheet extends Sheet {
     const visits = c.diary?.visits ?? [];
     const cats = c.cats;
     const last = visits.at(-1);
-    return this.sheet("Visits", last ? `Last one ${ago(last.at, c.now)}` : "", () => {
+    const since = c.diary && c.now - c.diary.since < 6 * DAY_MS ? `counted since ${new Intl.DateTimeFormat(c.hass?.locale?.language ?? c.hass?.language, { weekday: "long" }).format(c.diary.since)}` : "";
+    return this.sheet("Visits", last ? [`Last one ${ago(last.at, c.now)}`, since].filter(Boolean).join(", ") : "", () => {
       const latest = visits.toReversed().slice(0, this._all ? 100 : 8);
       const language = c.hass!.locale?.language ?? c.hass!.language;
       return html`
@@ -218,7 +213,7 @@ export class PoobotVisitsSheet extends Sheet {
               ${latest.map((visit) => {
                 const cat = c.catOf(visit);
                 const today = c.now - visit.at < DAY_MS && new Date(visit.at).getDate() === new Date(c.now).getDate();
-                return html`<div class="row" style=${`--cat:${cat?.color ?? "var(--lu-ink-3)"}`}><i></i><span>${today ? "" : `${new Intl.DateTimeFormat(language, { weekday: "short" }).format(visit.at)} `}${clock(visit.at, c.hass!)}${cat ? `, ${cat.name}` : cats.length ? ", not sure who" : ""}</span><span class="quiet">${[this.weightOf(visit), visit.seconds ? duration(visit.seconds) : ""].filter(Boolean).join(", ")}</span></div>`;
+                return html`<div class="row" style=${`--cat:${cat?.color ?? "var(--lu-ink-3)"}`}><i></i><span>${today ? "" : `${new Intl.DateTimeFormat(language, { weekday: "short" }).format(visit.at)} `}${clock(visit.at, c.hass!)}${cat ? `, ${cat.name}` : cats.length ? ", not sure who" : ""}</span><span class="quiet">${[c.weightOf(visit), visit.seconds ? duration(visit.seconds) : ""].filter(Boolean).join(", ")}</span></div>`;
               })}
             </div>
             ${visits.length > latest.length ? html`<poobot-lu-button fill label=${`All ${visits.length} of this week`} @click=${() => (this._all = true)}></poobot-lu-button>` : nothing}</section>`
