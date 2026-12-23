@@ -1,2298 +1,940 @@
-/**
- * Poobot card for the Litter-Robot 4. Zero-dependency ES module for Home Assistant.
- *
- * Works with the Poobots ESPHome firmware, the Poobots / whiskerless local integrations and the
- * stock cloud integration. Shows a live picture of the robot, and a settings sheet with every
- * control the connected firmware offers.
- */
-
-const CARD_VERSION = "0.4.1";
-
-// Role -> [domain, entity id ending] candidates, best first.
-const ROLE_CANDIDATES = {
-  whiskerless: {
-    status: [["sensor", "status"]],
-    litterLevel: [["sensor", "litter_level"]],
-    wasteDrawer: [["sensor", "waste_drawer_level"]],
-    catWeight: [["sensor", "last_cat_weight"], ["sensor", "pet_weight"]],
-    totalCycles: [["sensor", "clean_cycles"], ["sensor", "clean_cycle_count"]],
-    lastVisit: [["sensor", "last_cat_visit"]],
-    visitDuration: [["sensor", "last_visit_duration"]],
-    cleanCycle: [["button", "clean_cycle"], ["button", "start_clean_cycle"]],
-    reset: [["button", "reset"], ["button", "panel_reset"]],
-    refresh: [["button", "refresh_telemetry"], ["button", "refresh"]],
-    emptyCycle: [["button", "empty_cycle_danger"], ["button", "empty_cycle"], ["button", "start_empty_cycle"]],
-    catDetected: [["binary_sensor", "cat_detected"]],
-    drawerFull: [["binary_sensor", "waste_drawer_full"], ["binary_sensor", "drawer_full"], ["binary_sensor", "drawer_full_lockout"]],
-    bonnetRemoved: [["binary_sensor", "bonnet_removed"]],
-    fault: [["binary_sensor", "globe_motor_fault"]],
-    sleeping: [["binary_sensor", "sleep_mode"], ["binary_sensor", "panel_sleep_mode"]],
-    laserDirty: [["binary_sensor", "laser_dirty"]],
-    hopperEnabled: [["switch", "litter_hopper"], ["binary_sensor", "hopper_connected"], ["binary_sensor", "hopper"]],
-    hopperEmpty: [["binary_sensor", "hopper_empty"], ["binary_sensor", "hopper_out_of_litter"]],
-    hopperStatus: [["sensor", "hopper_status"]],
-    hopperLevel: [["sensor", "hopper_level"]],
-    nightLightMode: [["select", "night_light_mode"], ["select", "night_light"]],
-    nightLightBrightness: [["number", "night_light_brightness"]],
-    panelBright: [["number", "panel_brightness_bright_room"], ["number", "panel_brightness"]],
-    panelDark: [["number", "panel_brightness_dark_room"]],
-    waitTime: [["number", "clean_cycle_wait_time"], ["number", "clean_cycle_wait"]],
-    buttonLock: [["switch", "control_lock"], ["switch", "keypad_lockout"]],
-    sleepSchedule: [["switch", "sleep_mode"], ["switch", "weekday_sleep_schedule"], ["switch", "weekday_sleep"]],
-    sleepStart: [["time", "panel_sleep_time"]],
-    sleepEnd: [["time", "panel_wake_time"]],
-    usbPower: [["switch", "usb_port_power"]],
-    wifiSignal: [["sensor", "wi_fi_signal"], ["sensor", "wifi_signal"]],
-  },
-  esphome: {
-    status: [["sensor", "status"], ["sensor", "robot_status"]],
-    litterLevel: [["sensor", "litter_level"]],
-    wasteDrawer: [["sensor", "waste_drawer_level"], ["sensor", "waste_drawer"]],
-    catWeight: [["sensor", "last_visit_weight"], ["sensor", "last_cat_weight"], ["sensor", "cat_weight"]],
-    totalCycles: [["sensor", "clean_cycles"], ["sensor", "clean_cycle_count"]],
-    lastVisit: [["sensor", "last_visit"], ["sensor", "last_cat_visit"]],
-    visitDuration: [["sensor", "last_visit_duration"]],
-    cleanCycle: [["button", "manual_cycle"], ["button", "clean_cycle"], ["button", "cycle"]],
-    reset: [["button", "reset"]],
-    power: [["switch", "power"]],
-    emptyCycle: [["button", "empty_litter"], ["button", "empty_cycle"]],
-    replaceFilter: [["button", "replace_filter"]],
-    catDetected: [["binary_sensor", "weight_detected"], ["binary_sensor", "cat_detected"]],
-    curtainDetected: [["binary_sensor", "curtain_detected"]],
-    drawerFull: [["binary_sensor", "waste_drawer_full"], ["binary_sensor", "drawer_full"]],
-    bonnetRemoved: [["binary_sensor", "bonnet_removed"]],
-    bonnetSeated: [["binary_sensor", "bonnet"]],
-    fault: [["sensor", "fault"], ["binary_sensor", "fault"]],
-    sleeping: [["binary_sensor", "sleeping"], ["binary_sensor", "sleep_mode"]],
-    laserDirty: [["binary_sensor", "laser_dirty"]],
-    hopperEnabled: [["switch", "hopper"], ["switch", "litter_hopper"]],
-    hopperEmpty: [["binary_sensor", "hopper_empty"]],
-    hopperStatus: [["sensor", "hopper_status"]],
-    hopperLevel: [["sensor", "hopper_level"]],
-    nightLightMode: [["select", "night_light_mode"]],
-    nightLightBrightness: [["number", "night_light_brightness"], ["select", "night_light_brightness"]],
-    panelBright: [["number", "panel_brightness_bright_room"], ["select", "panel_brightness"], ["number", "panel_brightness"]],
-    panelDark: [["number", "panel_brightness_dark_room"]],
-    panelDimsBelow: [["number", "panel_dims_below"]],
-    panelBrightensAbove: [["number", "panel_brightens_above"]],
-    waitTime: [["number", "clean_cycle_delay"], ["select", "clean_cycle_delay"]],
-    buttonLock: [["switch", "control_panel_lockout"], ["switch", "panel_lockout"]],
-    sleepSchedule: [["switch", "sleep_schedule"]],
-    sleepStart: [["time", "sleep_start"]],
-    sleepEnd: [["time", "sleep_end"]],
-    autoCycle: [["switch", "auto_cycle"]],
-    smartDetection: [["switch", "smart_cat_detection"]],
-    odorControl: [["switch", "odor_control"]],
-    lastWaste: [["sensor", "last_waste"], ["sensor", "waste_type"]],
-    cleaningOverdue: [["binary_sensor", "cleaning_overdue"]],
-    mainboardLink: [["binary_sensor", "mainboard_link"]],
-    daysUntilFull: [["sensor", "days_until_drawer_full"]],
-    cyclesUntilFull: [["sensor", "drawer_cycles_until_full"]],
-    cyclesSinceFull: [["sensor", "cycles_since_drawer_full"]],
-    highestPile: [["sensor", "drawer_highest_pile"]],
-    cyclePhase: [["sensor", "cycle_phase"]],
-    cycleSubStatus: [["sensor", "cycle_sub_status"]],
-    hallSensor: [["sensor", "hall_sensor"]],
-    globeCurrent: [["sensor", "globe_motor_current"]],
-    hopperCurrent: [["sensor", "hopper_motor_current"]],
-    liveWeight: [["sensor", "live_scale_weight"]],
-    lastCycle: [["sensor", "last_cycle"]],
-    lastCycleResult: [["sensor", "last_cycle_result"]],
-    lastCycleDuration: [["sensor", "last_cycle_duration"]],
-    lastCyclePeak: [["sensor", "last_cycle_peak_current"]],
-    supplyVoltage: [["sensor", "supply_voltage"]],
-    scaleReady: [["binary_sensor", "scale_ready"]],
-    usbPower: [["switch", "usb_port_power"]],
-    usbFault: [["binary_sensor", "usb_port_fault"]],
-    tareScale: [["button", "tare_scale"]],
-    dispenseLitter: [["button", "dispense_litter"], ["button", "dispense_litter_3s"]],
-    dispenseTime: [["number", "dispense_time"]],
-    wifiSignal: [["sensor", "wi_fi_signal"], ["sensor", "wifi_signal"]],
-    lastRestart: [["sensor", "last_restart"]],
-    resetReason: [["sensor", "reset_reason"]],
-    mainboard: [["sensor", "mainboard_mcu_info"]],
-    restartModule: [["button", "restart_esp32"]],
-    firmwareUpdate: [["update", "firmware"]],
-  },
-  litterrobot: {
-    status: [["sensor", "status_code"]],
-    litterLevel: [["sensor", "litter_level"]],
-    wasteDrawer: [["sensor", "waste_drawer"]],
-    catWeight: [["sensor", "pet_weight"]],
-    totalCycles: [["sensor", "total_cycles"]],
-    cleanCycle: [["vacuum", "litter_box"]],
-    reset: [["button", "reset"]],
-    laserDirty: [["binary_sensor", "laser_dirty"]],
-    hopperEnabled: [["binary_sensor", "hopper_connected"]],
-    hopperStatus: [["sensor", "hopper_status"]],
-    nightLightMode: [["select", "globe_light"]],
-    nightLightBrightness: [["select", "globe_brightness"]],
-    panelBright: [["select", "panel_brightness"]],
-    waitTime: [["select", "clean_cycle_wait_time_minutes"]],
-    buttonLock: [["switch", "panel_lockout"]],
-    sleepSchedule: [["switch", "sleep_mode"]],
-  },
-};
-
-const PRESETS = ["whiskerless", "esphome", "litterrobot"];
-const ALL_ROLES = [...new Set(PRESETS.flatMap((preset) => Object.keys(ROLE_CANDIDATES[preset])))];
-
-// Endings the card never uses but must recognise, so "factory_reset" can never pass for "reset".
-const RESERVED_ENDINGS = ["factory_reset", "tracker_reset", "restart_safe_mode", "wifi_status"];
-const KNOWN_ENDINGS = new Set([
-  ...RESERVED_ENDINGS,
-  ...PRESETS.flatMap((preset) => Object.values(ROLE_CANDIDATES[preset]).flat().map(([, ending]) => ending)),
-]);
-
-const PLATFORM_PRESET = { poobots: "whiskerless", whiskerless: "whiskerless", esphome: "esphome", litterrobot: "litterrobot" };
-
-const EXACT_STATUS = {
-  // ESPHome firmware
-  "powered off": "off",
-  "powering off": "off",
-  "powering on": "starting",
-  "power-up cycle": "cleaning",
-  ready: "ready",
-  "bonnet removed": "bonnet_removed",
-  "cat detected": "cat_detected",
-  "waiting to cycle": "waiting",
-  "cycle interrupted": "paused",
-  "clean cycle in progress": "cleaning",
-  "emptying litter": "emptying",
-  "filter replacement in progress": "filter",
-  "starting calibration": "calibrating",
-  "calibration in progress": "calibrating",
-  "fault detected": "fault",
-  "on battery": "battery",
-  "wifi disabled": "offline",
-  sleeping: "sleep",
-  // Poobots and whiskerless local integrations
-  cat_detected: "cat_detected",
-  cat_sensor_timing: "waiting",
-  clean_cycle: "cleaning",
-  power_up_cycle: "cleaning",
-  empty_cycle: "emptying",
-  changing_filter: "filter",
-  powering_up: "starting",
-  powering_down: "off",
-  off: "off",
-  bonnet_removed: "bonnet_removed",
-  drawer_full: "drawer_full",
-  drawer_full_lockout: "drawer_full",
-  paused: "paused",
-  fault: "fault",
-  offline: "offline",
-  // Stock cloud integration
-  rdy: "ready",
-  csi: "paused",
-  cd: "cat_detected",
-  cst: "waiting",
-  ccp: "cleaning",
-  ccc: "ready",
-  pwru: "starting",
-  ec: "emptying",
-  p: "paused",
-  df1: "drawer_full",
-  df2: "drawer_full",
-  dfs: "drawer_full",
-  br: "bonnet_removed",
-  pwrd: "off",
-  ot: "fault",
-  otf: "fault",
-  spf: "fault",
-  pd: "fault",
-  scf: "fault",
-  csf: "fault",
-  hpf: "fault",
-  dhf: "fault",
-  dpf: "fault",
-  sdf: "drawer_full",
-};
-
-const STATUS_INFO = {
-  ready: { label: "Ready", tone: "teal" },
-  cat_detected: { label: "Cat inside", tone: "amber" },
-  entrance: { label: "Something at the entrance", tone: "amber" },
-  loaded: { label: "Weight on the scale", tone: "amber" },
-  waiting: { label: "Waiting to clean", tone: "amber" },
-  cleaning: { label: "Cleaning", tone: "blue" },
-  emptying: { label: "Emptying the globe", tone: "blue" },
-  paused: { label: "Paused, something is in the way", tone: "amber" },
-  drawer_full: { label: "Drawer full", tone: "coral" },
-  bonnet_removed: { label: "Bonnet is off", tone: "coral" },
-  fault: { label: "Needs attention", tone: "coral" },
-  battery: { label: "Running on battery", tone: "amber" },
-  sleep: { label: "Sleeping", tone: "indigo" },
-  starting: { label: "Starting up", tone: "blue" },
-  filter: { label: "Changing the filter", tone: "blue" },
-  calibrating: { label: "Calibrating", tone: "blue" },
-  off: { label: "Off", tone: "muted" },
-  offline: { label: "Offline", tone: "muted" },
-  other: { label: "", tone: "muted" },
-};
-
-// States in which the globe is home, nothing moves and no cat is around.
-const RESTING = new Set(["ready", "sleep", "drawer_full"]);
-// States that end with a press on Reset, and states an owner has to do something about.
-const STOPPED = new Set(["fault", "paused", "bonnet_removed", "filter"]);
-const TROUBLE = new Set(["fault", "bonnet_removed", "battery", "offline"]);
-// Statuses in which the robot refuses to clean until the drawer is emptied and Reset is pressed.
-const LOCKED_STATUSES = new Set(["drawer_full_lockout", "dfs", "sdf"]);
-
-// Globe movement measured on a real LR4S: a constant 3.4 degrees a second with two short pauses.
-// dur drives the animation; time is how long the phase lasts including pauses and dispensing.
-const CYCLE_PHASES = {
-  1: { start: 0, end: 0, dur: 0.6, time: 0 },
-  2: { start: 0, end: -180, dur: 53.5, time: 55.5 },
-  3: { start: -180, end: -162, dur: 5.4, time: 5.5 },
-  4: { start: -162, end: 32, dur: 55.6, time: 67 },
-  5: { start: 32, end: 0, dur: 7.7, time: 10 },
-};
-const CYCLE_SECONDS = 138;
-
-const MOTOR_EFFORT_HIGH_MA = 600; // a normal cycle peaks at 300 to 360 mA
-const LOCKOUT_CYCLES = 3; // the cycle that finds the drawer full and two more; then the robot ignores cats until Reset
-const SMALLEST_CAT_LB = 1.5;
-// Cycle phases: 2 turning over, 3 waste dropped, 4 turning back, 5 settling. For a new filter the
-// globe turns in phase 14 and waits upside down in phase 15 until Reset is pressed.
-const PHASE_FILTER_PARKED = 15;
-
-// Cycle sub-status 4: a cat came in. 100 and up: other interruptions.
-function isPauseCode(code) {
-  return code === 4 || (code >= 100 && code <= 255);
-}
-
-function isKnown(state) {
-  return state !== undefined && state !== null && state !== "" && state !== "unknown" && state !== "unavailable";
-}
-
-function toNumber(value) {
-  return isKnown(value) && Number.isFinite(Number(value)) ? Number(value) : null;
-}
-
-function formatNum(value, decimals = 0) {
-  const n = toNumber(value);
-  return n === null ? null : n.toFixed(decimals);
-}
-
-function formatClock(seconds) {
-  const s = Math.max(0, Math.round(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
-function formatDuration(seconds) {
-  const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return `${s} s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return s % 60 ? `${m} min ${s % 60} s` : `${m} min`;
-  const h = Math.floor(m / 60);
-  if (h < 48) return m % 60 && h < 10 ? `${h} h ${m % 60} min` : `${h} h`;
-  return `${Math.floor(h / 24)} days`;
-}
-
-function formatAgo(timestamp, now) {
-  const then = Date.parse(timestamp);
-  if (!Number.isFinite(then)) return null;
-  const minutes = Math.floor((now - then) / 60000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? "yesterday" : `${days} days ago`;
-}
-
-function plural(count, word) {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
-}
-
-function slugifyPrefix(raw) {
-  return String(raw || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-}
-
-// The longest known ending of an entity id: "x_factory_reset" is a factory_reset, never a reset.
-function knownEnding(entityId) {
-  let rest = entityId.slice(entityId.indexOf(".") + 1);
-  for (;;) {
-    if (KNOWN_ENDINGS.has(rest)) return rest;
-    const cut = rest.indexOf("_");
-    if (cut < 0) return "";
-    rest = rest.slice(cut + 1);
+var me="0.2.0";var lo=/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;function Xe(s,e){return`${s}-lu-${e}`}function ts(s){if(typeof s!="string"||!lo.test(s))throw new Error(`lucent-ha: prefix "${String(s)}" must be lowercase letters, digits and dashes, starting with a letter (for example "kestrel").`);if(s==="ha"||s.startsWith("ha-"))throw new Error(`lucent-ha: prefix "${s}" would put tags in Home Assistant's own ha-* namespace. Use your app's name.`);if(s==="lu")throw new Error(`lucent-ha: prefix "lu" is confusing next to the bare lu-* tags that iLedClock owns. Use your app's name.`)}function is(s,e){let t=`-lu-${e}`;return s.endsWith(t)?s.slice(0,-t.length):""}function co(s){let e=[],t=new Set,i=r=>{if(!t.has(r)){t.add(r);for(let o of r.luDeps)i(o);e.push(r)}};for(let r of s)i(r);return e}function Jt(s,e){ts(s);let t={};for(let i of co(e)){let r=i.luName;if(!r)throw new Error("lucent-ha: an element class has no luName.");let o=Xe(s,r);t[r]=o;let n=customElements.get(o);if(n){let a=n.luVersion;a!==void 0&&a!==me&&console.warn(`lucent-ha: <${o}> is already defined by lucent-ha ${a}; this bundle has ${me}. Two versions of one prefix share elements: give each app its own prefix.`);continue}let l=class extends i{};l.luRegisteredPrefix=s,customElements.define(o,l)}return{prefix:s,version:me,tags:t,tag(i){let r=t[i];if(!r)throw new Error(`lucent-ha: no "${i}" element was registered for prefix "${s}".`);return r}}}var Qe=globalThis,Je=Qe.ShadowRoot&&(Qe.ShadyCSS===void 0||Qe.ShadyCSS.nativeShadow)&&"adoptedStyleSheets"in Document.prototype&&"replace"in CSSStyleSheet.prototype,ei=Symbol(),ss=new WeakMap,Te=class{constructor(e,t,i){if(this._$cssResult$=!0,i!==ei)throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");this.cssText=e,this.t=t}get styleSheet(){let e=this.o,t=this.t;if(Je&&e===void 0){let i=t!==void 0&&t.length===1;i&&(e=ss.get(t)),e===void 0&&((this.o=e=new CSSStyleSheet).replaceSync(this.cssText),i&&ss.set(t,e))}return e}toString(){return this.cssText}},se=s=>new Te(typeof s=="string"?s:s+"",void 0,ei),g=(s,...e)=>{let t=s.length===1?s[0]:e.reduce((i,r,o)=>i+(n=>{if(n._$cssResult$===!0)return n.cssText;if(typeof n=="number")return n;throw Error("Value passed to 'css' function must be a 'css' function result: "+n+". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.")})(r)+s[o+1],s[0]);return new Te(t,s,ei)},rs=(s,e)=>{if(Je)s.adoptedStyleSheets=e.map(t=>t instanceof CSSStyleSheet?t:t.styleSheet);else for(let t of e){let i=document.createElement("style"),r=Qe.litNonce;r!==void 0&&i.setAttribute("nonce",r),i.textContent=t.cssText,s.appendChild(i)}},ti=Je?s=>s:s=>s instanceof CSSStyleSheet?(e=>{let t="";for(let i of e.cssRules)t+=i.cssText;return se(t)})(s):s;var{is:uo,defineProperty:ho,getOwnPropertyDescriptor:po,getOwnPropertyNames:fo,getOwnPropertySymbols:mo,getPrototypeOf:go}=Object,et=globalThis,os=et.trustedTypes,bo=os?os.emptyScript:"",vo=et.reactiveElementPolyfillSupport,Me=(s,e)=>s,ii={toAttribute(s,e){switch(e){case Boolean:s=s?bo:null;break;case Object:case Array:s=s==null?s:JSON.stringify(s)}return s},fromAttribute(s,e){let t=s;switch(e){case Boolean:t=s!==null;break;case Number:t=s===null?null:Number(s);break;case Object:case Array:try{t=JSON.parse(s)}catch{t=null}}return t}},as=(s,e)=>!uo(s,e),ns={attribute:!0,type:String,converter:ii,reflect:!1,useDefault:!1,hasChanged:as};Symbol.metadata??=Symbol("metadata"),et.litPropertyMetadata??=new WeakMap;var U=class extends HTMLElement{static addInitializer(e){this._$Ei(),(this.l??=[]).push(e)}static get observedAttributes(){return this.finalize(),this._$Eh&&[...this._$Eh.keys()]}static createProperty(e,t=ns){if(t.state&&(t.attribute=!1),this._$Ei(),this.prototype.hasOwnProperty(e)&&((t=Object.create(t)).wrapped=!0),this.elementProperties.set(e,t),!t.noAccessor){let i=Symbol(),r=this.getPropertyDescriptor(e,i,t);r!==void 0&&ho(this.prototype,e,r)}}static getPropertyDescriptor(e,t,i){let{get:r,set:o}=po(this.prototype,e)??{get(){return this[t]},set(n){this[t]=n}};return{get:r,set(n){let l=r?.call(this);o?.call(this,n),this.requestUpdate(e,l,i)},configurable:!0,enumerable:!0}}static getPropertyOptions(e){return this.elementProperties.get(e)??ns}static _$Ei(){if(this.hasOwnProperty(Me("elementProperties")))return;let e=go(this);e.finalize(),e.l!==void 0&&(this.l=[...e.l]),this.elementProperties=new Map(e.elementProperties)}static finalize(){if(this.hasOwnProperty(Me("finalized")))return;if(this.finalized=!0,this._$Ei(),this.hasOwnProperty(Me("properties"))){let t=this.properties,i=[...fo(t),...mo(t)];for(let r of i)this.createProperty(r,t[r])}let e=this[Symbol.metadata];if(e!==null){let t=litPropertyMetadata.get(e);if(t!==void 0)for(let[i,r]of t)this.elementProperties.set(i,r)}this._$Eh=new Map;for(let[t,i]of this.elementProperties){let r=this._$Eu(t,i);r!==void 0&&this._$Eh.set(r,t)}this.elementStyles=this.finalizeStyles(this.styles)}static finalizeStyles(e){let t=[];if(Array.isArray(e)){let i=new Set(e.flat(1/0).reverse());for(let r of i)t.unshift(ti(r))}else e!==void 0&&t.push(ti(e));return t}static _$Eu(e,t){let i=t.attribute;return i===!1?void 0:typeof i=="string"?i:typeof e=="string"?e.toLowerCase():void 0}constructor(){super(),this._$Ep=void 0,this.isUpdatePending=!1,this.hasUpdated=!1,this._$Em=null,this._$Ev()}_$Ev(){this._$ES=new Promise(e=>this.enableUpdating=e),this._$AL=new Map,this._$E_(),this.requestUpdate(),this.constructor.l?.forEach(e=>e(this))}addController(e){(this._$EO??=new Set).add(e),this.renderRoot!==void 0&&this.isConnected&&e.hostConnected?.()}removeController(e){this._$EO?.delete(e)}_$E_(){let e=new Map,t=this.constructor.elementProperties;for(let i of t.keys())this.hasOwnProperty(i)&&(e.set(i,this[i]),delete this[i]);e.size>0&&(this._$Ep=e)}createRenderRoot(){let e=this.shadowRoot??this.attachShadow(this.constructor.shadowRootOptions);return rs(e,this.constructor.elementStyles),e}connectedCallback(){this.renderRoot??=this.createRenderRoot(),this.enableUpdating(!0),this._$EO?.forEach(e=>e.hostConnected?.())}enableUpdating(e){}disconnectedCallback(){this._$EO?.forEach(e=>e.hostDisconnected?.())}attributeChangedCallback(e,t,i){this._$AK(e,i)}_$ET(e,t){let i=this.constructor.elementProperties.get(e),r=this.constructor._$Eu(e,i);if(r!==void 0&&i.reflect===!0){let o=(i.converter?.toAttribute!==void 0?i.converter:ii).toAttribute(t,i.type);this._$Em=e,o==null?this.removeAttribute(r):this.setAttribute(r,o),this._$Em=null}}_$AK(e,t){let i=this.constructor,r=i._$Eh.get(e);if(r!==void 0&&this._$Em!==r){let o=i.getPropertyOptions(r),n=typeof o.converter=="function"?{fromAttribute:o.converter}:o.converter?.fromAttribute!==void 0?o.converter:ii;this._$Em=r;let l=n.fromAttribute(t,o.type);this[r]=l??this._$Ej?.get(r)??l,this._$Em=null}}requestUpdate(e,t,i,r=!1,o){if(e!==void 0){let n=this.constructor;if(r===!1&&(o=this[e]),i??=n.getPropertyOptions(e),!((i.hasChanged??as)(o,t)||i.useDefault&&i.reflect&&o===this._$Ej?.get(e)&&!this.hasAttribute(n._$Eu(e,i))))return;this.C(e,t,i)}this.isUpdatePending===!1&&(this._$ES=this._$EP())}C(e,t,{useDefault:i,reflect:r,wrapped:o},n){i&&!(this._$Ej??=new Map).has(e)&&(this._$Ej.set(e,n??t??this[e]),o!==!0||n!==void 0)||(this._$AL.has(e)||(this.hasUpdated||i||(t=void 0),this._$AL.set(e,t)),r===!0&&this._$Em!==e&&(this._$Eq??=new Set).add(e))}async _$EP(){this.isUpdatePending=!0;try{await this._$ES}catch(t){Promise.reject(t)}let e=this.scheduleUpdate();return e!=null&&await e,!this.isUpdatePending}scheduleUpdate(){return this.performUpdate()}performUpdate(){if(!this.isUpdatePending)return;if(!this.hasUpdated){if(this.renderRoot??=this.createRenderRoot(),this._$Ep){for(let[r,o]of this._$Ep)this[r]=o;this._$Ep=void 0}let i=this.constructor.elementProperties;if(i.size>0)for(let[r,o]of i){let{wrapped:n}=o,l=this[r];n!==!0||this._$AL.has(r)||l===void 0||this.C(r,void 0,o,l)}}let e=!1,t=this._$AL;try{e=this.shouldUpdate(t),e?(this.willUpdate(t),this._$EO?.forEach(i=>i.hostUpdate?.()),this.update(t)):this._$EM()}catch(i){throw e=!1,this._$EM(),i}e&&this._$AE(t)}willUpdate(e){}_$AE(e){this._$EO?.forEach(t=>t.hostUpdated?.()),this.hasUpdated||(this.hasUpdated=!0,this.firstUpdated(e)),this.updated(e)}_$EM(){this._$AL=new Map,this.isUpdatePending=!1}get updateComplete(){return this.getUpdateComplete()}getUpdateComplete(){return this._$ES}shouldUpdate(e){return!0}update(e){this._$Eq&&=this._$Eq.forEach(t=>this._$ET(t,this[t])),this._$EM()}updated(e){}firstUpdated(e){}};U.elementStyles=[],U.shadowRootOptions={mode:"open"},U[Me("elementProperties")]=new Map,U[Me("finalized")]=new Map,vo?.({ReactiveElement:U}),(et.reactiveElementVersions??=[]).push("2.1.2");var ri=globalThis,ls=s=>s,tt=ri.trustedTypes,cs=tt?tt.createPolicy("lit-html",{createHTML:s=>s}):void 0,oi="$lit$",F=`lit$${Math.random().toFixed(9).slice(2)}$`,ni="?"+F,yo=`<${ni}>`,ne=document,Re=()=>ne.createComment(""),Pe=s=>s===null||typeof s!="object"&&typeof s!="function",ai=Array.isArray,ms=s=>ai(s)||typeof s?.[Symbol.iterator]=="function",si=`[ 	
+\f\r]`,Le=/<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,ds=/-->/g,us=/>/g,re=RegExp(`>|${si}(?:([^\\s"'>=/]+)(${si}*=${si}*(?:[^ 	
+\f\r"'\`<>=]|("|')|))|$)`,"g"),hs=/'/g,ps=/"/g,gs=/^(?:script|style|textarea|title)$/i,li=s=>(e,...t)=>({_$litType$:s,strings:e,values:t}),u=li(1),at=li(2),bs=li(3),T=Symbol.for("lit-noChange"),h=Symbol.for("lit-nothing"),fs=new WeakMap,oe=ne.createTreeWalker(ne,129);function vs(s,e){if(!ai(s)||!s.hasOwnProperty("raw"))throw Error("invalid template strings array");return cs!==void 0?cs.createHTML(e):e}var ys=(s,e)=>{let t=s.length-1,i=[],r,o=e===2?"<svg>":e===3?"<math>":"",n=Le;for(let l=0;l<t;l++){let a=s[l],d,c,p=-1,f=0;for(;f<a.length&&(n.lastIndex=f,c=n.exec(a),c!==null);)f=n.lastIndex,n===Le?c[1]==="!--"?n=ds:c[1]!==void 0?n=us:c[2]!==void 0?(gs.test(c[2])&&(r=RegExp("</"+c[2],"g")),n=re):c[3]!==void 0&&(n=re):n===re?c[0]===">"?(n=r??Le,p=-1):c[1]===void 0?p=-2:(p=n.lastIndex-c[2].length,d=c[1],n=c[3]===void 0?re:c[3]==='"'?ps:hs):n===ps||n===hs?n=re:n===ds||n===us?n=Le:(n=re,r=void 0);let m=n===re&&s[l+1].startsWith("/>")?" ":"";o+=n===Le?a+yo:p>=0?(i.push(d),a.slice(0,p)+oi+a.slice(p)+F+m):a+F+(p===-2?l:m)}return[vs(s,o+(s[t]||"<?>")+(e===2?"</svg>":e===3?"</math>":"")),i]},Oe=class s{constructor({strings:e,_$litType$:t},i){let r;this.parts=[];let o=0,n=0,l=e.length-1,a=this.parts,[d,c]=ys(e,t);if(this.el=s.createElement(d,i),oe.currentNode=this.el.content,t===2||t===3){let p=this.el.content.firstChild;p.replaceWith(...p.childNodes)}for(;(r=oe.nextNode())!==null&&a.length<l;){if(r.nodeType===1){if(r.hasAttributes())for(let p of r.getAttributeNames())if(p.endsWith(oi)){let f=c[n++],m=r.getAttribute(p).split(F),v=/([.?@])?(.*)/.exec(f);a.push({type:1,index:o,name:v[2],strings:m,ctor:v[1]==="."?st:v[1]==="?"?rt:v[1]==="@"?ot:le}),r.removeAttribute(p)}else p.startsWith(F)&&(a.push({type:6,index:o}),r.removeAttribute(p));if(gs.test(r.tagName)){let p=r.textContent.split(F),f=p.length-1;if(f>0){r.textContent=tt?tt.emptyScript:"";for(let m=0;m<f;m++)r.append(p[m],Re()),oe.nextNode(),a.push({type:2,index:++o});r.append(p[f],Re())}}}else if(r.nodeType===8)if(r.data===ni)a.push({type:2,index:o});else{let p=-1;for(;(p=r.data.indexOf(F,p+1))!==-1;)a.push({type:7,index:o}),p+=F.length-1}o++}}static createElement(e,t){let i=ne.createElement("template");return i.innerHTML=e,i}};function ae(s,e,t=s,i){if(e===T)return e;let r=i!==void 0?t._$Co?.[i]:t._$Cl,o=Pe(e)?void 0:e._$litDirective$;return r?.constructor!==o&&(r?._$AO?.(!1),o===void 0?r=void 0:(r=new o(s),r._$AT(s,t,i)),i!==void 0?(t._$Co??=[])[i]=r:t._$Cl=r),r!==void 0&&(e=ae(s,r._$AS(s,e.values),r,i)),e}var it=class{constructor(e,t){this._$AV=[],this._$AN=void 0,this._$AD=e,this._$AM=t}get parentNode(){return this._$AM.parentNode}get _$AU(){return this._$AM._$AU}u(e){let{el:{content:t},parts:i}=this._$AD,r=(e?.creationScope??ne).importNode(t,!0);oe.currentNode=r;let o=oe.nextNode(),n=0,l=0,a=i[0];for(;a!==void 0;){if(n===a.index){let d;a.type===2?d=new ge(o,o.nextSibling,this,e):a.type===1?d=new a.ctor(o,a.name,a.strings,this,e):a.type===6&&(d=new nt(o,this,e)),this._$AV.push(d),a=i[++l]}n!==a?.index&&(o=oe.nextNode(),n++)}return oe.currentNode=ne,r}p(e){let t=0;for(let i of this._$AV)i!==void 0&&(i.strings!==void 0?(i._$AI(e,i,t),t+=i.strings.length-2):i._$AI(e[t])),t++}},ge=class s{get _$AU(){return this._$AM?._$AU??this._$Cv}constructor(e,t,i,r){this.type=2,this._$AH=h,this._$AN=void 0,this._$AA=e,this._$AB=t,this._$AM=i,this.options=r,this._$Cv=r?.isConnected??!0}get parentNode(){let e=this._$AA.parentNode,t=this._$AM;return t!==void 0&&e?.nodeType===11&&(e=t.parentNode),e}get startNode(){return this._$AA}get endNode(){return this._$AB}_$AI(e,t=this){e=ae(this,e,t),Pe(e)?e===h||e==null||e===""?(this._$AH!==h&&this._$AR(),this._$AH=h):e!==this._$AH&&e!==T&&this._(e):e._$litType$!==void 0?this.$(e):e.nodeType!==void 0?this.T(e):ms(e)?this.k(e):this._(e)}O(e){return this._$AA.parentNode.insertBefore(e,this._$AB)}T(e){this._$AH!==e&&(this._$AR(),this._$AH=this.O(e))}_(e){this._$AH!==h&&Pe(this._$AH)?this._$AA.nextSibling.data=e:this.T(ne.createTextNode(e)),this._$AH=e}$(e){let{values:t,_$litType$:i}=e,r=typeof i=="number"?this._$AC(e):(i.el===void 0&&(i.el=Oe.createElement(vs(i.h,i.h[0]),this.options)),i);if(this._$AH?._$AD===r)this._$AH.p(t);else{let o=new it(r,this),n=o.u(this.options);o.p(t),this.T(n),this._$AH=o}}_$AC(e){let t=fs.get(e.strings);return t===void 0&&fs.set(e.strings,t=new Oe(e)),t}k(e){ai(this._$AH)||(this._$AH=[],this._$AR());let t=this._$AH,i,r=0;for(let o of e)r===t.length?t.push(i=new s(this.O(Re()),this.O(Re()),this,this.options)):i=t[r],i._$AI(o),r++;r<t.length&&(this._$AR(i&&i._$AB.nextSibling,r),t.length=r)}_$AR(e=this._$AA.nextSibling,t){for(this._$AP?.(!1,!0,t);e!==this._$AB;){let i=ls(e).nextSibling;ls(e).remove(),e=i}}setConnected(e){this._$AM===void 0&&(this._$Cv=e,this._$AP?.(e))}},le=class{get tagName(){return this.element.tagName}get _$AU(){return this._$AM._$AU}constructor(e,t,i,r,o){this.type=1,this._$AH=h,this._$AN=void 0,this.element=e,this.name=t,this._$AM=r,this.options=o,i.length>2||i[0]!==""||i[1]!==""?(this._$AH=Array(i.length-1).fill(new String),this.strings=i):this._$AH=h}_$AI(e,t=this,i,r){let o=this.strings,n=!1;if(o===void 0)e=ae(this,e,t,0),n=!Pe(e)||e!==this._$AH&&e!==T,n&&(this._$AH=e);else{let l=e,a,d;for(e=o[0],a=0;a<o.length-1;a++)d=ae(this,l[i+a],t,a),d===T&&(d=this._$AH[a]),n||=!Pe(d)||d!==this._$AH[a],d===h?e=h:e!==h&&(e+=(d??"")+o[a+1]),this._$AH[a]=d}n&&!r&&this.j(e)}j(e){e===h?this.element.removeAttribute(this.name):this.element.setAttribute(this.name,e??"")}},st=class extends le{constructor(){super(...arguments),this.type=3}j(e){this.element[this.name]=e===h?void 0:e}},rt=class extends le{constructor(){super(...arguments),this.type=4}j(e){this.element.toggleAttribute(this.name,!!e&&e!==h)}},ot=class extends le{constructor(e,t,i,r,o){super(e,t,i,r,o),this.type=5}_$AI(e,t=this){if((e=ae(this,e,t,0)??h)===T)return;let i=this._$AH,r=e===h&&i!==h||e.capture!==i.capture||e.once!==i.once||e.passive!==i.passive,o=e!==h&&(i===h||r);r&&this.element.removeEventListener(this.name,this,i),o&&this.element.addEventListener(this.name,this,e),this._$AH=e}handleEvent(e){typeof this._$AH=="function"?this._$AH.call(this.options?.host??this.element,e):this._$AH.handleEvent(e)}},nt=class{constructor(e,t,i){this.element=e,this.type=6,this._$AN=void 0,this._$AM=t,this.options=i}get _$AU(){return this._$AM._$AU}_$AI(e){ae(this,e)}},_s={M:oi,P:F,A:ni,C:1,L:ys,R:it,D:ms,V:ae,I:ge,H:le,N:rt,U:ot,B:st,F:nt},_o=ri.litHtmlPolyfillSupport;_o?.(Oe,ge),(ri.litHtmlVersions??=[]).push("3.3.3");var ws=(s,e,t)=>{let i=t?.renderBefore??e,r=i._$litPart$;if(r===void 0){let o=t?.renderBefore??null;i._$litPart$=r=new ge(e.insertBefore(Re(),o),o,void 0,t??{})}return r._$AI(s),r};var ci=globalThis,k=class extends U{constructor(){super(...arguments),this.renderOptions={host:this},this._$Do=void 0}createRenderRoot(){let e=super.createRenderRoot();return this.renderOptions.renderBefore??=e.firstChild,e}update(e){let t=this.render();this.hasUpdated||(this.renderOptions.isConnected=this.isConnected),super.update(e),this._$Do=ws(t,this.renderRoot,this.renderOptions)}connectedCallback(){super.connectedCallback(),this._$Do?.setConnected(!0)}disconnectedCallback(){super.disconnectedCallback(),this._$Do?.setConnected(!1)}render(){return T}};k._$litElement$=!0,k.finalized=!0,ci.litElementHydrateSupport?.({LitElement:k});var wo=ci.litElementPolyfillSupport;wo?.({LitElement:k});(ci.litElementVersions??=[]).push("4.2.2");var xo=g`
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible, [role="radio"]:focus-visible, [role="tab"]:focus-visible, [role="option"]:focus-visible { outline: none; box-shadow: var(--lu-focus-ring) !important; }
+  @media (forced-colors: active) {
+    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible, [role="radio"]:focus-visible, [role="tab"]:focus-visible, [role="option"]:focus-visible { outline: 2px solid CanvasText; }
   }
-}
-
-// Finds the robot's entities and which preset they belong to. A card that was told which robot to
-// show never falls back to another one: its buttons would clean the wrong box.
-function findRobot(hass, config) {
-  const registry = hass?.entities || {};
-  const wanted = PRESETS.includes(config?.preset) ? config.preset : "";
-  const ofDevice = (deviceId) => Object.keys(registry).filter((id) => registry[id]?.device_id === deviceId);
-  const robot = (ids) => {
-    const platform = ids.map((id) => PLATFORM_PRESET[registry[id]?.platform]).find(Boolean);
-    const guess = ids.some((id) => id.endsWith("_status_code")) ? "litterrobot"
-      : ids.some((id) => id.endsWith("_manual_cycle")) || !ids.length ? "esphome" : "whiskerless";
-    return { preset: wanted || platform || guess, ids };
-  };
-  // "box_status" belongs to the prefix "box", but "box_2_status" is another robot.
-  const byPrefix = (prefix) => {
-    const ids = [...new Set([...Object.keys(registry), ...Object.keys(hass?.states || {})])].filter((id) => {
-      const ending = knownEnding(id);
-      return ending && id.slice(id.indexOf(".") + 1) === `${prefix}_${ending}`;
-    });
-    const devices = new Map();
-    for (const id of ids) {
-      const device = registry[id]?.device_id;
-      if (device) devices.set(device, (devices.get(device) || 0) + 1);
-    }
-    const [device] = [...devices].sort((a, b) => b[1] - a[1])[0] || [];
-    return device ? [...ofDevice(device), ...ids.filter((id) => !registry[id]?.device_id)] : ids;
-  };
-
-  if (config?.device_id) return robot(ofDevice(config.device_id));
-  if (config?.prefix) return robot(byPrefix(slugifyPrefix(config.prefix)));
-
-  // Earlier versions also used the card's name to pick the robot.
-  const named = config?.name ? byPrefix(slugifyPrefix(config.name)) : [];
-  if (named.length) return robot(named);
-
-  // Nothing configured: a device with a waste drawer from a supported integration is a robot.
-  const found = new Set();
-  for (const [id, entry] of Object.entries(registry)) {
-    const preset = PLATFORM_PRESET[entry?.platform];
-    if (!preset || !entry.device_id || (wanted && preset !== wanted)) continue;
-    if (["waste_drawer_level", "waste_drawer"].includes(knownEnding(id))) found.add(entry.device_id);
+`,C=g`
+  *, *::before, *::after { box-sizing: border-box; }
+  button, input, select, textarea { font: inherit; }
+  button { color: inherit; }
+  a { color: var(--lu-accent); }
+  ${xo}
+  button, a, input, select, textarea, summary, [tabindex] { scroll-margin-top: calc(var(--lu-top-chrome, 0px) + var(--lu-focus-scroll-clearance, 12px)); scroll-margin-bottom: calc(var(--lu-bottom-bar, 0px) + var(--lu-focus-scroll-clearance, 12px)); }
+  .muted { color: var(--lu-ink-2); }
+  .caption { color: var(--lu-ink-3); font-size: var(--lu-type-caption); }
+  .icon { display: inline-block; flex: none; width: var(--lu-icon, 24px); height: var(--lu-icon, 24px); --mdc-icon-size: var(--lu-icon, 24px); fill: currentColor; }
+  .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+`,Y=g`
+  .pill { display: inline-flex; align-items: center; justify-content: center; gap: var(--lu-space-2); min-height: var(--lu-target); padding: 0 var(--lu-space-5); border: 1px solid transparent; border-radius: var(--lu-radius-pill); cursor: pointer; font-size: var(--lu-type-label); font-weight: 600; text-decoration: none; transition: background-color var(--lu-motion-label) var(--lu-ease); }
+  .pill:is(:active, [data-pressed]):not(:disabled), .icon-button:is(:active, [data-pressed]), .text-button:is(:active, [data-pressed]) { background-image: linear-gradient(var(--lu-material-press-wash), var(--lu-material-press-wash)); transition: none; }
+  .pill.primary { color: var(--lu-accent-ink); background: var(--lu-accent); }
+  .pill.secondary { color: var(--lu-ink); background: var(--lu-glass-raised); border-color: var(--lu-edge-raised); box-shadow: var(--lu-highlight-rest); }
+  .pill.danger { color: var(--lu-danger); background: var(--lu-glass-raised); border-color: color-mix(in srgb, var(--lu-danger) 36%, var(--lu-edge)); }
+  .pill:disabled, .pill[aria-disabled="true"] { color: var(--lu-ink-3); background: var(--lu-tile); border-color: var(--lu-edge); cursor: not-allowed; }
+  .icon-button { display: inline-grid; flex: none; width: var(--lu-target); height: var(--lu-target); place-items: center; padding: 0; border: 0; border-radius: 50%; color: var(--lu-ink-2); background: transparent; cursor: pointer; }
+  .text-button { display: inline-flex; align-items: center; min-height: var(--lu-target); padding: 0 var(--lu-space-3); border: 0; border-radius: var(--lu-radius-pill); color: var(--lu-accent); background: transparent; font: 600 var(--lu-type-label) var(--lu-font); text-decoration: none; cursor: pointer; }
+  @media (hover: hover) and (pointer: fine) { .icon-button:hover { color: var(--lu-ink); background: var(--lu-glass-raised); } .pill.secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--lu-glass-raised) 100%, var(--lu-material-hover-wash)); } }
+  @media (prefers-reduced-motion: reduce) { .pill { transition: none; } }
+`,da=g`
+  .sheet { background: var(--lu-card); border: 1px solid var(--lu-edge); border-radius: var(--lu-radius-card); box-shadow: var(--lu-highlight-rest), var(--lu-shadow-rest); }
+  .tile { background: var(--lu-tile); border: 1px solid var(--lu-edge); border-radius: var(--lu-radius-tile); }
+  .raised { background: var(--lu-glass-raised); border-color: var(--lu-edge-raised); box-shadow: var(--lu-highlight-raised), var(--lu-shadow-raised); }
+  .status-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--lu-ink-3); }
+  .status-dot.ok { background: var(--lu-positive); }
+  .status-dot.warn { background: var(--lu-warning); }
+  .status-dot.danger { background: var(--lu-danger); }
+`;var ks=Symbol.for(""),ko=s=>{if(s?.r===ks)return s?._$litStatic$},$s=s=>({_$litStatic$:s,r:ks});var xs=new Map,di=s=>(e,...t)=>{let i=t.length,r,o,n=[],l=[],a,d=0,c=!1;for(;d<i;){for(a=e[d];d<i&&(o=t[d],(r=ko(o))!==void 0);)a+=r+e[++d],c=!0;d!==i&&l.push(o),n.push(a),d++}if(d===i&&n.push(e[i]),c){let p=n.join("$$lit$$");(e=xs.get(p))===void 0&&(n.raw=n,xs.set(p,e=n)),t=l}return s(e,...t)},O=di(u),pa=di(at),fa=di(bs);function lt(s,e,t,i={}){return s.dispatchEvent(new CustomEvent(e,{bubbles:!0,composed:!0,...i,detail:t}))}var w=class extends k{get luPrefix(){let e=this.constructor;return e.luRegisteredPrefix||is(this.localName,e.luName)}luTag(e){return $s(Xe(this.luPrefix,e))}emit(e,t,i){return lt(this,e,t,i)}};w.luName="";w.luDeps=[];w.luRegisteredPrefix="";w.luVersion=me;function $o(s){return/^[Mm][\s\d.,-]/.test(s)}function _(s,e="icon"){return s?$o(s)?u`<svg class=${e} viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d=${s}></path></svg>`:u`<ha-icon class=${e} .icon=${s} aria-hidden="true"></ha-icon>`:h}var ui=g`
+  .pill.secondary:not(:disabled, [aria-disabled="true"]) { background-color: var(--lu-reading); box-shadow: var(--lu-highlight-rest), inset 0 0 0 999px var(--lu-glass-raised); }
+  .pill.danger:not(:disabled, [aria-disabled="true"]) { color: var(--lu-ink); background-color: var(--lu-reading); border-color: color-mix(in srgb, var(--lu-danger) 55%, var(--lu-edge)); box-shadow: var(--lu-highlight-rest), inset 0 0 0 999px color-mix(in srgb, var(--lu-danger) 18%, var(--lu-glass-raised)); }
+  .pill.danger:not(:disabled, [aria-disabled="true"]) .icon { color: color-mix(in srgb, var(--lu-danger) 70%, var(--lu-ink)); }
+  @media (hover: hover) and (pointer: fine) {
+    .pill.secondary:hover:not(:disabled, [aria-disabled="true"]) { background-color: var(--lu-reading); box-shadow: var(--lu-highlight-rest), inset 0 0 0 999px var(--lu-material-hover-wash), inset 0 0 0 999px var(--lu-glass-raised); }
   }
-  // With several robots, a name that fits none of them must not end up on the first.
-  if (found.size > 1 && config?.name) return robot([]);
-  return robot(found.size ? ofDevice([...found][0]) : []);
-}
-
-function resolvePoobotEntities(hass, config) {
-  const { preset, ids } = findRobot(hass, config);
-  const byEnding = new Map();
-  for (const id of ids) {
-    const ending = knownEnding(id);
-    if (!ending) continue;
-    const key = `${id.slice(0, id.indexOf("."))}.${ending}`;
-    const current = byEnding.get(key);
-    if (!current || id.length < current.length) byEnding.set(key, id);
-  }
-  const map = { preset };
-  for (const role of ALL_ROLES) {
-    const override = config?.entities?.[role];
-    if (override) {
-      map[role] = override;
-      continue;
-    }
-    for (const candidate of [preset, ...PRESETS.filter((p) => p !== preset)]) {
-      const hit = (ROLE_CANDIDATES[candidate][role] || []).map(([d, e]) => byEnding.get(`${d}.${e}`)).find(Boolean);
-      if (hit) {
-        map[role] = hit;
-        break;
+`,R=class extends w{constructor(){super(),this.internals=this.attachInternals(),this.kind="secondary",this.icon="",this.iconOnly=!1,this.label="",this.loading=!1,this.disabled=!1,this.fill=!1,this.href="",this.target="",this.type="button"}get blocked(){return this.disabled||this.loading}click(){this.blocked||this.renderRoot.querySelector(".button")?.click()}onClick(e){if(this.blocked){e.preventDefault(),e.stopImmediatePropagation();return}if(this.href)return;let t=this.internals.form;this.type==="submit"?t?.requestSubmit():this.type==="reset"&&t?.reset()}render(){let e=u`
+      ${this.loading?u`<span class="spinner" aria-hidden="true"></span>`:_(this.icon)}
+      ${this.iconOnly?h:u`<span class=${this.loading&&!this.icon?"label masked":"label"}><slot>${this.label}</slot></span>`}
+    `,i=`button ${this.iconOnly?"icon-button":this.kind==="quiet"?"text-button":"pill"} ${this.kind}${this.loading?" loading":""}${this.icon||this.iconOnly?" has-icon":""}`,r=this.iconOnly?this.label||h:h;if(this.href){let o=this.target==="_blank";return u`<a class=${i} href=${this.disabled?h:this.href} target=${this.target||h} rel=${o?"noopener noreferrer":h}
+        role=${this.disabled?"link":h} aria-disabled=${this.disabled?"true":h} aria-busy=${this.loading?"true":h} aria-label=${r} @click=${this.onClick}>${e}</a>`}return u`<button class=${i} type="button" ?disabled=${this.disabled} aria-busy=${this.loading?"true":h} aria-label=${r} @click=${this.onClick}>${e}</button>`}};R.luName="button";R.formAssociated=!0;R.shadowRootOptions={...k.shadowRootOptions,delegatesFocus:!0};R.properties={kind:{type:String,reflect:!0},icon:{type:String},iconOnly:{type:Boolean,attribute:"icon-only",reflect:!0},label:{type:String},loading:{type:Boolean,reflect:!0},disabled:{type:Boolean,reflect:!0},fill:{type:Boolean,reflect:!0},href:{type:String},target:{type:String},type:{type:String}};R.styles=[C,Y,ui,g`
+      :host { display: inline-flex; min-width: 0; max-width: 100%; vertical-align: middle; }
+      :host([hidden]) { display: none; }
+      .button { position: relative; text-decoration: none; min-width: var(--lu-target); max-width: 100%; font-family: var(--lu-font); -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+      .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .label.masked { color: transparent; }
+      :host([fill]:not([hidden])) { display: flex; width: 100%; }
+      :host([fill]) .button:not(.icon-button) { flex: 1 1 auto; width: 100%; justify-content: center; text-align: center; }
+      :host([fill]) .pill, :host([fill]) .text-button { padding-block: var(--lu-space-2); }
+      :host([fill]) .label { overflow: visible; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+      .pill .icon, .text-button .icon { --lu-icon: 20px; }
+      .text-button { gap: var(--lu-space-2); color: var(--lu-ink); }
+      .icon-button { color: var(--lu-ink); }
+      .icon-button.secondary { background: var(--lu-glass-raised); box-shadow: var(--lu-highlight-rest); border: 1px solid var(--lu-edge-raised); }
+      .icon-button.primary { color: var(--lu-accent-ink); background: var(--lu-accent); }
+      .icon-button.danger:not(:disabled, [aria-disabled="true"]) { color: color-mix(in srgb, var(--lu-danger) 70%, var(--lu-ink)); background: color-mix(in srgb, var(--lu-danger) 18%, var(--lu-glass-raised)); border: 1px solid color-mix(in srgb, var(--lu-danger) 55%, var(--lu-edge)); }
+      /* Where the browser can pick black or white text for the theme's accent colour, the label stays readable even on a light accent. */
+      @supports (color: contrast-color(red)) { .pill.primary:not(:disabled), .icon-button.primary:not(:disabled) { color: contrast-color(var(--lu-accent)); } }
+      .button:disabled, .button[aria-disabled="true"] { cursor: not-allowed; }
+      .icon-button:disabled, .text-button:disabled, .text-button[aria-disabled="true"], .icon-button[aria-disabled="true"] { opacity: var(--lu-material-disabled-opacity); }
+      .button[aria-disabled="true"]:is(:active, [data-pressed]) { background-image: none; }
+      @media (hover: hover) and (pointer: fine) {
+        .pill.primary:hover:not(:disabled), .icon-button:hover:not(:disabled) { background-image: linear-gradient(var(--lu-material-hover-wash), var(--lu-material-hover-wash)); }
+        .text-button:hover:not(:disabled) { background: var(--lu-material-hover-wash); }
       }
-    }
+      /* Loading: the spinner takes the icon's place (or sits centred over a hidden label), so the width never changes. */
+      .spinner { flex: none; width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+      .loading:not(.has-icon) .spinner { position: absolute; inset: 0; margin: auto; }
+      .loading { cursor: progress; }
+      @media (prefers-reduced-motion: no-preference) { .spinner { animation: lu-spin 0.9s linear infinite; } }
+      @keyframes lu-spin { to { transform: rotate(360deg); } }
+      @media (forced-colors: active) {
+        .button { border: 1px solid ButtonText; }
+        .button:disabled, .button[aria-disabled="true"] { border-color: GrayText; color: GrayText; }
+      }
+    `];var ct="M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z";var Ss="M12,2L1,21H23M12,6L19.53,19H4.47M11,10V14H13V10M11,16V18H13V16",Cs="M11,15H13V17H11V15M11,7H13V13H11V7M12,2C6.47,2 2,6.5 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20Z",As="M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z";var Es="M12,20A8,8 0 0,0 20,12A8,8 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22C6.47,22 2,17.5 2,12A10,10 0 0,1 12,2M12.5,7V12.25L17,14.92L16.25,16.15L11,13V7H12.5Z";function Ts(s,e,t){if(t<=0)return null;switch(s){case"ArrowRight":case"ArrowDown":return(e+1+t)%t;case"ArrowLeft":case"ArrowUp":return(e-1+t)%t;case"Home":return 0;case"End":return t-1;default:return null}}function Ms(s){if(!Number.isFinite(s))return 0;let e=String(Math.abs(s)),t=/e-(\d+)$/.exec(e);return t?Math.min(10,Number(t[1])+(e.split("e")[0].split(".")[1]?.length??0)):Math.min(10,e.split(".")[1]?.length??0)}function hi(s){let{min:e,step:t}=dt(s);return Math.max(Ms(t),Ms(e))}function So(s,e){return Number(s.toFixed(Math.min(10,Math.max(0,e))))}function dt(s){let e=Number.isFinite(s.min)?s.min:0,t=Number.isFinite(s.max)?Math.max(s.max,e):e,i=Number.isFinite(s.step)&&s.step>0?s.step:1;return{min:e,max:t,step:i}}function Co(s){return Math.floor((s.max-s.min)/s.step+1e-9)}function Ao(s,e){let t=Math.min(Co(e),Math.max(0,s));return So(e.min+t*e.step,hi(e))}function Ls(s,e){let t=dt(e);return Number.isFinite(s)?Ao(Math.round((s-t.min)/t.step),t):t.min}function Rs(s,e,t){return new Intl.NumberFormat(t,{minimumFractionDigits:e,maximumFractionDigits:e}).format(s)}function Ps(s,e){return e===""?s:/^[%°]/.test(e)?`${s}${e}`:`${s} ${e}`}var De={now:()=>Date.now(),setTimeout:(s,e)=>globalThis.setTimeout(s,e),clearTimeout:s=>globalThis.clearTimeout(s)};function Os(s,e,t=De){let i=-1/0,r=null,o=null,n=a=>{i=t.now(),s(...a)},l=((...a)=>{let d=t.now()-i;if(d>=e&&r===null){n(a);return}o=a,r===null&&(r=t.setTimeout(()=>{r=null;let c=o;o=null,c&&n(c)},Math.max(0,e-d)))});return l.flush=()=>{r!==null&&t.clearTimeout(r),r=null;let a=o;o=null,a&&n(a)},l.cancel=()=>{r!==null&&t.clearTimeout(r),r=null,o=null},Object.defineProperty(l,"pending",{get:()=>o!==null}),l}function Ds(s,e){let{min:t,max:i}=dt(e);return i<=t?0:Math.min(1,Math.max(0,(s-t)/(i-t)))}var pi=(s,e)=>({value:e,dragging:s.dragging}),Hs=s=>({value:s.value,dragging:!0}),fi=s=>({value:s.value,dragging:!1});function Is(s,e){return s.dragging?s:{value:e,dragging:!1}}var Eo=100,X=class extends w{constructor(){super(),this.release=()=>{window.removeEventListener("pointerup",this.release),window.removeEventListener("pointercancel",this.release),this.shown.dragging&&(this.shown=fi(this.shown),this.requestUpdate())},this.value=0,this.min=0,this.max=100,this.step=1,this.label="",this.stack=!1,this.unit="",this.disabled=!1,this.shown={value:0,dragging:!1},this.sendInput=Os(e=>this.emit("lu-input",{value:e}),Eo)}get range(){return{min:this.min,max:this.max,step:this.step}}disconnectedCallback(){super.disconnectedCallback(),this.release(),this.sendInput.cancel()}willUpdate(e){(e.has("value")||e.has("min")||e.has("max")||e.has("step"))&&(this.shown=Is(this.shown,Ls(this.value,this.range)))}updated(){let e=this.renderRoot.querySelector("input");e&&!this.shown.dragging&&(e.value=String(this.shown.value));let t=this.renderRoot.querySelector(".fill");t&&(t.style.transform=`scaleX(${Ds(this.shown.value,this.range)})`)}onPointerDown(){this.disabled||(this.shown=Hs(this.shown),window.addEventListener("pointerup",this.release),window.addEventListener("pointercancel",this.release))}onInput(e){let t=Number(e.target.value);this.shown=pi(this.shown,t),this.requestUpdate(),this.sendInput(t)}onChange(e){let t=Number(e.target.value);this.shown=fi(pi(this.shown,t)),this.sendInput.flush(),this.value=t,this.emit("lu-change",{value:t})}render(){let e=hi(this.range),t=Ps(Rs(this.shown.value,e),this.unit);return u`<div class="slider">
+      <label class="name" for="range">${this.label}</label>
+      <div class="control">
+        <div class="track"><div class="fill"></div></div>
+        <input id="range" type="range" min=${this.min} max=${this.max} step=${this.step} ?disabled=${this.disabled} aria-valuetext=${t||h}
+          @pointerdown=${this.onPointerDown} @input=${this.onInput} @change=${this.onChange} />
+      </div>
+      <output class="value" for="range">${t}</output>
+    </div>`}};X.luName="slider";X.properties={value:{type:Number},min:{type:Number},max:{type:Number},step:{type:Number},label:{type:String},unit:{type:String},disabled:{type:Boolean,reflect:!0},stack:{type:Boolean,reflect:!0}};X.styles=[C,g`
+      :host { display: block; min-width: 0; container-type: inline-size; --thumb: 28px; }
+      :host([hidden]) { display: none; }
+      .slider { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--lu-space-3); align-items: center; color: var(--lu-ink); font: 500 var(--lu-type-label)/1.25 var(--lu-font); }
+      .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .value { justify-self: end; color: var(--lu-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .control { position: relative; grid-column: 1 / -1; grid-row: 2; height: var(--lu-target); }
+      :host([disabled]) .name { color: var(--lu-ink-3); }
+      :host([disabled]) .control { opacity: var(--lu-material-disabled-opacity); }
+      /* The track stops half a thumb short of each end, so the fill ends exactly under the thumb's centre. */
+      .track { position: absolute; inset: 50% calc(var(--thumb) / 2) auto; height: 6px; translate: 0 -50%; overflow: hidden; border-radius: var(--lu-radius-pill); background: var(--lu-track-off); box-shadow: var(--lu-neumorphic-inset); pointer-events: none; }
+      .fill { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0); background: var(--lu-track-readable); }
+      input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; background: transparent; cursor: pointer; touch-action: pan-y; -webkit-appearance: none; appearance: none; -webkit-tap-highlight-color: transparent; }
+      input:disabled { cursor: not-allowed; }
+      input:focus-visible { box-shadow: none !important; }
+      input::-webkit-slider-runnable-track { height: 100%; background: transparent; }
+      input::-moz-range-track { height: 100%; background: transparent; }
+      input::-webkit-slider-thumb { -webkit-appearance: none; width: var(--thumb); height: var(--thumb); margin-top: calc((var(--lu-target) - var(--thumb)) / 2); border: 2px solid var(--lu-ink); border-radius: 50%; background: var(--lu-canvas); box-shadow: var(--lu-highlight-raised), var(--lu-neumorphic-raised); }
+      input::-moz-range-thumb { box-sizing: border-box; width: var(--thumb); height: var(--thumb); border: 2px solid var(--lu-ink); border-radius: 50%; background: var(--lu-canvas); box-shadow: var(--lu-highlight-raised), var(--lu-neumorphic-raised); }
+      input:not(:disabled):active::-webkit-slider-thumb { background-image: linear-gradient(var(--lu-material-press-wash), var(--lu-material-press-wash)); }
+      input:not(:disabled):active::-moz-range-thumb { background-image: linear-gradient(var(--lu-material-press-wash), var(--lu-material-press-wash)); }
+      /* Keyboard focus lands on the thumb as light: a wash around it and a landing bar inside it. */
+      input:focus-visible::-webkit-slider-thumb { box-shadow: var(--lu-highlight-raised), 0 0 0 6px var(--lu-focus-wash), inset 0 -4px 0 var(--lu-ink); }
+      input:focus-visible::-moz-range-thumb { box-shadow: var(--lu-highlight-raised), 0 0 0 6px var(--lu-focus-wash), inset 0 -4px 0 var(--lu-ink); }
+      /* Wide containers: label, track and value share one row. */
+      @container (min-width: 480px) {
+        .slider { grid-template-columns: minmax(96px, 30%) minmax(0, 1fr) minmax(48px, auto); }
+        .control { grid-column: 2; grid-row: 1; }
+        .value { grid-column: 3; grid-row: 1; }
+      }
+      :host([stack]) .slider { grid-template-columns: minmax(0, 1fr) auto; font: 400 var(--lu-type-body)/1.3 var(--lu-font); }
+      :host([stack]) .name { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+      :host([stack]) .control { grid-column: 1 / -1; grid-row: 2; }
+      :host([stack]) .value { grid-column: 2; grid-row: 1; font-weight: 600; }
+      @media (forced-colors: active) { .track { border: 1px solid CanvasText; } .fill { background: Highlight; } input::-webkit-slider-thumb { background: ButtonFace; } }
+    `];function mi(s){typeof window>"u"||window.dispatchEvent(new CustomEvent("haptic",{detail:s}))}var ut={durationMs:1500,drainMs:400},ce={phase:"idle",since:0,from:0,pressedAt:0};function B(s,e,t){let i=Math.max(0,e-s.since);switch(s.phase){case"charging":return Math.min(1,s.from+i/t.durationMs);case"draining":return Math.max(0,s.from-i/t.drainMs);case"completed":return 1;default:return 0}}function Ns(s,e,t){return s.phase!=="charging"?0:Math.max(0,(1-B(s,e,t))*t.durationMs)}function Us(s,e,t){return s.phase!=="draining"?0:Math.max(0,B(s,e,t)*t.drainMs)}function Fs(s,e,t){return s.phase==="charging"||s.phase==="completed"?s:{phase:"charging",since:e,from:B(s,e,t),pressedAt:e}}function To(s,e,t){return s.phase==="charging"&&B(s,e,t)>=1?{...s,phase:"completed",since:e,from:1}:s.phase==="draining"&&B(s,e,t)<=0?ce:s}function Bs(s,e,t){let i=To(s,e,t);return i.phase!=="charging"?{state:i,tap:!1}:{state:{phase:"draining",since:e,from:B(i,e,t),pressedAt:i.pressedAt},tap:e-i.pressedAt<350}}var Mo=900,ht=8,V=class extends w{constructor(){super(),this.hold=ce,this.keyHeld=!1,this.cancel=()=>{this.keyHeld=!1,this.end(!0)},this.onPointerMove=e=>{let t=this.pressRect;t&&(e.clientX<t.left-ht||e.clientX>t.right+ht||e.clientY<t.top-ht||e.clientY>t.bottom+ht)&&this.cancel()},this.label="Hold to confirm",this.completeLabel="Done",this.confirmLabel="Confirm",this.holdingLabel="Holding…",this.cancelLabel="Cancel",this.icon="",this.kind="secondary",this.consequence="",this.duration=ut.durationMs,this.busy=!1,this.disabled=!1,this.view="idle"}get config(){return{...ut,durationMs:this.duration>0?this.duration:ut.durationMs}}get locked(){return this.disabled||this.busy||this.view==="done"}disconnectedCallback(){super.disconnectedCallback(),this.stopListening(),this.animation?.cancel(),clearTimeout(this.settleTimer),this.hold=ce,this.keyHeld=!1,this.view!=="idle"&&(this.view="idle")}willUpdate(){(this.disabled||this.busy)&&this.view!=="idle"&&this.view!=="done"&&(this.animation?.cancel(),this.hold=ce,this.keyHeld=!1,this.stopListening(),this.view="idle")}sweep(e,t,i,r){let o=this.renderRoot.querySelector(".fill");this.animation?.cancel(),o&&(this.animation=o.animate([{transform:`scaleX(${e})`},{transform:`scaleX(${t})`}],{duration:Math.max(1,i),easing:"linear",fill:"forwards"}),this.animation.onfinish=r)}begin(){let e=performance.now();this.hold=Fs(this.hold,e,this.config),this.view="charging",mi("light"),this.sweep(B(this.hold,e,this.config),1,Ns(this.hold,e,this.config),()=>this.complete()),window.addEventListener("blur",this.cancel),document.addEventListener("visibilitychange",this.cancel)}end(e){if(this.hold.phase!=="charging")return;let t=performance.now(),i=Bs(this.hold,t,this.config);if(this.hold=i.state,this.stopListening(),i.state.phase==="completed")return this.complete();let r=B(i.state,t,this.config);this.view="draining",this.sweep(r,0,Us(i.state,t,this.config),()=>this.drained()),i.tap&&!e&&this.ask()}stopListening(){window.removeEventListener("blur",this.cancel),document.removeEventListener("visibilitychange",this.cancel),window.removeEventListener("pointermove",this.onPointerMove),this.pressRect=void 0}drained(){this.hold=ce,this.animation?.cancel(),this.view==="draining"&&(this.view="idle")}complete(){this.view==="done"||this.hold.phase!=="charging"&&this.hold.phase!=="completed"||(this.hold={...this.hold,phase:"completed"},this.stopListening(),this.keyHeld=!1,mi("success"),this.confirmed("hold"))}confirmed(e){this.view="done",this.emit("lu-confirm",{via:e}),clearTimeout(this.settleTimer),this.settleTimer=setTimeout(()=>{this.animation?.cancel(),this.hold=ce,this.view="idle"},Mo)}ask(){this.view="asking",this.updateComplete.then(()=>this.renderRoot.querySelector(".cancel")?.focus())}closeAsk(){this.view="idle",this.updateComplete.then(()=>this.renderRoot.querySelector(".hold")?.focus())}onPointerDown(e){if(this.locked||e.pointerType==="mouse"&&e.button!==0)return;let t=e.currentTarget;t.setPointerCapture(e.pointerId),this.pressRect=t.getBoundingClientRect(),window.addEventListener("pointermove",this.onPointerMove),this.begin()}onPointerUp(){this.end(!1)}onKeydown(e){e.key!==" "&&e.key!=="Enter"||this.locked||(e.preventDefault(),!(e.repeat||this.hold.phase==="charging")&&(this.keyHeld=!0,this.begin()))}onKeyup(e){e.key!==" "&&e.key!=="Enter"||!this.keyHeld||(e.preventDefault(),this.keyHeld=!1,this.end(!1))}onClick(e){!this.locked&&e.detail===0&&this.ask()}onAskKeydown(e){e.key==="Escape"&&(e.preventDefault(),e.stopPropagation(),this.closeAsk())}renderAsk(){let e=this.kind==="danger";return O`<div class="actions" role="group" aria-label=${this.consequence||this.label} @keydown=${this.onAskKeydown}>
+      <${this.luTag("button")} class="cancel" kind="secondary" label=${this.cancelLabel} @click=${()=>this.closeAsk()}></${this.luTag("button")}>
+      <${this.luTag("button")} class="confirm" kind=${e?"danger":"primary"} label=${this.confirmLabel} @click=${()=>{this.confirmed("button")}}></${this.luTag("button")}>
+    </div>`}render(){let e=this.kind==="danger",t=this.consequence?u`<p class="consequence">${_(e?Ss:As)}<span>${this.consequence}</span></p>`:h;if(this.view==="asking")return u`<div class="wrap">${t}${this.renderAsk()}</div>`;let i=this.view==="done"?this.completeLabel:this.view==="charging"?this.holdingLabel:this.label,r=this.busy?u`<span class="spinner" aria-hidden="true"></span>`:_(this.view==="done"?ct:this.icon);return u`<div class="wrap">
+      ${t}
+      <button class="hold pill ${e?"danger":"secondary"}" type="button" ?disabled=${this.disabled} aria-busy=${this.busy?"true":h}
+        @pointerdown=${this.onPointerDown} @pointerup=${this.onPointerUp} @pointercancel=${this.cancel} @keydown=${this.onKeydown} @keyup=${this.onKeyup}
+        @blur=${this.cancel} @click=${this.onClick} @contextmenu=${o=>o.preventDefault()}>
+        <span class="fill" aria-hidden="true"></span>
+        <span class="content">${r}<span class="text">${i}</span></span>
+      </button>
+      <span class="sr-only" role="status">${this.view==="charging"?this.holdingLabel:this.view==="done"?this.completeLabel:""}</span>
+    </div>`}};V.luName="hold-button";V.luDeps=[R];V.properties={label:{type:String},completeLabel:{type:String,attribute:"complete-label"},confirmLabel:{type:String,attribute:"confirm-label"},holdingLabel:{type:String,attribute:"holding-label"},cancelLabel:{type:String,attribute:"cancel-label"},icon:{type:String},kind:{type:String,reflect:!0},consequence:{type:String},duration:{type:Number},busy:{type:Boolean,reflect:!0},disabled:{type:Boolean,reflect:!0},view:{state:!0}};V.styles=[C,Y,ui,g`
+      :host { display: block; min-width: 0; }
+      :host([hidden]) { display: none; }
+      .wrap { display: grid; gap: var(--lu-space-2); }
+      .consequence { display: flex; align-items: flex-start; gap: var(--lu-space-2); margin: 0; color: var(--lu-ink); font: 400 var(--lu-type-label)/1.4 var(--lu-font); }
+      .consequence .icon { --lu-icon: 18px; margin-top: 1px; color: var(--lu-ink); }
+      :host([kind="danger"]) .consequence .icon { color: color-mix(in srgb, var(--lu-danger) 30%, var(--lu-ink)); }
+      .hold { position: relative; width: 100%; overflow: hidden; padding: 0; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; font-family: var(--lu-font); }
+      .fill { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0); background: var(--lu-accent-soft); pointer-events: none; }
+      .danger .fill { background: color-mix(in srgb, var(--lu-danger) 26%, transparent); }
+      .content { position: relative; display: flex; align-items: center; justify-content: center; gap: var(--lu-space-2); min-width: 0; min-height: calc(var(--lu-target) - 2px); padding: 0 var(--lu-space-5); }
+      .content .icon { --lu-icon: 20px; }
+      .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .hold:disabled { opacity: var(--lu-material-disabled-opacity); }
+      .hold:disabled { cursor: not-allowed; }
+      .hold[aria-busy="true"] { cursor: progress; }
+      .spinner { flex: none; width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+      @media (prefers-reduced-motion: no-preference) { .spinner { animation: lu-spin 0.9s linear infinite; } }
+      @keyframes lu-spin { to { transform: rotate(360deg); } }
+      .actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--lu-space-2); }
+      .actions > * { display: flex; }
+      .actions > * > * { flex: 1; }
+    `];var q=class extends w{constructor(){super(),this.checked=!1,this.disabled=!1,this.busy=!1,this.label=""}click(){this.renderRoot.querySelector("button")?.click()}toggle(e){if(this.disabled||this.busy){e.stopImmediatePropagation();return}this.checked=!this.checked,this.emit("lu-change",{value:this.checked})}render(){return u`<button type="button" role="switch" aria-checked=${this.checked?"true":"false"} aria-label=${this.label||h}
+      aria-busy=${this.busy?"true":h} ?disabled=${this.disabled} @click=${this.toggle}><span class="thumb">${_(ct)}</span></button>`}};q.luName="switch";q.shadowRootOptions={...k.shadowRootOptions,delegatesFocus:!0};q.properties={checked:{type:Boolean,reflect:!0},disabled:{type:Boolean,reflect:!0},busy:{type:Boolean,reflect:!0},label:{type:String}};q.styles=[C,g`
+      :host { display: inline-flex; flex: none; vertical-align: middle; }
+      :host([hidden]) { display: none; }
+      button { position: relative; flex: none; width: 52px; height: 32px; padding: 0; border: 2px solid var(--lu-track-readable); border-radius: var(--lu-radius-pill); background: var(--lu-track-off); cursor: pointer; transition: background-color var(--lu-motion-layer) var(--lu-ease), border-color var(--lu-motion-layer) var(--lu-ease); -webkit-tap-highlight-color: transparent; }
+      /* The hit area reaches the target size around the smaller track. */
+      button::before { content: ""; position: absolute; inset: min(-2px, calc((28px - var(--lu-target, 48px)) / 2)) min(-6px, calc((48px - var(--lu-target, 48px)) / 2)); }
+      .thumb { position: absolute; top: 2px; left: 2px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: var(--lu-ink); background: var(--lu-ink-2); transition: translate var(--lu-motion-layer) var(--lu-ease); }
+      .thumb .icon { --lu-icon: 16px; opacity: 0; }
+      :host([checked]) button { border-color: var(--lu-accent); background: var(--lu-accent); }
+      :host([checked]) .thumb { translate: 20px 0; background: var(--lu-canvas); }
+      :host([checked]) .thumb .icon { opacity: 1; }
+      button:is(:active, [data-pressed]):not(:disabled) .thumb { box-shadow: 0 0 0 6px var(--lu-material-press-wash); }
+      button:disabled { cursor: not-allowed; opacity: var(--lu-material-disabled-opacity); }
+      :host([busy]) button { cursor: progress; }
+      :host([busy]) .thumb { opacity: 0.65; }
+      @media (prefers-reduced-motion: no-preference) { :host([busy]) .thumb { animation: lu-breathe 1.2s ease-in-out infinite alternate; } }
+      @keyframes lu-breathe { from { opacity: 1; } to { opacity: 0.45; } }
+      @media (prefers-reduced-motion: reduce) { button, .thumb { transition: none; } }
+      @media (forced-colors: active) {
+        button { border-color: ButtonText; }
+        .thumb { background: ButtonText; color: ButtonFace; }
+        :host([checked]) button { border-color: Highlight; background: Highlight; }
+        :host([checked]) .thumb { background: HighlightText; color: Highlight; }
+      }
+    `];var Q=class extends w{constructor(){super(),this.options=[],this.value="",this.label="",this.disabled=!1,this.busy=!1,this.as="radio"}choose(e){this.disabled||this.busy||e===this.value||(this.value=e,this.emit("lu-change",{value:e}))}onKeydown(e){let t=this.options.findIndex(o=>o.value===this.value),i=Ts(e.key,Math.max(0,t),this.options.length);if(i===null||(e.preventDefault(),this.disabled||this.busy))return;this.renderRoot.querySelectorAll("button")[i]?.focus();let r=this.options[i];r&&this.choose(r.value)}render(){let e=this.as==="tab",t=this.options.some(i=>i.value===this.value);return u`<div class="tray" role=${e?"tablist":"radiogroup"} aria-label=${this.label||h} aria-busy=${this.busy?"true":h}>
+      ${this.options.map((i,r)=>{let o=i.value===this.value;return u`<button type="button" role=${e?"tab":"radio"} aria-checked=${e?h:String(o)} aria-selected=${e?String(o):h}
+          tabindex=${o||!t&&r===0?0:-1} ?disabled=${this.disabled} @click=${()=>this.choose(i.value)} @keydown=${this.onKeydown}>${_(i.icon)}<span>${i.label}</span></button>`})}
+    </div>`}};Q.luName="choice";Q.properties={options:{attribute:!1},value:{type:String},label:{type:String},disabled:{type:Boolean,reflect:!0},busy:{type:Boolean,reflect:!0},as:{type:String}};Q.styles=[C,g`
+      :host { display: block; min-width: 0; }
+      :host([hidden]) { display: none; }
+      .tray { display: flex; flex-wrap: wrap; gap: 2px; padding: var(--lu-space-1); border: 1px solid var(--lu-edge); border-radius: calc(var(--lu-target) / 2 + 5px); background: var(--lu-material-well); box-shadow: var(--lu-neumorphic-inset); }
+      /* The basis is the words' own width: an option moves to the next row before its text ever breaks. */
+      button { display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: var(--lu-space-2); min-width: 0; max-width: 100%; min-height: var(--lu-target); padding: 0 6px; border: 1px solid transparent; border-radius: calc(var(--lu-target) / 2); color: var(--lu-ink-2); background: transparent; font: 600 var(--lu-type-label)/1.2 var(--lu-font); text-align: center; overflow-wrap: anywhere; cursor: pointer; transition: background-color var(--lu-motion-label) var(--lu-ease); -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+      .icon { --lu-icon: 20px; }
+      button[aria-checked="true"], button[aria-selected="true"] { color: var(--lu-ink); background: var(--lu-glass-raised); border-color: var(--lu-edge-raised); box-shadow: var(--lu-highlight-raised); }
+      button:is(:active, [data-pressed]):not(:disabled) { background-image: linear-gradient(var(--lu-material-press-wash), var(--lu-material-press-wash)); transition: none; }
+      button:disabled { cursor: not-allowed; }
+      :host([disabled]) .tray { opacity: var(--lu-material-disabled-opacity); }
+      :host([busy]) button { cursor: progress; }
+      :host([busy]) button:is([aria-checked="true"], [aria-selected="true"]) { opacity: 0.7; }
+      @media (prefers-reduced-motion: no-preference) { :host([busy]) button:is([aria-checked="true"], [aria-selected="true"]) { animation: lu-breathe 1.2s ease-in-out infinite alternate; } }
+      @keyframes lu-breathe { from { opacity: 1; } to { opacity: 0.55; } }
+      @media (hover: hover) and (pointer: fine) { button[aria-checked="false"]:hover:not(:disabled), button[aria-selected="false"]:hover:not(:disabled) { background: var(--lu-material-hover-wash); } }
+      @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+      @media (forced-colors: active) { button[aria-checked="true"], button[aria-selected="true"] { border: 2px solid Highlight; } }
+    `];var J=class extends w{constructor(){super(),this.heading="",this.detail="",this.error="",this.waiting="",this.busy=!1,this.stack=!1}render(){return u`<div class="row">
+        <div class="main"><span class="heading">${this.heading}</span>${this.detail?u`<span class="detail">${this.detail}</span>`:h}</div>
+        <div class="control">${this.busy?u`<span class="spinner" role="img" aria-label="Saving"></span>`:h}<slot></slot></div>
+      </div>
+      ${this.waiting?u`<div class="note" role="status">${_(Es)}<span>${this.waiting}</span></div>`:h}
+      ${this.error?u`<div class="note bad" role="alert">${_(Cs)}<span>${this.error}</span></div>`:h}`}};J.luName="setting";J.properties={heading:{type:String},detail:{type:String},error:{type:String},waiting:{type:String},busy:{type:Boolean},stack:{type:Boolean,reflect:!0}};J.styles=[C,g`
+      :host { display: block; min-width: 0; container-type: inline-size; color: var(--lu-ink); font-family: var(--lu-font); }
+      :host([hidden]) { display: none; }
+      .row { display: flex; align-items: center; gap: var(--lu-space-3); min-height: var(--lu-row); padding: var(--lu-space-2) var(--lu-space-4); border-radius: var(--lu-radius-row); background: var(--lu-tile); }
+      .main { display: flex; flex: 1 1 8em; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+      .heading { font-size: var(--lu-type-body); line-height: 1.3; }
+      .detail { color: var(--lu-ink-2); font-size: var(--lu-type-label); line-height: 1.35; }
+      .control { display: flex; flex: 0 1 auto; align-items: center; justify-content: flex-end; gap: var(--lu-space-2); min-width: 0; }
+      .spinner { flex: none; width: 18px; height: 18px; border: 2px solid var(--lu-track-off); border-top-color: var(--lu-ink); border-radius: 50%; }
+      @media (prefers-reduced-motion: no-preference) { .spinner { animation: lu-spin 0.9s linear infinite; } }
+      @keyframes lu-spin { to { transform: rotate(360deg); } }
+      .note { display: flex; align-items: flex-start; gap: var(--lu-space-2); min-width: 0; padding: var(--lu-space-2) var(--lu-space-4) 0; color: var(--lu-ink-2); font-size: var(--lu-type-label); line-height: 1.4; overflow-wrap: anywhere; }
+      .note .icon { --lu-icon: 18px; }
+      .note.bad { color: var(--lu-ink); }
+      .note.bad .icon { color: var(--lu-danger); }
+      :host([stack]) .row { flex-direction: column; align-items: stretch; }
+      :host([stack]) .main { flex-basis: auto; }
+      :host([stack]) .control ::slotted(*) { flex: 1 1 auto; min-width: 0; }
+      @container (max-width: 299px) {
+        .row { flex-direction: column; align-items: stretch; }
+        .main { flex-basis: auto; }
+        .control ::slotted(*) { flex: 1 1 auto; min-width: 0; }
+      }
+      @media (forced-colors: active) { .row { border: 1px solid CanvasText; } }
+    `];var E={compact:680,wide:900,short:500,phone:600,smartMinHeight:440,hysteresis:20};var pt={press:90,label:120,focus:150,card:180,layer:220,exit:180,scroll:300,reduce:120,reorder:600,hold:1500},A={handleDismiss:24,anywhereDismiss:72,slop:10,dismissMs:160,resetMs:180,clickGuardMs:400};var W={ATTRIBUTE:1,CHILD:2,PROPERTY:3,BOOLEAN_ATTRIBUTE:4,EVENT:5,ELEMENT:6},be=s=>(...e)=>({_$litDirective$:s,values:e}),ee=class{constructor(e){}get _$AU(){return this._$AM._$AU}_$AT(e,t,i){this._$Ct=e,this._$AM=t,this._$Ci=i}_$AS(e,t){return this.update(e,t)}update(e,t){return this.render(...t)}};var Lo='button, a[href], [role="radio"], [role="option"], [role="tab"], summary, [data-press]';function Vs(s){let e=null,t=0,i=["pointerup","pointercancel","dragstart","contextmenu"],r=l=>{let a=l?window.addEventListener.bind(window):window.removeEventListener.bind(window);for(let d of i)a(d,o,!0);a("scroll",o,{capture:!0,passive:!0})};function o(){window.clearTimeout(t);let l=e;e=null,r(!1),l&&window.requestAnimationFrame(()=>window.requestAnimationFrame(()=>l.removeAttribute("data-pressed")))}let n=l=>{let a=l;if(!(a.pointerType==="mouse"&&a.button!==0)){for(let d of a.composedPath())if(!(!(d instanceof HTMLElement)||!d.matches(Lo))){if(d.disabled||d.getAttribute("aria-disabled")==="true")return;o(),e=d,d.setAttribute("data-pressed",""),t=window.setTimeout(o,1500),r(!0);return}}};return s.addEventListener("pointerdown",n,{capture:!0,passive:!0}),()=>{s.removeEventListener("pointerdown",n,!0),o()}}function He(s){return typeof s=="object"&&s!==null&&!Array.isArray(s)}function qs(s){queueMicrotask(()=>{throw s})}function de(){let s=document.activeElement;for(;s instanceof HTMLElement&&s.shadowRoot?.activeElement;)s=s.shadowRoot.activeElement;return s instanceof HTMLElement?s:null}function Ws(){return typeof matchMedia=="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches}function gi(){return typeof matchMedia=="function"&&matchMedia("(hover: none) and (pointer: coarse)").matches}function Ie(s){return s instanceof HTMLTextAreaElement?!0:s instanceof HTMLInputElement?["text","search","email","url","tel","password","number",""].includes(s.type):s instanceof HTMLElement&&s.isContentEditable}function zs(s){let e=t=>s(t);return window.addEventListener("popstate",e),()=>window.removeEventListener("popstate",e)}function js(s){return window.addEventListener("location-changed",s),()=>window.removeEventListener("location-changed",s)}function Gs(s){return He(s)&&He(s.lu)?s.lu:{}}function ve(s){let e=Gs(s).layer;if(!He(e))return 0;let t=e.seq;return typeof t=="number"&&Number.isFinite(t)&&t>0?t:0}function Ks(s,e){let t=He(s)?s:{},i={...Gs(t)};for(let[r,o]of Object.entries(e))o===void 0?delete i[r]:i[r]=o;return{...t,lu:i}}var Ro=1e3,bi=1,Zs=Symbol.for("lucent-ha:layers"),vi=class{constructor(e){this.apiVersion=bi,this._stack=[],this._queue=[],this._waiting=!1,this._timer=null,this._pumping=!1,this._settled=[],this._callbacks=[],this._draining=!1,this._env=e,this._nextSeq=Math.max(1,Math.floor(e.clock.now())),this._stopListening=e.addPopstate(i=>this._onPopstate(i.state)),this._stopLocation=e.addLocationChanged(()=>this._onLocationChanged());let t=ve(e.history.state);t>0&&(this._queue.push({kind:"pop",count:1,top:t}),this._pump())}pushLayer(e,t){let i={id:e,onClose:t,seq:0,open:!0,pushed:!1};return this._stack.push(i),this._queue.push({kind:"push",layer:i}),this._pump(),{id:e,get open(){return i.open},close:(r="api")=>this._close(i,r)}}closeTopLayer(e="api"){let t=this._stack[this._stack.length-1];return t===void 0?!1:(this._close(t,e),!0)}layerDepth(){return this._stack.length}releaseLayers(e){let t=this._stack.splice(0),i=0;for(let r of t)r.open=!1,r.pushed&&i++;return this._notifyClosed(t.reverse(),e),this._pump(),i}whenSettled(){return!this._waiting&&this._queue.length===0?null:new Promise(e=>{this._settled.push(e)})}dispose(){this._stopListening(),this._stopLocation(),this._endWait(),this._stack=[],this._queue=[],this._resolveSettled()}_close(e,t){let i=this._stack.indexOf(e);if(i<0)return;let r=this._stack.splice(i),o=0,n=0;for(let l of r)l.open=!1,l.pushed&&(o++,n=Math.max(n,l.seq));if(o>0){let l=this._queue[this._queue.length-1];l?.kind==="pop"?l.count+=o:this._queue.push({kind:"pop",count:o,top:n})}this._notifyClosed(r.reverse(),t),this._pump()}_onPopstate(e){this._endWait();let t=ve(e),i=this._stack.filter(o=>o.pushed&&o.seq>t);if(i.length>0){this._stack=this._stack.filter(o=>!i.includes(o));for(let o of i)o.open=!1}t>0&&!this._stack.some(o=>o.pushed&&o.seq===t)&&!this._queue.some(o=>o.kind==="pop")&&this._queue.unshift({kind:"pop",count:1,top:t}),this._notifyClosed(i.reverse(),"back"),this._pump()}_onLocationChanged(){let e;for(let t of this._stack)t.pushed&&(e=t);e===void 0||ve(this._env.history.state)===e.seq||this.releaseLayers("navigate")}_pump(){if(!this._pumping){this._pumping=!0;try{for(;!this._waiting&&this._queue.length>0;){let e=this._queue.shift();e?.kind==="push"?this._writeEntry(e.layer):e?.kind==="pop"&&this._startPop(e.count,e.top)}}finally{this._pumping=!1}!this._waiting&&this._queue.length===0&&this._resolveSettled()}}_writeEntry(e){if(!e.open)return;let{history:t}=this._env,i=Math.max(this._nextSeq,ve(t.state)+1);try{t.pushState(Ks(t.state,{layer:{id:e.id,seq:i}}),"")}catch(r){this._env.onError(r);return}e.seq=i,e.pushed=!0,this._nextSeq=i+1}_startPop(e,t){ve(this._env.history.state)===t&&(this._waiting=!0,this._timer=this._env.clock.setTimeout(()=>{this._timer=null,this._waiting=!1,this._pump()},Ro),this._env.history.go(-e))}_endWait(){this._timer!==null&&this._env.clock.clearTimeout(this._timer),this._timer=null,this._waiting=!1}_resolveSettled(){for(let e of this._settled.splice(0))e()}_notifyClosed(e,t){for(let i of e)this._callbacks.push({layer:i,reason:t});if(!this._draining){this._draining=!0;try{for(let i=this._callbacks.shift();i!==void 0;i=this._callbacks.shift())try{i.layer.onClose(i.reason)}catch(r){this._env.onError(r)}}finally{this._draining=!1}}}};function Po(s={}){return new vi({history:s.history??window.history,addPopstate:s.addPopstate??zs,addLocationChanged:s.addLocationChanged??js,clock:s.clock??De,onError:s.onError??qs})}function Oo(){let s=globalThis,e=s[Zs];if(e===void 0){let t=Po();return s[Zs]=t,t}if(e.apiVersion!==bi)throw new Error(`lucent-ha: the page already has a layer manager with apiVersion ${String(e.apiVersion)}, this copy needs ${bi}`);return e}function Ys(s,e){return Oo().pushLayer(s,e)}var{I:ql}=_s;var Xs=s=>s.strings===void 0;var Do={},ft=(s,e=Do)=>s._$AH=e;var Qs=be(class extends ee{constructor(){super(...arguments),this.key=h}render(s,e){return this.key=s,e}update(s,[e,t]){return e!==this.key&&(ft(s),this.key=e),t}});var mt="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",Js="M20,12A8,8 0 0,1 12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4C12.76,4 13.5,4.11 14.2,4.31L15.77,2.74C14.61,2.26 13.34,2 12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12M7.91,10.08L6.5,11.5L11,16L21,6L19.59,4.58L11,13.17L7.91,10.08Z",er="M11,15H13V17H11V15M11,7H13V13H11V7M12,2C6.47,2 2,6.5 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20Z";var yi={standard:4e3,action:5e3,error:8e3},tr=0;function _i(){return tr+=1,`lu-toast-${tr}`}function Ho(s,e,t){let i=s==="error"?yi.error:yi.standard;if(e!==void 0&&!Number.isNaN(e)&&e>=0){if(e===0||e===1/0)return 0;i=e}return t?Math.max(i,yi.action):i}var gt=class{constructor(e={}){this._current=null,this._waiting=[],this._generation=0,this._timer=null,this._deadline=0,this._remaining=0,this._holds=new Set,this._scheduler=e.scheduler??De,this._onChange=e.onChange}get current(){return this._current?.toast??null}get pending(){return this._waiting.length}show(e){let t=e.id??_i(),i={id:t,dismiss:()=>this.dismiss(t)};if(!e.message)return i;let r=e.actionLabel??"",o=e.onAction,n=r!==""&&o!==void 0,l={id:t,message:e.message,kind:e.kind??"info",actionLabel:n?r:"",onAction:n?o:void 0,durationMs:Ho(e.kind,e.durationMs,n)};if(this._current?.toast.id===t)return this._present(l),i;let a=this._waiting.findIndex(d=>d.id===t);return a>=0?this._waiting[a]=l:this._current?this._waiting.push(l):this._present(l),i}dismiss(e){if(e===void 0||this._current?.toast.id===e){this._current&&this._closeCurrent();return}this._waiting=this._waiting.filter(t=>t.id!==e)}pause(e){if(this._holds.has(e))return;let t=this._holds.size===0;this._holds.add(e),t&&this._timer!==null&&(this._remaining=Math.max(0,this._deadline-this._scheduler.now()),this._clearTimer())}resume(e){!this._holds.delete(e)||this._holds.size>0||this._current&&this._current.toast.durationMs>0&&this._arm(this._remaining)}runAction(){let e=this._current?.entry.onAction;return e?(this._closeCurrent(),e(),!0):!1}takeAll(){let e=this._current?[this._current.entry,...this._waiting]:[...this._waiting];return this.clear(),e.map(t=>({id:t.id,message:t.message,kind:t.kind,actionLabel:t.actionLabel,onAction:t.onAction,durationMs:t.durationMs}))}clear(){this._clearTimer(),this._waiting=[],this._holds.clear(),this._current&&(this._current=null,this._onChange?.(null))}_present(e){this._clearTimer(),this._generation+=1,this._current={toast:{id:e.id,message:e.message,kind:e.kind,actionLabel:e.actionLabel,durationMs:e.durationMs,generation:this._generation},entry:e},this._remaining=e.durationMs,e.durationMs>0&&this._holds.size===0&&this._arm(e.durationMs),this._onChange?.(this._current.toast)}_closeCurrent(){this._clearTimer(),this._current=null;let e=this._waiting.shift();e?this._present(e):this._onChange?.(null)}_arm(e){this._clearTimer();let t=this._generation;this._deadline=this._scheduler.now()+e,this._timer=this._scheduler.setTimeout(()=>{this._current?.toast.generation===t&&(this._timer=null,this._closeCurrent())},e)}_clearTimer(){this._timer!==null&&(this._scheduler.clearTimeout(this._timer),this._timer=null)}};var Ne=new Set,ir=!1;function sr(s){return Ne.add(s),()=>{Ne.delete(s)}}function rr(s){for(let e of Ne)e.dismiss(s)}function Ue(s,e){let t={...e,id:e.id??_i()};if(lt(s,"lu-toast",t,{cancelable:!0})){let r,o=1/0;for(let n of Ne){let l=Io(n,s);l<o&&(r=n,o=l)}r?.show(t)}return Ne.size===0&&!ir&&(ir=!0,console.warn("lucent-ha: showToast() found no toast host. Put your content inside the toolkit's root or app-shell element (they show toasts).")),{id:t.id,dismiss:()=>rr(t.id)}}function Io(s,e){let t=0;for(let i=s;i;i=i.parentNode??i.host??null){if(i===e)return t;t+=1}return 1/0}function or(){return typeof HTMLElement<"u"&&"popover"in HTMLElement.prototype}var z=class extends w{constructor(){super(),this._queue=new gt({onChange:e=>this._onChange(e)}),this._watchingVisibility=!1,this._onVisibility=()=>{document.hidden?this._queue.pause("hidden"):this._queue.resume("hidden")},this._holdPointer=()=>this._queue.pause("pointer"),this._releasePointer=()=>this._queue.resume("pointer"),this._holdFocus=()=>this._queue.pause("focus"),this._releaseFocus=e=>{e.relatedTarget instanceof Node&&this.renderRoot.contains(e.relatedTarget)||this._queue.resume("focus")},this._runAction=()=>{this._queue.runAction()},this._dismiss=()=>this._queue.dismiss(),this.dismissLabel="Dismiss",this._view=null,this._announce=""}connectedCallback(){super.connectedCallback(),this._unregister=sr(this)}disconnectedCallback(){super.disconnectedCallback(),this._unregister?.(),this._unregister=void 0,this._queue.clear(),clearTimeout(this._leaveTimer),this._view=null}show(e){return this._queue.show(e)}dismiss(e){this._queue.dismiss(e)}takeAll(){return this._queue.takeAll()}_onChange(e){if(clearTimeout(this._leaveTimer),this._queue.resume("pointer"),this._queue.resume("focus"),e){this._view={toast:e,leaving:!1},this._announce=e.message,this._watchVisibility(!0);return}this._announce="",this._watchVisibility(!1),this._view&&(this._view={toast:this._view.toast,leaving:!0},this._leaveTimer=setTimeout(()=>{this._view=null},pt.exit))}_watchVisibility(e){e!==this._watchingVisibility&&(this._watchingVisibility=e,e?(document.addEventListener("visibilitychange",this._onVisibility),this._onVisibility()):(document.removeEventListener("visibilitychange",this._onVisibility),this._queue.resume("hidden")))}updated(e){if(!e.has("_view"))return;let t=this.renderRoot.querySelector(".toast");t&&or()&&!t.matches(":popover-open")&&t.showPopover()}_renderToast(e){let{toast:t,leaving:i}=e,r=t.kind==="success"?_(Js,"icon mark"):t.kind==="error"?_(er,"icon mark"):h;return u`<div class="toast ${t.kind}${i?" leaving":""}" popover=${or()?"manual":h}
+      @pointerenter=${this._holdPointer} @pointerleave=${this._releasePointer} @focusin=${this._holdFocus} @focusout=${this._releaseFocus}>
+      ${r}
+      <span class="message">${t.message}</span>
+      ${t.actionLabel?u`<button class="text-button action" type="button" @click=${this._runAction}>${t.actionLabel}</button>`:h}
+      <button class="icon-button dismiss" type="button" aria-label=${this.dismissLabel} @click=${this._dismiss}>${_(mt)}</button>
+    </div>`}render(){let e=this._view;return u`<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">${this._announce}</div>${e?Qs(e.toast.generation,this._renderToast(e)):h}`}};z.luName="toast";z.properties={dismissLabel:{type:String,attribute:"dismiss-label"},_view:{state:!0},_announce:{state:!0}};z.styles=[C,Y,g`
+      :host { display: contents; }
+      .toast {
+        position: fixed; inset: auto auto calc(max(var(--lu-bottom-bar, 0px), var(--lu-safe-bottom, 0px)) + var(--lu-space-4)) 50%; translate: -50% 0;
+        display: flex; align-items: center; gap: var(--lu-space-2); width: max-content; max-width: min(560px, calc(100vw - 2 * var(--lu-space-4)));
+        margin: 0; padding: var(--lu-space-1) var(--lu-space-1) var(--lu-space-1) var(--lu-space-4); overflow: visible;
+        border: 1px solid var(--lu-edge-raised); border-radius: var(--lu-radius-row); color: var(--lu-ink); background: var(--lu-sheet);
+        box-shadow: var(--lu-highlight-rest), var(--lu-shadow-raised); font: 500 var(--lu-type-label)/1.35 var(--lu-font);
+        animation: toast-in var(--lu-motion-layer) var(--lu-ease) both;
+      }
+      .toast:not([popover]) { z-index: var(--lu-z-popup); }
+      .toast[popover]:not(:popover-open) { display: none; }
+      .toast.leaving { pointer-events: none; animation: toast-out var(--lu-motion-exit) var(--lu-ease-exit) both; }
+      .mark { --lu-icon: 20px; }
+      .success .mark { color: var(--lu-positive); }
+      .error .mark { color: var(--lu-danger); }
+      .message { min-width: 0; overflow-wrap: anywhere; }
+      .action, .dismiss { flex: none; }
+      @keyframes toast-in { from { opacity: 0; transform: translateY(var(--lu-travel-toast)); } }
+      @keyframes toast-out { to { opacity: 0; transform: translateY(var(--lu-travel-toast)); } }
+    `];function nr(s,e){return s==="none"&&e==="coarse"?"touch":s==="hover"&&e==="fine"?"fine":"mixed"}function Fe(s,e,t,i){return s>=e-(t?i:0)}function No(s,e,t){if(e)return"rail";let i=E.hysteresis;return Fe(s,E.wide,t==="tabs",i)?"tabs":Fe(s,E.compact,t==="tabs"||t==="pills",i)?"pills":"bottom"}function ar(s,e){let t=E.hysteresis,i=s.pointer==="touch",r=s.height<=E.short+(e?.short?t:0),o=s.viewportWidth??s.width,n=Fe(o,E.wide,e?.profile==="smart",t),l=s.height>=E.smartMinHeight-(e?.profile==="smart"?t:0),a;return i&&r&&n&&l?a="smart":!Fe(s.width,E.phone,e?.profile&&e.profile!=="phone",t)||i&&r?a="phone":i||!Fe(s.width,E.wide,e?.profile==="desktop",t)?a="tablet":a="desktop",{profile:a,short:r,touch:i,nav:No(s.width,r,e?.nav)}}function Uo(){return Ie(de())}function Fo(){if(typeof matchMedia!="function")return"mixed";let s=matchMedia("(hover: hover)").matches?"hover":matchMedia("(hover: none)").matches?"none":void 0,e=matchMedia("(pointer: fine)").matches?"fine":matchMedia("(pointer: coarse)").matches?"coarse":"none";return nr(s,e)}var bt=class{constructor(e,t={}){this.width=0,this.height=0,this.state={profile:"tablet",short:!1,touch:!1,nav:"pills"},this._resolved=!1,this._frame=0,this._refresh=()=>{this._apply(this._host.clientWidth)},this._host=e,this._card=t.mode==="card",this._onChange=t.onChange,e.addController(this)}hostConnected(){typeof ResizeObserver<"u"&&(this._observer=new ResizeObserver(()=>this._schedule()),this._observer.observe(this._host)),this._card||(window.addEventListener("resize",this._refresh),window.addEventListener("orientationchange",this._refresh)),this._apply(this._host.clientWidth)}hostDisconnected(){this._observer?.disconnect(),this._observer=void 0,this._frame&&window.cancelAnimationFrame(this._frame),this._frame=0,window.removeEventListener("resize",this._refresh),window.removeEventListener("orientationchange",this._refresh)}measure(){this._apply(this._host.clientWidth)}_schedule(){this._frame||(this._frame=window.requestAnimationFrame(()=>{this._frame=0,this._apply(this._host.clientWidth)}))}_apply(e){let t=Math.round(e);if(t<=0)return;let i=this.height,r=this._card?1e3:Math.round(window.innerHeight);!this._card&&this._resolved&&r<i&&Uo()&&(r=i);let o=Fo(),n=this._card?t:Math.round(window.innerWidth),l=ar({width:t,height:r,viewportWidth:n,pointer:o},this._resolved?this.state:void 0),a=this.state;if(!(!this._resolved||Math.abs(t-this.width)>1||r!==this.height||l.profile!==a.profile||l.short!==a.short||l.touch!==a.touch||l.nav!==a.nav))return;this.width=t,this.height=r,this.state=l,this._resolved=!0;let c=this._host;c.setAttribute("data-lu-profile",l.profile),c.toggleAttribute("data-lu-short",l.short),c.toggleAttribute("data-lu-touch",l.touch),this._card?c.removeAttribute("data-lu-nav"):c.setAttribute("data-lu-nav",l.nav),c.requestUpdate(),this._onChange?.(l)}};var lr=g`
+  :host {
+    /* ---- colour roles, resolved from the host theme ---- */
+    --lu-accent: var(--primary-color);
+    --lu-accent-ink: var(--text-primary-color, var(--primary-background-color));
+    --lu-ink: var(--primary-text-color);
+    --lu-ink-2: var(--secondary-text-color, var(--primary-text-color));
+    --lu-ink-3: var(--disabled-text-color, var(--secondary-text-color));
+    --lu-ink-readable: var(--primary-text-color);
+    --lu-positive: var(--success-color, var(--state-active-color, var(--primary-color)));
+    --lu-warning: var(--warning-color, var(--primary-color));
+    --lu-danger: var(--error-color, var(--primary-color));
+    --lu-info: var(--info-color, var(--primary-color));
+    --lu-live: var(--error-color, var(--primary-color));
+    --lu-canvas: var(--primary-background-color);
+    --lu-card: var(--ha-card-background, var(--card-background-color));
+    --lu-glass: var(--lu-card);
+    /* What Home Assistant's own dialogs are made of: a surface that stays readable when the theme's cards are glass. */
+    --lu-sheet: var(--ha-dialog-surface-background, var(--mdc-theme-surface, var(--card-background-color)));
+    --lu-edge: var(--ha-card-border-color, var(--divider-color));
+    --lu-tile: color-mix(in srgb, var(--primary-text-color) 6%, transparent);
+    --lu-glass-raised: color-mix(in srgb, var(--primary-text-color) 12%, transparent);
+    --lu-edge-raised: color-mix(in srgb, var(--primary-text-color) 22%, transparent);
+    --lu-track-off: color-mix(in srgb, var(--primary-text-color) 16%, transparent);
+    --lu-track-readable: color-mix(in srgb, var(--primary-text-color) 60%, transparent);
+    --lu-accent-soft: color-mix(in srgb, var(--primary-color) 18%, transparent);
+    --lu-scrim: color-mix(in srgb, var(--primary-background-color) 70%, transparent);
+    --lu-focus: var(--primary-text-color);
+    --lu-focus-ink: var(--primary-background-color);
+    --lu-focus-wash: color-mix(in srgb, var(--primary-text-color) 7%, transparent);
+    /* A near-opaque reading surface for text that sits on photos, video or a scrolling page (uncontrolled backgrounds). */
+    --lu-reading: color-mix(in srgb, var(--primary-background-color) 88%, transparent);
+    /* The app bar: Home Assistant's header colours over an opaque base, so it stays readable over scrolling content in glass themes. */
+    --lu-bar-ink: var(--app-header-text-color, var(--primary-text-color));
+    --lu-bar-tint: var(--app-header-background-color, var(--card-background-color));
+    --lu-bar-edge: var(--app-header-border-bottom, 1px solid var(--lu-edge));
+
+    /* ---- materials (LANGUAGE.md section 2) ---- */
+    --lu-material-canvas: var(--lu-canvas);
+    --lu-material-sheet: var(--lu-card);
+    --lu-material-card: var(--lu-card);
+    --lu-material-well: color-mix(in srgb, var(--primary-background-color) 30%, transparent);
+    --lu-material-control: var(--lu-focus-wash);
+    --lu-material-overlay: var(--lu-sheet);
+    --lu-material-edge: var(--lu-edge);
+    --lu-material-edge-width: var(--ha-card-border-width, 1px);
+    --lu-material-hover-wash: color-mix(in srgb, var(--primary-text-color) 4%, transparent);
+    --lu-material-selected-wash: var(--lu-material-hover-wash);
+    --lu-material-press-wash: color-mix(in srgb, var(--primary-text-color) 10%, transparent);
+    --lu-material-disabled-opacity: .55;
+
+    /* ---- shape, space, targets ---- */
+    --lu-radius-card: var(--ha-card-border-radius, 24px);
+    --lu-radius-sheet: max(var(--lu-radius-card), 28px);
+    --lu-radius-tile: max(calc(var(--lu-radius-card) - 4px), 8px);
+    --lu-radius-row: max(calc(var(--lu-radius-card) - 6px), 8px);
+    --lu-radius-control: max(calc(var(--lu-radius-card) - 10px), 6px);
+    --lu-radius-pill: 999px;
+    --lu-target: 48px;
+    --lu-row: 56px;
+    --lu-space-1: 4px;
+    --lu-space-2: 8px;
+    --lu-space-3: 12px;
+    --lu-space-4: 16px;
+    --lu-space-5: 20px;
+    --lu-space-6: 24px;
+    --lu-space-7: 32px;
+    --lu-space-8: 40px;
+    --lu-edge-x: 16px;
+    --lu-edge-y: 16px;
+    --lu-gutter: 16px;
+    --lu-blur: 0px;
+    /* Glass themes blur what is behind Home Assistant's own dialogs; sheets follow the same variables (T0 adds none of its own). */
+    --lu-sheet-blur: var(--ha-dialog-surface-backdrop-filter, none);
+    --lu-scrim-blur: var(--ha-dialog-scrim-backdrop-filter, none);
+
+    /* ---- light, depth, focus ---- */
+    --lu-highlight-rest: inset 0 1px 0 color-mix(in srgb, var(--primary-text-color) 7%, transparent);
+    --lu-highlight-raised: inset 0 1px 0 color-mix(in srgb, var(--primary-text-color) 18%, transparent);
+    /* Shadows: rest is the theme's own card shadow (never a second one); raised, pressed and overlay are neutral black lighting, readable on light and dark. */
+    --lu-shadow-rest: var(--ha-card-box-shadow, none);
+    --lu-shadow-raised: 0 10px 24px rgba(0, 0, 0, .22);
+    --lu-shadow-pressed: 0 4px 10px rgba(0, 0, 0, .18);
+    --lu-shadow-overlay: var(--dialog-box-shadow, 0 16px 48px rgba(0, 0, 0, .28));
+    --lu-neumorphic-light: color-mix(in srgb, var(--primary-text-color) 8%, transparent);
+    --lu-neumorphic-shade: color-mix(in srgb, var(--primary-background-color) 30%, transparent);
+    --lu-neumorphic-raised: -2px -2px 4px var(--lu-neumorphic-light), 2px 2px 4px var(--lu-neumorphic-shade);
+    --lu-neumorphic-inset: inset 2px 2px 4px var(--lu-neumorphic-shade), inset -2px -2px 4px var(--lu-neumorphic-light);
+    --lu-sheen: linear-gradient(135deg, var(--lu-material-hover-wash), transparent 60%);
+    /* Focus lands as light on the existing material: a lit edge, a faint wash and a 2px landing bar in ink. */
+    --lu-focus-indicator: 2px;
+    --lu-focus-indicator-inset: 12px;
+    --lu-focus-scroll-clearance: 12px;
+    --lu-focus-ring: var(--lu-highlight-raised), inset 0 0 0 999px var(--lu-focus-wash), inset 0 calc(var(--lu-focus-indicator) * -1) 0 var(--lu-ink);
+
+    /* ---- type ---- */
+    --lu-font: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, inherit));
+    --lu-type-display: 56px;
+    --lu-type-title: 24px;
+    --lu-type-body: 16px;
+    --lu-type-label: 14px;
+    --lu-type-caption: 12px;
+    --lu-type-numeral: tabular-nums;
+    --lu-type-numeral-size: 20px;
+
+    /* ---- motion ---- */
+    --lu-ease: cubic-bezier(.33, 1, .68, 1);
+    --lu-ease-press: cubic-bezier(.2, 0, 0, 1);
+    --lu-ease-exit: cubic-bezier(.4, 0, 1, 1);
+    --lu-motion-press: 90ms;
+    --lu-motion-label: 120ms;
+    --lu-motion-focus: 150ms;
+    --lu-motion-card: 180ms;
+    --lu-motion-layer: 220ms;
+    --lu-motion-scroll: 300ms;
+    --lu-motion-exit: 180ms;
+    --lu-motion-reduce: 120ms;
+    --lu-motion-reorder: 600ms;
+    --lu-hold: 1500ms;
+    --lu-scale-pressed: .97;
+    --lu-scale-raised-row: 1.02;
+    --lu-scale-raised-card: 1.03;
+    --lu-scale-raised-button: 1.04;
+    --lu-scale-raised-tile: 1.12;
+    --lu-lift-raised: 4px;
+    --lu-travel-layer: 16px;
+    --lu-travel-drawer: 24px;
+    --lu-travel-toast: 8px;
+
+    /* ---- effect permissions (tier T0: nothing extra) ---- */
+    --lu-tier-cached-blur: 0;
+    --lu-tier-live-blur: 0;
+    --lu-tier-sheen: 0;
+    --lu-tier-soft-shadow: 0;
+    --lu-tier-neumorphic: 0;
+    --lu-tier-ambient: 0;
+
+    /* ---- safe areas: Home Assistant's own tokens (the content insets exclude its sidebar) ---- */
+    --lu-safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+    --lu-safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+    --lu-safe-left: var(--safe-area-content-inset-left, var(--safe-area-inset-left, env(safe-area-inset-left, 0px)));
+    --lu-safe-right: var(--safe-area-content-inset-right, var(--safe-area-inset-right, env(safe-area-inset-right, 0px)));
+
+    /* ---- shell: sizes the app shell publishes and consumers can build on ---- */
+    --lu-app-bar: 56px;
+    /* Measured by the shell: the whole sticky top chrome (app bar + pills row), the fixed bottom bar incl. its safe area, the rail width. */
+    --lu-top-chrome: var(--lu-app-bar);
+    --lu-bottom-bar: 0px;
+    --lu-rail: 72px;
+    --lu-rail-w: 0px;
+    --lu-content-max: 1600px;
+    --lu-content-max-text: 1100px;
+    --lu-tile-min: 176px;
+    --lu-tile-min-camera: 360px;
+    --lu-tile-min-species: 176px;
+    --lu-tile-min-visit: 280px;
+    --lu-tile-max: 560px;
+    --lu-sheet-max: 90dvh;
+    /* Stacking bands: all below Home Assistant's own sidebar and drawer (6) and dialogs. */
+    --lu-z-content: 0;
+    --lu-z-raised: 1;
+    --lu-z-sticky: 2;
+    --lu-z-chrome: 3;
+    --lu-z-popup: 4;
   }
-  return map;
-}
-
-// Everything the card shows, worked out from entity states. Pure, so it can be tested.
-function describeRobot(states, map, now) {
-  const get = (role) => (map[role] ? states[map[role]]?.state : undefined);
-  const num = (role) => toNumber(get(role));
-  const on = (role) => get(role) === "on";
-
-  const faultText = isKnown(get("fault")) ? String(get("fault")) : "";
-  const hasFault = faultText !== "" && !["off", "none", "ok", "0", "false"].includes(faultText.toLowerCase());
-  const bonnetOff = on("bonnetRemoved") || get("bonnetSeated") === "off";
-  const drawerFull = on("drawerFull");
-  const catInside = on("catDetected");
-  // Only what the sensors report as clear is clear. "Unknown" is not, and neither is a sensor that
-  // Home Assistant has not restored yet.
-  const presence = ["catDetected", "curtainDetected"].filter((role) => map[role]).map(get);
-  const live = num("liveWeight");
-  const unit = states[map.liveWeight]?.attributes?.unit_of_measurement || "lb";
-  const loaded = live !== null && live * (unit === "kg" ? 2.20462 : 1) >= SMALLEST_CAT_LB;
-  const clear = presence.every((state) => state === "off") && !loaded;
-  const sub = num("cycleSubStatus");
-  const phase = num("cyclePhase");
-  const turning = sub === 3 || (num("globeCurrent") ?? 0) > 15;
-  const silent = get("mainboardLink") === "off";
-
-  const raw = get("status");
-  let status = "offline";
-  let otherLabel = "";
-  if (isKnown(raw) && !silent) {
-    status = EXACT_STATUS[String(raw).trim().toLowerCase()] || "other";
-    if (status === "other") otherLabel = String(raw).replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
-    if (!["off", "offline"].includes(status)) {
-      if (bonnetOff) status = "bonnet_removed";
-      else if (hasFault) status = "fault";
-      else if (RESTING.has(status)) {
-        // The globe itself knows best: a message about the start of a cycle can get lost.
-        if (isPauseCode(sub)) status = "paused";
-        else if ((phase >= 2 && phase <= 5) || turning) status = "cleaning";
-        else if (catInside) status = "cat_detected";
-        else if (on("curtainDetected")) status = "entrance";
-        else if (loaded) status = "loaded";
-        else if (drawerFull) status = "drawer_full";
-        else if (on("sleeping")) status = "sleep";
-      } else if (status === "waiting" && catInside) status = "cat_detected";
-      // The robot keeps saying "cleaning" while the globe stands still for a cat.
-      else if (status === "cleaning" && isPauseCode(sub)) status = "paused";
-    }
+  :host([data-lu-profile="phone"]) { --lu-row: 56px; --lu-type-display: 48px; --lu-type-title: 24px; --lu-type-body: 16px; --lu-type-label: 14px; --lu-type-caption: 12px; --lu-edge-x: 16px; --lu-edge-y: 16px; --lu-gutter: 12px; }
+  :host([data-lu-profile="tablet"]) { --lu-row: 56px; --lu-type-display: 56px; --lu-type-title: 28px; --lu-type-body: 16px; --lu-type-label: 16px; --lu-type-caption: 13px; --lu-edge-x: 24px; --lu-edge-y: 24px; --lu-gutter: 24px; }
+  :host([data-lu-profile="desktop"]) { --lu-row: 52px; --lu-type-display: 56px; --lu-type-title: 28px; --lu-type-body: 16px; --lu-type-label: 14px; --lu-type-caption: 12px; --lu-edge-x: 32px; --lu-edge-y: 24px; --lu-gutter: 24px; }
+  :host([data-lu-profile="smart"]) { --lu-target: 64px; --lu-row: 64px; --lu-type-display: 72px; --lu-type-title: 28px; --lu-type-body: 20px; --lu-type-label: 18px; --lu-type-caption: 16px; --lu-edge-x: 24px; --lu-edge-y: 20px; --lu-gutter: 16px; }
+  :host([data-lu-short]) { --lu-app-bar: 48px; --lu-sheet-max: 94dvh; --lu-edge-y: 12px; }
+  @media (prefers-reduced-motion: reduce) {
+    :host { --lu-scale-pressed: 1; --lu-scale-raised-row: 1; --lu-scale-raised-card: 1; --lu-scale-raised-button: 1; --lu-scale-raised-tile: 1; --lu-lift-raised: 0px; --lu-travel-layer: 0px; --lu-travel-drawer: 0px; --lu-travel-toast: 0px; --lu-motion-press: 0ms; --lu-motion-focus: 0ms; --lu-motion-card: 0ms; --lu-motion-layer: 120ms; --lu-motion-exit: 120ms; --lu-motion-scroll: 0ms; }
   }
+`;var j=class extends w{get panelWidth(){return this._profile?.width??0}get profile(){return this._profile?.state}constructor(){super(),this._profile=null,this._profileMode=null,this._stopPresses=null,this._onToast=e=>{let t=this.renderRoot.querySelector("[data-toast]");t&&(t.show(e.detail),e.preventDefault(),e.stopPropagation())},this.mode="card"}connectedCallback(){this._syncProfile(),super.connectedCallback(),this.addEventListener("lu-toast",this._onToast),this._stopPresses??=Vs(this)}disconnectedCallback(){super.disconnectedCallback(),this.removeEventListener("lu-toast",this._onToast),this._stopPresses?.(),this._stopPresses=null}willUpdate(e){e.has("mode")&&this._syncProfile()}_syncProfile(){this._profile&&this._profileMode===this.mode||(this._profile&&(this._profile.hostDisconnected(),this.removeController(this._profile)),this._profile=new bt(this,{mode:this.mode==="panel"?"panel":"card",onChange:e=>{this.emit("lu-profile-change",e)}}),this._profileMode=this.mode)}render(){return O`<slot></slot><${this.luTag("toast")} data-toast></${this.luTag("toast")}>`}};j.luName="root";j.luDeps=[z];j.properties={mode:{type:String,reflect:!0}};j.styles=[lr,C,g`
+    :host { display: block; container-type: inline-size; color: var(--lu-ink); font-family: var(--lu-font); }
+  `];var wi=s=>s??h;function Bo(){return{get top(){return(document.scrollingElement??document.documentElement).scrollTop},scrollTo(s){window.scrollTo({top:s,behavior:"instant"})},target:window,get element(){return document.scrollingElement??document.documentElement}}}function cr(s){let e=s;for(;e;){let t=e.luScroller;if(t&&e!==s)return t;e=e.parentNode??e.host??null}return Bo()}var vt=class{constructor(e,t){this.phase="closed",this._layer=null,this._reason="api",this._wanted={history:!1,layer:"sheet"},this._effects=e,this._push=t}open(e){this._wanted=e,this.phase==="closed"&&(this._effects.show(),this.phase="open",e.history&&this._push&&(this._layer=this._push(e.layer,t=>this._layerClosed(t))))}close(e){if(this.phase!=="open")return!1;this.phase="closing",this._reason=e,this._effects.setOpen(!1);let t=this._layer;return this._layer=null,t?.open&&t.close(e),this._effects.exit(e),!0}exited(){this.phase==="closing"&&(this.phase="closed",this._effects.closed(this._reason),this._effects.wantsOpen()&&this.open(this._wanted))}dispose(){let e=this._layer;this._layer=null,this.phase="closed",e?.open&&e.close("api")}_layerClosed(e){this._layer=null,this.close(e==="back"?"back":"api")}};function ur(s){return s.scale>1.01?0:Math.max(0,Math.round(s.innerHeight-s.height-s.offsetTop))}function xi(s,e){return!s&&e?"target":"container"}function hr(s,e){switch(s){case"ArrowDown":return{direction:1,unit:"line"};case"ArrowUp":return{direction:-1,unit:"line"};case"PageDown":return{direction:1,unit:"page"};case"PageUp":return{direction:-1,unit:"page"};case" ":return{direction:e?-1:1,unit:"page"};case"End":return{direction:1,unit:"edge"};case"Home":return{direction:-1,unit:"edge"};default:return null}}function pr(s,e){let t=Math.max(0,e.scrollHeight-e.height),i=s.unit==="line"?40:s.unit==="page"?Math.round(e.height*.875):1/0;return Math.min(t,Math.max(0,e.top+s.direction*i))}var fr=s=>/Chrome\/\d/.test(s),Vo=/^brightness\(\s*(\d*\.?\d+)\s*(%?)\s*\)$/i,dr=s=>!/^(none)?$/i.test(s.trim());function mr(s,e,t){let i=s.trim(),r=Vo.exec(i),o=r?Number(r[1])/(r[2]?100:1):Number.NaN;return{dim:o>=0&&o<=1?Math.round((1-o)*1e4)/1e4:null,flatFrost:t&&dr(i)&&dr(e)}}var qo={"ha-control-slider":!0,"ha-slider":!0,"ha-control-switch":!0,"ha-control-circular-slider":!0,"ha-hs-color-picker":!0,"ha-map":!0,"lu-slider":!0},Wo={"":!0,text:!0,search:!0,email:!0,url:!0,tel:!0,password:!0,number:!0},zo={button:!0,a:!0,input:!0,select:!0,textarea:!0,summary:!0};function jo(s){return s.scrollTop>0||s.noDrag||s.editable||s.tag==="textarea"||s.tag==="select"?!0:s.tag==="input"?s.inputType==="range"||Wo[s.inputType]===!0:qo[s.tag]===!0||s.tag.endsWith("-lu-slider")}function ki(s,e){let t=!1,i=!1;for(let r of s){if(r.handle)return"handle";r.grab&&(t=!0),(r.noDrag||r.role==="menuitem"||zo[r.tag]===!0)&&(i=!0)}return e?t&&!i?"handle":s.some(jo)?"none":"swipe":"none"}function gr(s){return Math.max(.5,1-s/400)}var yt=class{constructor(){this.distance=0,this.via="handle",this._phase="idle",this._id=-1,this._x=0,this._y=0,this._threshold=A.handleDismiss,this._endedAt=-1/0}get active(){return this._phase!=="idle"}get dragging(){return this._phase==="drag"}begin(e,t,i,r){return r==="none"||this._phase==="drag"?"none":(this._id=e,r==="handle"?(this._engage(i,"handle",A.handleDismiss),"engaged"):(this._phase="candidate",this._x=t,this._y=i,"candidate"))}move(e,t,i){if(this._phase==="idle"||e!==this._id)return"none";if(this._phase==="candidate"){let r=t-this._x,o=i-this._y;return Math.abs(r)<A.slop&&Math.abs(o)<A.slop?"pending":o>=A.slop&&o>Math.abs(r)?(this._engage(i,"swipe",A.anywhereDismiss),"engaged"):(this._phase="idle","none")}return this.distance=Math.max(0,i-this._y),"drag"}end(e,t){if(e!==this._id)return"none";let i=this._phase==="drag";return this._phase="idle",i?((this.via==="swipe"||this.distance>=A.slop)&&(this._endedAt=t),this.distance>=this._threshold?"dismiss":"reset"):"none"}cancel(){let e=this._phase==="drag";return this._phase="idle",e}swallowsClick(e){return e-this._endedAt<=A.clickGuardMs}_engage(e,t,i){this._phase="drag",this._y=e,this._threshold=i,this.via=t,this.distance=0}};function br(s,e){let t=[];for(let i of s){if(i===e)break;i instanceof Element&&t.push({tag:i.localName,role:i.getAttribute("role")??"",inputType:i instanceof HTMLInputElement?i.type:"",scrollTop:i.scrollTop,handle:i.hasAttribute("data-sheet-handle"),grab:i.hasAttribute("data-sheet-grab"),noDrag:i.hasAttribute("data-no-sheet-drag"),editable:i instanceof HTMLElement&&i.isContentEditable})}return t}var _t=class{constructor(e,t){this._model=new yt,this._panel=null,this._onTouchStart=i=>{let r=this._panel,o=i.changedTouches[0];if(!r||!o)return;if(i.touches.length>1){this._model.cancel()&&this._springBack();return}if(!this._options.enabled())return;let n=ki(br(i.composedPath(),r),!0);this._model.begin(o.identifier,o.clientX,o.clientY,n)==="engaged"&&this._grab(r)},this._onTouchMove=i=>{let r=this._panel,o=i.changedTouches[0];if(!r||!o||!this._model.active)return;let n=this._model.move(o.identifier,o.clientX,o.clientY);n==="engaged"&&this._grab(r),!(n!=="engaged"&&n!=="drag")&&(i.cancelable&&i.preventDefault(),this._follow(r))},this._onTouchEnd=i=>{let r=i.changedTouches[0];r&&this._release(this._model.end(r.identifier,performance.now()))},this._onTouchCancel=()=>{this._model.cancel()&&this._springBack()},this._onPointerDown=i=>{let r=this._panel;if(!r||i.pointerType==="touch"||i.button!==0||!this._options.enabled())return;let o=ki(br(i.composedPath(),r),!1);this._model.begin(i.pointerId,i.clientX,i.clientY,o)==="engaged"&&(i.preventDefault(),r.setPointerCapture(i.pointerId),this._grab(r))},this._onPointerMove=i=>{let r=this._panel;!r||i.pointerType==="touch"||this._model.move(i.pointerId,i.clientX,i.clientY)==="drag"&&this._follow(r)},this._onPointerUp=i=>{if(i.pointerType==="touch")return;let r=this._panel;r?.hasPointerCapture(i.pointerId)&&r.releasePointerCapture(i.pointerId),this._release(this._model.end(i.pointerId,performance.now()))},this._onPointerCancel=i=>{i.pointerType!=="touch"&&this._model.cancel()&&this._springBack()},this._onClick=i=>{this._model.swallowsClick(performance.now())&&(i.preventDefault(),i.stopPropagation())},this._host=e,this._options=t,e.addController(this)}hostConnected(){this._sync()}hostUpdated(){this._sync()}hostDisconnected(){this.abort(),this.clear(),this._detach()}abort(){this._model.cancel()}clear(){clearTimeout(this._resetTimer);let e=this._panel?.style;e&&(e.transform="",e.opacity="",e.transition="",e.willChange="")}_sync(){let e=this._options.panel();e!==this._panel&&(this._detach(),e&&this._attach(e))}_attach(e){this._panel=e,e.addEventListener("touchstart",this._onTouchStart,{passive:!0}),e.addEventListener("touchmove",this._onTouchMove,{passive:!1}),e.addEventListener("touchend",this._onTouchEnd),e.addEventListener("touchcancel",this._onTouchCancel),e.addEventListener("pointerdown",this._onPointerDown),e.addEventListener("pointermove",this._onPointerMove),e.addEventListener("pointerup",this._onPointerUp),e.addEventListener("pointercancel",this._onPointerCancel),e.addEventListener("click",this._onClick,!0)}_detach(){let e=this._panel;e&&(e.removeEventListener("touchstart",this._onTouchStart),e.removeEventListener("touchmove",this._onTouchMove),e.removeEventListener("touchend",this._onTouchEnd),e.removeEventListener("touchcancel",this._onTouchCancel),e.removeEventListener("pointerdown",this._onPointerDown),e.removeEventListener("pointermove",this._onPointerMove),e.removeEventListener("pointerup",this._onPointerUp),e.removeEventListener("pointercancel",this._onPointerCancel),e.removeEventListener("click",this._onClick,!0),this._panel=null)}_grab(e){clearTimeout(this._resetTimer),e.style.transition="none",e.style.willChange="transform, opacity"}_follow(e){let t=this._model.distance;e.style.transform=`translate3d(0, ${t}px, 0)`,e.style.opacity=String(gr(t))}_release(e){e==="dismiss"?this._options.onDismiss():e==="reset"&&this._springBack()}_springBack(){let e=this._panel;if(e){if(Ws()){this.clear();return}e.style.transition=`transform ${A.resetMs}ms var(--lu-ease), opacity ${A.resetMs}ms var(--lu-ease)`,e.style.transform="translate3d(0, 0, 0)",e.style.opacity="1",this._resetTimer=setTimeout(()=>this.clear(),A.resetMs)}}};var _r=`(max-width: ${E.compact-.02}px)`,Go=`(min-width: ${E.wide}px), (min-width: ${E.compact}px) and (max-height: ${E.short}px)`,Ko=120,Zo=600,vr=!1,Yo='input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="slider"], [role="spinbutton"], [role="listbox"], [role="combobox"], [role="menu"], [role="radiogroup"]',Xo='button, a[href], summary, [role="button"], [role="checkbox"], [role="switch"], [role="radio"], [role="tab"]';function yr(s,e){if(s.scrollHeight<=s.clientHeight)return!1;let t=getComputedStyle(s).overflowY;return t!=="auto"&&t!=="scroll"?!1:e<0?s.scrollTop>0:s.scrollTop+s.clientHeight<s.scrollHeight-1}var G=class extends w{constructor(){super(),this._opener=null,this._scrimDown=!1,this._scrimUp=!1,this._exitToken=0,this._tracking=!1,this._inset=0,this._viewportFrame=0,this._haIntent="scrim",this._haClosedItself=!1,this._liftedAutofocus=[],this._scroller=null,this._lockedTop=0,this._themeWatch=null,this._onToast=e=>{if(this._lifecycle.phase!=="open")return;let t=this._toastHost;t&&(e.preventDefault(),e.stopPropagation(),t.show(e.detail))},this._onCancel=e=>{e.preventDefault(),this._lifecycle.close("escape")},this._onNativeClose=()=>{this._lifecycle.phase==="open"&&!this._dialog?.open&&this._lifecycle.close("api")},this._onScrimDown=e=>{this._scrimDown=e.target===e.currentTarget,this._scrimUp=!1},this._onScrimUp=e=>{this._scrimUp=e.target===e.currentTarget},this._onScrimClick=e=>{this._scrimDown&&this._scrimUp&&e.target===e.currentTarget&&this._lifecycle.close("scrim"),this._scrimDown=!1,this._scrimUp=!1},this._onWheel=e=>{if(e.ctrlKey||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;let t=e.deltaY<0?-1:1;for(let i of e.composedPath()){if(i===e.currentTarget)break;if(i instanceof HTMLElement&&yr(i,t))return}e.preventDefault()},this._onKeydown=e=>{if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey)return;let t=hr(e.key,e.shiftKey);if(!t)return;let i=e.composedPath(),r=i[0];if(r instanceof Element&&(r.matches(Yo)||e.key===" "&&r.matches(Xo)))return;for(let n of i){if(n===e.currentTarget)break;if(n instanceof HTMLElement&&yr(n,t.direction))return}e.preventDefault();let o=this.renderRoot.querySelector(".body");o&&o.scrollTo({top:pr(t,{top:o.scrollTop,height:o.clientHeight,scrollHeight:o.scrollHeight})})},this._onPageScroll=()=>{let e=this._scroller;e&&e.top!==this._lockedTop&&e.scrollTo(this._lockedTop)},this._onFooterSlot=e=>{this._hasFooter=e.target.assignedElements({flatten:!0}).length>0},this._onViewport=()=>{this._viewportFrame||(this._viewportFrame=requestAnimationFrame(()=>{this._viewportFrame=0;let e=window.visualViewport,t=this._dialog;if(!e||!t)return;let i=ur({innerHeight:window.innerHeight,height:e.height,offsetTop:e.offsetTop,scale:e.scale});if(i===this._inset)return;let r=i>this._inset;this._inset=i,t.style.setProperty("--lu-keyboard-inset",`${i}px`);let o=de();r&&Ie(o)&&o?.scrollIntoView({block:"nearest",inline:"nearest"})}))},this._noteHaIntent=e=>{e.type==="keydown"?e.key==="Escape"&&(this._haIntent="escape"):e.composedPath().some(t=>t instanceof Element&&t.getAttribute("data-dialog")==="close")&&(this._haIntent="button")},this._onHaOpened=e=>{if(e.target!==e.currentTarget)return;let t=this._liftedAutofocus.length>0||gi(),i=this._liftedAutofocus.length>0?this._liftedAutofocus:Array.from(this.querySelectorAll("[autofocus]"));this._restoreAutofocus(),xi(t,i.length>0)==="target"?i[0]?.focus({preventScroll:!0}):Ie(de())&&de()?.blur()},this._onHaClosed=e=>{e.target===e.currentTarget&&(this._lifecycle.phase==="open"?(this._haClosedItself=!0,this._lifecycle.close(this._haIntent)):this._lifecycle.phase==="closing"&&(this._exitToken+=1,this._lifecycle.exited()))},this.open=!1,this.heading="",this.subheading="",this.closeLabel="Close",this.layer="sheet",this.history=!0,this.engine="auto",this._engine="native",this._haShown=!1,this._haOpen=!1,this._hasFooter=!1,this._lifecycle=new vt({show:()=>this._present(),exit:e=>this._leave(e),closed:e=>this._finish(e),setOpen:e=>{this.open=e},wantsOpen:()=>this.open},Ys),this._swipe=new _t(this,{panel:()=>this.renderRoot.querySelector(".panel"),enabled:()=>this._engine==="native"&&this._lifecycle.phase==="open"&&matchMedia(_r).matches,onDismiss:()=>{this._lifecycle.close("swipe")}})}connectedCallback(){super.connectedCallback(),this.addEventListener("lu-toast",this._onToast),this.hasUpdated&&this.open&&this._sync()}disconnectedCallback(){super.disconnectedCallback(),this.removeEventListener("lu-toast",this._onToast),this._exitToken+=1,this._lifecycle.dispose(),this._reset()}show(){this.open=!0}close(e="api"){this._lifecycle.close(e)}updated(e){e.has("open")&&this._sync()}_sync(){if(!this.open){this._lifecycle.close("api");return}if(this._lifecycle.phase==="closed"){let e=this._pickEngine();if(e!==this._engine){this._engine=e,this.updateComplete.then(()=>this._sync());return}}this._lifecycle.open({history:this.history,layer:this.layer||"sheet"})}_pickEngine(){if(this.engine==="native")return"native";let e=customElements.get("ha-adaptive-dialog")!==void 0;return this.engine==="ha"&&!e&&!vr&&(vr=!0,console.warn(`lucent-ha: <lu-sheet engine="ha"> needs Home Assistant's <ha-adaptive-dialog>, which this page does not have. Using the native dialog.`)),e?"ha":"native"}get _dialog(){return this.renderRoot.querySelector("dialog")}_present(){this._opener=de();let e=gi(),t=Array.from(this.querySelectorAll("[autofocus]"));if(e&&this._liftAutofocus(t),this._engine==="ha"){this._haClosedItself=!1,this._haIntent="scrim",this._haShown=!0,this._haOpen=!0,this._lockPage(!0);return}let i=this._dialog;if(!i)throw new Error("lucent-ha: a sheet was opened before it was rendered.");i.removeAttribute("data-leaving"),this._swipe.clear(),this._setLook(i);try{i.showModal()}finally{this._restoreAutofocus()}this.renderRoot.querySelector(".body")?.scrollTo({top:0}),((xi(e,t.length>0)==="target"?t[0]:void 0)??i).focus({preventScroll:!0}),this._trackViewport(!0),this._watchTheme(!0),this._lockPage(!0)}_setLook(e){let t=getComputedStyle(this),i=mr(t.getPropertyValue("--lu-scrim-blur"),t.getPropertyValue("--lu-sheet-blur"),fr(navigator.userAgent));e.toggleAttribute("data-dim",i.dim!==null),i.dim===null?e.style.removeProperty("--_dim"):e.style.setProperty("--_dim",String(i.dim)),e.toggleAttribute("data-flat-frost",i.flatFrost)}_watchTheme(e){if(!e){this._themeWatch?.disconnect(),this._themeWatch=null;return}this._themeWatch||(this._themeWatch=new MutationObserver(()=>{let t=this._dialog;t?.open&&this._setLook(t)}),this._themeWatch.observe(document.documentElement,{attributes:!0,attributeFilter:["style","class"]}))}_liftAutofocus(e){this._liftedAutofocus=e;for(let t of e)t.removeAttribute("autofocus")}_restoreAutofocus(){for(let e of this._liftedAutofocus)e.setAttribute("autofocus","");this._liftedAutofocus=[]}_leave(e){this._swipe.abort(),this._lockPage(!1);for(let o of this._toastHost?.takeAll()??[])Ue(this,o);this._exitToken+=1;let t=this._exitToken,i=()=>{t===this._exitToken&&this._lifecycle.exited()};if(this._engine==="ha"){this._haOpen=!1,this._haClosedItself?queueMicrotask(i):this._exitTimer=setTimeout(i,Zo);return}this._dialog?.setAttribute("data-leaving",e==="swipe"?"swipe":"");let r=Array.from(this.renderRoot.querySelectorAll(".scrim, .panel"),o=>o.getAnimations()).flat();this._exitTimer=setTimeout(i,pt.exit+Ko),Promise.allSettled(r.map(o=>o.finished)).then(i)}_finish(e){this._reset();let t=this._opener;this._opener=null,t?.isConnected&&t.focus({preventScroll:!0}),this.emit("lu-close",{reason:e})}_reset(){clearTimeout(this._exitTimer),this._restoreAutofocus(),this._lockPage(!1),this._trackViewport(!1),this._watchTheme(!1),this._haShown=!1,this._haOpen=!1;let e=this._dialog;e&&(e.close(),e.removeAttribute("data-leaving")),this._swipe.clear()}get _toastHost(){return this.renderRoot.querySelector(".toasts")}_lockPage(e){if(e!==(this._scroller!==null)){if(e){let t=cr(this);this._scroller=t,this._lockedTop=t.top,t.target.addEventListener("scroll",this._onPageScroll,{passive:!0});return}this._scroller?.target.removeEventListener("scroll",this._onPageScroll),this._scroller=null}}_trackViewport(e){let t=window.visualViewport;if(!(!t||e===this._tracking)){if(this._tracking=e,e){t.addEventListener("resize",this._onViewport),t.addEventListener("scroll",this._onViewport),this._onViewport();return}t.removeEventListener("resize",this._onViewport),t.removeEventListener("scroll",this._onViewport),cancelAnimationFrame(this._viewportFrame),this._viewportFrame=0,this._inset=0,this._dialog?.style.removeProperty("--lu-keyboard-inset")}}_renderToasts(){return O`<${this.luTag("toast")} class="toasts"></${this.luTag("toast")}>`}_renderHa(){return O`<ha-adaptive-dialog .open=${this._haOpen} header-title=${this.heading} header-subtitle=${wi(this.subheading||void 0)}
+      @opened=${this._onHaOpened} @closed=${this._onHaClosed} @keydown=${{handleEvent:this._noteHaIntent,capture:!0}} @click=${{handleEvent:this._noteHaIntent,capture:!0}}>
+      <slot name="actions" slot="headerActionItems"></slot>
+      <slot></slot>
+      <slot name="footer" slot="footer"></slot>
+      ${this._renderToasts()}
+    </ha-adaptive-dialog>`}_renderNative(){return O`<dialog tabindex="-1" aria-modal="true" aria-labelledby=${wi(this.heading?"title":void 0)}
+      @cancel=${this._onCancel} @close=${this._onNativeClose} @wheel=${this._onWheel} @keydown=${this._onKeydown}>
+      <div class="dim" aria-hidden="true"></div>
+      <div class="scrim" @pointerdown=${this._onScrimDown} @pointerup=${this._onScrimUp} @click=${this._onScrimClick}>
+        <section class="panel${this._hasFooter?" has-footer":""}">
+          <div class="grab" data-sheet-grab>
+            <div class="handle" data-sheet-handle aria-hidden="true"></div>
+            <header class="head">
+              <div class="titles">
+                ${this.heading?O`<h2 id="title">${this.heading}</h2>`:h}
+                ${this.subheading?O`<p class="sub">${this.subheading}</p>`:h}
+              </div>
+              <div class="actions"><slot name="actions"></slot></div>
+              <button class="icon-button close" type="button" aria-label=${this.closeLabel} @click=${()=>this._lifecycle.close("button")}>${_(mt)}</button>
+            </header>
+          </div>
+          <div class="body"><slot></slot></div>
+          <footer class="footer"><slot name="footer" @slotchange=${this._onFooterSlot}></slot></footer>
+        </section>
+      </div>
+      ${this._renderToasts()}
+    </dialog>`}render(){return this._engine==="ha"?this._haShown?this._renderHa():h:this._renderNative()}};G.luName="sheet";G.luDeps=[z];G.properties={open:{type:Boolean,reflect:!0},heading:{type:String},subheading:{type:String},closeLabel:{type:String,attribute:"close-label"},layer:{type:String},history:{converter:{fromAttribute:s=>s!=="false"}},engine:{type:String},_engine:{state:!0},_haShown:{state:!0},_haOpen:{state:!0},_hasFooter:{state:!0}};G.styles=[C,Y,g`
+      :host { display: contents; }
+      h2, p { margin: 0; }
+      .toasts { --lu-bottom-bar: 0px; }
 
-  const sinceFull = num("cyclesSinceFull");
-  const lockedOut = LOCKED_STATUSES.has(String(raw).toLowerCase()) || (drawerFull && sinceFull !== null && sinceFull >= LOCKOUT_CYCLES);
-  // Without phase data nobody knows where the globe is, but the owner still needs Reset to finish.
-  const parked = phase === null ? !turning : phase === PHASE_FILTER_PARKED;
-  const view = {
-    status,
-    tone: STATUS_INFO[status].tone,
-    label: STATUS_INFO[status].label || otherLabel,
-    catInside: status === "cat_detected" || (status === "paused" && catInside),
-    clear,
-    // Nothing moves and nobody is near: the moment for anything that turns the globe or adds litter.
-    resting: RESTING.has(status) && clear,
-    canClean: RESTING.has(status) && clear && !lockedOut,
-    canResume: status === "paused" && clear && presence.length > 0,
-    canReset: (RESTING.has(status) || STOPPED.has(status)) && clear && !(status === "paused" && !presence.length) &&
-      !(status === "filter" && !parked),
-    canTurnOn: status === "off" && clear, // it starts with a cycle
-    lockedOut,
-    secondsLeft: null,
-    alerts: [],
-  };
-  if (!map.status) view.label = "Robot not found, check the card's settings";
-  else if (silent) view.label = "Not responding";
-  if (status === "filter" && phase !== null) view.label = parked ? "Ready for a new filter" : "Turning the globe for the filter";
-  if (status === "paused" && view.canResume) view.label = "Paused, goes on by itself";
-  if (status === "fault" && hasFault && faultText !== "on") view.label = faultText;
+      /* The dialog covers the whole screen and draws nothing itself; the scrim and the panel are inside. */
+      dialog { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 0; color: var(--lu-ink); background: transparent; font-family: var(--lu-font); }
+      dialog::backdrop { background: transparent; }
+      dialog:focus { outline: none; }
+      dialog[tabindex]:focus-visible { box-shadow: none !important; }
+      dialog[data-leaving] { pointer-events: none; }
 
-  if ((view.catInside || status === "loaded") && live !== null && live > 1) view.label = `${view.label}, ${live.toFixed(1)} ${unit}`;
+      /* Centred dialog (680-899 px wide, taller than 500 px). The other two placements override below. */
+      .scrim {
+        position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+        padding: var(--lu-space-6) var(--lu-space-6) calc(var(--lu-space-6) + var(--lu-keyboard-inset, 0px));
+        touch-action: none; background: var(--lu-scrim); backdrop-filter: var(--lu-scrim-blur);
+        animation: scrim-in var(--lu-motion-layer) var(--lu-ease) both;
+      }
+      .panel {
+        --_x: 0px; --_y: var(--lu-travel-layer); --_pad-bottom: 0px;
+        position: relative; display: flex; flex-direction: column; width: min(100%, 640px); max-height: min(var(--lu-sheet-max, 90dvh), 820px); overflow: hidden;
+        border: 1px solid var(--lu-edge); border-radius: var(--lu-radius-sheet); color: var(--lu-ink); background: var(--lu-sheet);
+        backdrop-filter: var(--lu-sheet-blur);
+        box-shadow: var(--lu-highlight-rest), var(--lu-shadow-rest); animation: panel-in var(--lu-motion-layer) var(--lu-ease) both;
+      }
 
-  // Countdown to the automatic cycle, counted from when the cat left.
-  const wait = num("waitTime");
-  const since = Date.parse(states[map.status]?.last_changed);
-  if (status === "waiting" && get("autoCycle") !== "off" && wait !== null && Number.isFinite(since)) {
-    const left = wait * 60 - (now - since) / 1000;
-    if (left > 0) {
-      view.secondsLeft = left;
-      view.label = `Cleaning in ${formatClock(left)}`;
-    }
-  }
+      /* The theme's dialog filters, drawn without a filter where that gives the same picture (see dialogLook in sheet-model.ts).
+         A scrim that only darkens (Home Assistant's brightness(68%)) is a black layer of its own, a sibling in front of the page and
+         behind the scrim, with the scrim's motion. A panel blur that only ever sees the scrim is the scrim's colour painted
+         under the panel's own. Both avoid a backdrop filter that the compositor redoes over the whole screen or panel in every
+         frame that changes anything inside the sheet. */
+      .dim { display: none; position: absolute; inset: 0; pointer-events: none; background: rgb(0 0 0 / var(--_dim, 0)); animation: scrim-in var(--lu-motion-layer) var(--lu-ease) both; }
+      dialog[data-dim] .dim { display: block; }
+      dialog[data-dim] .scrim { backdrop-filter: none; }
+      dialog[data-flat-frost] .panel { background: linear-gradient(var(--lu-sheet), var(--lu-sheet)), var(--lu-scrim); backdrop-filter: none; }
 
-  // Time left in a running cycle, from the globe's measured timetable.
-  if (status === "cleaning" && phase >= 2 && CYCLE_PHASES[phase]) {
-    const entered = Date.parse(states[map.cyclePhase]?.last_changed);
-    const elapsed = Number.isFinite(entered) ? Math.max(0, (now - entered) / 1000) : 0;
-    let left = Math.max(0, CYCLE_PHASES[phase].time - elapsed);
-    for (let next = phase + 1; next <= 5; next++) left += CYCLE_PHASES[next].time;
-    view.secondsLeft = left;
-    view.progress = Math.max(0.03, Math.min(1, 1 - left / CYCLE_SECONDS));
-  }
+      .grab { flex: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+      .handle { display: none; place-items: center; height: var(--lu-space-7); cursor: grab; }
+      .handle::after { content: ""; width: var(--lu-space-8); height: var(--lu-space-1); border-radius: var(--lu-radius-pill); background: var(--lu-edge-raised); }
+      .head { display: flex; align-items: flex-start; gap: var(--lu-space-2); padding: var(--lu-space-3) var(--lu-space-2) var(--lu-space-2) var(--lu-space-5); }
+      .titles { flex: 1 1 auto; min-width: 0; padding-top: calc((var(--lu-target) - var(--lu-type-title) * 1.25) / 2); }
+      h2 { font-size: var(--lu-type-title); font-weight: 600; letter-spacing: -0.012em; line-height: 1.25; overflow-wrap: anywhere; }
+      .sub { margin-top: var(--lu-space-1); color: var(--lu-ink-2); font-size: var(--lu-type-label); }
+      .actions { display: flex; flex: none; align-items: center; min-height: var(--lu-target); }
+      .close { flex: none; }
+      .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--lu-space-5) calc(var(--lu-space-5) + var(--_pad-bottom)); }
+      .has-footer .body { padding-bottom: var(--lu-space-5); }
+      .footer { flex: none; padding: var(--lu-space-3) var(--lu-space-5) calc(var(--lu-space-4) + var(--_pad-bottom)); border-top: 1px solid var(--lu-edge); }
+      .panel:not(.has-footer) .footer { display: none; }
 
-  const drawer = num("wasteDrawer");
-  const cyclesLeft = num("cyclesUntilFull");
-  const daysLeft = num("daysUntilFull");
-  // The level is the average of three piles, but the drawer counts as full as soon as the highest one is.
-  const percent = drawer === null ? null : Math.max(0, Math.min(100, drawer));
-  const top = Math.max(percent ?? 0, Math.min(100, num("highestPile") ?? 0));
-  view.drawer = { percent, full: drawerFull, note: "", top, sides: Math.max(0, (3 * (percent ?? 0) - top) / 2) };
-  if (drawerFull) view.drawer.note = percent !== null && percent < 80 ? "full, one high pile" : "empty it soon";
-  else if (cyclesLeft !== null && cyclesLeft <= 2) view.drawer.note = "nearly full";
-  else if (daysLeft !== null && daysLeft > 0) view.drawer.note = daysLeft < 1.5 ? "about a day left" : `about ${Math.round(daysLeft)} days left`;
-  else if (cyclesLeft !== null && cyclesLeft > 0) view.drawer.note = `about ${plural(cyclesLeft, "cycle")} left`;
+      /* Bottom sheet (phones): full width, rounded on top, a handle to drag. */
+      @media ${se(_r)} {
+        .scrim { align-items: flex-end; padding: 0 0 var(--lu-keyboard-inset, 0px); }
+        .panel { --_pad-bottom: var(--lu-safe-bottom, 0px); width: 100%; max-height: min(var(--lu-sheet-max, 90dvh), 100%); padding-inline: var(--lu-safe-left, 0px) var(--lu-safe-right, 0px); border-bottom-width: 0; border-radius: var(--lu-radius-sheet) var(--lu-radius-sheet) 0 0; }
+        .handle { display: grid; }
+        .head { padding-top: 0; }
+      }
 
-  const litter = num("litterLevel");
-  view.litter = {
-    percent: litter === null ? null : Math.max(0, Math.min(100, litter)),
-    low: litter !== null && litter <= 25,
-  };
+      /* Side pane (wide and short screens): full height, against the screen edge, rounded on the inner side. */
+      @media ${se(Go)} {
+        .scrim { align-items: stretch; justify-content: flex-end; padding: 0 0 var(--lu-keyboard-inset, 0px); }
+        .panel {
+          --_x: var(--lu-travel-drawer); --_y: 0px; --_pad-bottom: var(--lu-safe-bottom, 0px);
+          width: min(520px, 42vw); max-height: none; padding-top: var(--lu-safe-top, 0px); padding-inline-end: var(--lu-safe-right, 0px); border-inline-end-width: 0;
+          border-start-end-radius: 0; border-end-end-radius: 0;
+        }
+      }
 
-  const hopperState = get("hopperEnabled");
-  const hopperText = isKnown(get("hopperStatus")) ? String(get("hopperStatus")).toLowerCase().replace(/_/g, " ") : "";
-  const hopperGone = ["not connected", "disabled", "motor disconnected"].includes(hopperText);
-  // The stock integration hides its "connected" sensor by default, but its status says enough.
-  const hopperHere = isKnown(hopperState) ? hopperState !== "off" : hopperText !== "";
-  if (hopperHere && !hopperGone) {
-    const current = num("hopperCurrent");
-    const empty = on("hopperEmpty") || ["needs refill", "empty"].includes(hopperText);
-    view.hopper = {
-      empty,
-      low: !empty && ["low", "litter low"].includes(hopperText),
-      stuck: /jam|fault|ot amps/.test(hopperText),
-      running: hopperText === "running" || hopperText.includes("dispens") || (current !== null && current > 20),
-      percent: empty ? 0 : num("hopperLevel"),
-    };
-  } else {
-    view.hopper = null;
-  }
-  view.canDispense = view.resting && Boolean(view.hopper) && !view.hopper.running;
+      @keyframes scrim-in { from { opacity: 0; } }
+      @keyframes scrim-out { to { opacity: 0; } }
+      @keyframes panel-in { from { opacity: 0; transform: translate(var(--_x), var(--_y)); } }
+      @keyframes panel-out { to { opacity: 0; transform: translate(var(--_x), var(--_y)); } }
+      @keyframes panel-swipe-out { to { opacity: 0; transform: translate3d(0, 100%, 0); } }
+      dialog[data-leaving] .scrim, dialog[data-leaving] .dim { animation: scrim-out var(--lu-motion-exit) var(--lu-ease-exit) both; }
+      dialog[data-leaving] .panel { animation: panel-out var(--lu-motion-exit) var(--lu-ease-exit) both; }
+      /* A swipe carries on downward from where the finger let go. */
+      dialog[data-leaving="swipe"] .scrim, dialog[data-leaving="swipe"] .dim { animation-duration: ${se(`${A.dismissMs}ms`)}; }
+      dialog[data-leaving="swipe"] .panel { animation: panel-swipe-out ${se(`${A.dismissMs}ms`)} var(--lu-ease-exit) both; }
+      @media (prefers-reduced-motion: reduce) {
+        dialog[data-leaving="swipe"] .panel { animation: panel-out var(--lu-motion-exit) var(--lu-ease-exit) both; }
+      }
+    `];function Qo(s){let e=s,t=typeof s=="string"?s:e?.body?.message??e?.message;return typeof t=="string"&&t!==""?t:"That didn't work. Try again."}var Be=class{constructor(e){this.all=new Map,this.echoes=new Map,this.timers=new Map,this.options={explain:Qo,echoMs:12e3,refused:"That didn't take. Try again.",...e}}get(e){return this.all.get(e)}busy(e){return this.all.get(e)?.state==="busy"}pending(e){let t=this.all.get(e)?.state;return t==="busy"||t==="sent"}error(e){return this.all.get(e)?.message??""}shown(e,t){let i=this.all.get(e);return i&&i.state!=="failed"?i.value:t}async run(e,t,i,r){let o={state:"busy",value:t,message:""};this.set(e,o);try{let n=await i();return this.all.get(e)!==o||(!r||r()===t?this.clear(e):(this.set(e,{state:"sent",value:t,message:""}),this.echoes.set(e,r),this.timers.set(e,setTimeout(()=>this.fail(e,t,this.options.refused),this.options.echoMs)))),n}catch(n){this.all.get(e)===o&&this.fail(e,t,this.options.explain(n));return}}settle(){for(let[e,t]of[...this.echoes])t()===this.all.get(e)?.value&&this.clear(e)}fail(e,t,i){this.set(e,{state:"failed",value:t,message:i})}clear(e){this.stop(e),this.all.delete(e)&&this.options.changed()}dispose(){for(let e of[...this.timers.keys()])this.stop(e);this.all.clear()}set(e,t){this.stop(e),this.all.set(e,t),this.options.changed()}stop(e){clearTimeout(this.timers.get(e)),this.timers.delete(e),this.echoes.delete(e)}};function S(s){return s!=null&&s!==""&&s!=="unknown"&&s!=="unavailable"}function x(s){return S(s)&&Number.isFinite(Number(s))?Number(s):null}function D(s){let e=S(s)?Date.parse(s):NaN;return Number.isFinite(e)?e:null}var Ve={2:{from:0,to:-186,rest:2},3:{from:-186,to:-167,rest:0},4:{from:-167,to:25.5,rest:2.1},5:{from:25.5,to:0,rest:1.9}},Si=[2,3,4,5],xr=15,Ci=({from:s,to:e,rest:t})=>Math.abs(e-s)/3.54+t,kr=Si.reduce((s,e)=>s+Ci(Ve[e]),0),Jo=new Set([2,5,7,8,9,12,14,16,18]),en=new Set([3,4,6,10,15,17,19,20,21]);function $r(s){return s===null?0:Jo.has(s)?-1:en.has(s)?1:0}function Ai(s,e){let t=Ve[s??0];return t?t.from+Math.sign(t.to-t.from)*Math.min(Math.abs(t.to-t.from),e*3.54):s===6?Math.min(163,e*3.54):s===7?Math.max(0,163-e*3.54):0}function Sr(s){let e=Math.max(0,s);for(let t of Si){let i=Ci(Ve[t]);if(e<i||t===5)return[t,e];e-=i}return[5,e]}function Cr(s,e){let t=Ve[s];if(!t)return null;let i=Math.max(0,(t.to-e)*Math.sign(t.to-t.from))/3.54;return Si.filter(r=>r>s).reduce((r,o)=>r+Ci(Ve[o]),i+t.rest)}var ye=28;function tn(s,e){let t=e>0?s<0?s+186-ye:s:e<0&&s>0?ye+s-25.5:s;return Math.max(-ye,Math.min(ye,t))}var wr=1600,$i=2*Math.PI/.26,sn=40,wt=class{constructor(){this.angle=0;this.lean=0;this.speed=0;this.reading=0;this.velocity=0;this.readAt=-1/0;this.steppedAt=0;this.started=!1}read(e,t,i){this.reading=e,this.velocity=t,this.readAt=i}target(e){return this.reading+this.velocity*Math.max(0,Math.min(wr,e-this.readAt))/1e3}jump(e){this.angle=this.target(e),this.speed=this.velocity,this.lean=tn(this.angle,this.velocity),this.steppedAt=e,this.started=!0}step(e){let t=this.target(e);if(!this.started||Math.abs(t-this.angle)>sn)return this.jump(e),this.velocity!==0;let i=this.angle,r=Math.min(.25,Math.max(0,(e-this.steppedAt)/1e3));this.steppedAt=e;let o=this.angle-t,n=this.speed-this.velocity+$i*o,l=Math.exp(-$i*r);return this.angle=t+(o+n*r)*l,this.speed=this.velocity+(n-$i*(o+n*r))*l,this.velocity!==0&&e-this.readAt>=wr&&(this.reading=t,this.velocity=0),this.velocity===0&&Math.abs(this.angle-t)<.05&&Math.abs(this.speed)<.05&&(this.angle=t,this.speed=0),this.lean=Math.max(-ye,Math.min(ye,this.lean+this.angle-i)),this.velocity!==0||this.speed!==0}};var on={"powered off":"off","powering off":"off","powering on":"starting","power-up cycle":"cleaning",ready:"ready","bonnet removed":"bonnet_removed","cat detected":"cat_detected","waiting to cycle":"waiting","cycle interrupted":"paused","clean cycle in progress":"cleaning","emptying litter":"emptying","filter replacement in progress":"filter","starting calibration":"calibrating","calibration in progress":"calibrating","fault detected":"fault","on battery":"battery","wifi disabled":"offline",sleeping:"sleep",cat_detected:"cat_detected",cat_sensor_timing:"waiting",clean_cycle:"cleaning",power_up_cycle:"cleaning",empty_cycle:"emptying",changing_filter:"filter",powering_up:"starting",powering_down:"off",off:"off",bonnet_removed:"bonnet_removed",drawer_full:"drawer_full",drawer_full_lockout:"drawer_full",paused:"paused",fault:"fault",offline:"offline",rdy:"ready",csi:"paused",cd:"cat_detected",cst:"waiting",ccp:"cleaning",ccc:"ready",pwru:"starting",ec:"emptying",p:"paused",df1:"drawer_full",df2:"drawer_full",dfs:"drawer_full",br:"bonnet_removed",pwrd:"off",ot:"fault",otf:"fault",spf:"fault",pd:"fault",scf:"fault",csf:"fault",hpf:"fault",dhf:"fault",dpf:"fault",sdf:"drawer_full"},Ei={ready:!0,sleep:!0,drawer_full:!0},nn={fault:!0,paused:!0,bonnet_removed:!0,filter:!0},an={drawer_full_lockout:!0,dfs:!0,sdf:!0},Ar=3,ln=1.5,cn=2.20462,Ti=(s,e,t)=>Math.max(e,Math.min(t,s));function Er(s,{preset:e,map:t},i){let r=$=>t[$]?s[t[$]]:void 0,o=$=>r($)?.state,n=$=>x(o($)),l=$=>o($)==="on",a=$=>Math.max(0,(i-(D(r($)?.last_changed)??i))/1e3),d=$=>String(r($)?.attributes.unit_of_measurement??"lb"),c=o("status"),p=String(c??"").trim().toLowerCase(),f=S(o("fault"))?o("fault"):"",m=f!==""&&!["off","none","ok","0","false"].includes(f.toLowerCase()),v=l("drawerFull"),y=l("catDetected"),L=["catDetected","curtainDetected"].filter($=>t[$]).map(o),N=n("liveWeight"),Se=d("liveWeight"),qt=N!==null&&N*(Se==="kg"?cn:1)>=ln,Ce=L.every($=>$==="off")&&!qt,te=n("cycleSubStatus"),Ui=te===4||te!==null&&te>=100&&te<=255,ie=n("cyclePhase"),Fi=te===3||(n("globeCurrent")??0)>15,Bi=o("mainboardLink")==="off",b="offline";S(c)&&!Bi&&(b=on[p]??"other",b!=="off"&&b!=="offline"&&(l("bonnetRemoved")||o("bonnetSeated")==="off"?b="bonnet_removed":m?b="fault":Ei[b]?Ui?b="paused":ie!==null&&ie>=2&&ie<=5||Fi?b="cleaning":y?b="cat_detected":l("curtainDetected")?b="entrance":qt?b="loaded":v?b="drawer_full":l("sleeping")&&(b="sleep"):b==="waiting"&&y?b="cat_detected":b==="cleaning"&&Ui&&(b="paused")));let Ze=n("cyclesSinceFull"),Vi=an[p]===!0||v&&Ze!==null&&Ze>=Ar,Wt=Ei[b]===!0&&Ce,qi=ie===null?!Fi:ie===xr,Wi=b==="cleaning"||b==="emptying"||b==="paused"||b==="filter",[fe,zi]=ie!==null?[ie,a("cyclePhase")]:b==="cleaning"?Sr(a("status")):b==="emptying"?[6,a("status")]:[null,0],zt=Wi&&b!=="paused"&&(te===null?b!=="filter":te===3),ji=n("globePosition"),Gi=Wi?Ai(fe,zi):0,Ki=ji??Gi,Zi=ji===null&&zt&&Gi===Ai(fe,zi+.2),jt=n("waitTime"),Ae=null,Yi=null;if(b==="waiting"&&o("autoCycle")!=="off"&&jt!==null){let $=jt*60-a("status");$>0&&(Ae=$)}else b==="cleaning"&&fe!==null&&(Ae=Cr(fe,Ki),Ae!==null&&(Yi=Ti(1-Ae/kr,.02,1)));let Xi=n("wasteDrawer"),Ee=Xi===null?null:Ti(Xi,0,100),Qi=Math.max(Ee??0,Math.min(100,n("highestPile")??0)),Ye=n("litterLevel"),Gt=o("hopperEnabled"),Z=S(o("hopperStatus"))?o("hopperStatus").toLowerCase().replace(/_/g," "):"",Kt=(S(Gt)?Gt!=="off":Z!=="")&&!["not connected","disabled","motor disconnected"].includes(Z),Zt=l("hopperEmpty")||["needs refill","empty"].includes(Z),Ji=Z==="running"||Z.includes("dispens")||(n("hopperCurrent")??0)>20,Yt=D(o("lastVisit")),es=o("lastCycleResult"),Xt=S(es)&&es!=="Stopped early"?D(o("lastCycle")):null,Qt=n("catWeight"),ao=S(o("needsCleaning"))?l("needsCleaning"):Yt!==null&&Xt!==null?Yt>Xt:null;return{found:!!t.status,preset:e,status:b,words:b==="other"?String(c).replace(/_/g," ").replace(/^./,$=>$.toUpperCase()):"",silent:Bi,fault:m&&f!=="on"?f:"",catInside:b==="cat_detected"||b==="paused"&&y,onScale:N!==null&&N>1&&(y||qt)?{value:N,unit:Se}:null,clear:Ce,resting:Wt,canClean:Wt&&!Vi&&!!t.cleanCycle,canResume:b==="paused"&&Ce&&L.length>0&&!!t.cleanCycle,canReset:(Ei[b]||nn[b])===!0&&Ce&&!(b==="paused"&&!L.length)&&!(b==="filter"&&!qi)&&!!t.reset,canTurnOn:b==="off"&&Ce&&!!t.power,canDispense:Wt&&Kt&&!Ji,used:ao,overdue:l("cleaningOverdue"),automatic:o("autoCycle")!=="off",wakesAt:b==="sleep"&&S(o("sleepEnd"))&&o("sleepStart")!==o("sleepEnd")?o("sleepEnd").slice(0,5):"",waitMinutes:jt,secondsLeft:Ae,progress:Yi,globe:{phase:fe,angle:Ki,velocity:zt&&!Zi?$r(fe)*3.54:0,moving:zt&&!Zi},parked:b==="filter"&&qi,drawer:{percent:Ee,top:Qi,sides:Math.max(0,(3*(Ee??0)-Qi)/2),full:v,tone:v||(Ee??0)>=85?"bad":(Ee??0)>=65?"warn":"ok",stopped:Vi,beforeStop:v&&Ze!==null?Math.max(0,Ar-Ze):null,cyclesLeft:n("cyclesUntilFull"),daysLeft:n("daysUntilFull"),cycles:n("drawerCycles")},litter:{percent:Ye===null?null:Ti(Ye,0,100),low:Ye!==null&&Ye<=25},hopper:Kt?{empty:Zt,low:!Zt&&["low","litter low"].includes(Z),stuck:/jam|fault|ot amps/.test(Z),running:Ji,percent:Zt?0:n("hopperLevel")}:null,hopperMissing:!Kt&&["not connected","motor disconnected"].includes(Z)&&Gt!=="off",visit:{at:Yt,weight:Qt!==null&&Qt>1?Qt:null,unit:d("catWeight"),seconds:n("visitDuration")},cleanedAt:Xt,dirtyLasers:l("laserDirty"),usbOverloaded:l("usbFault"),locked:l("buttonLock")}}var dn={status:[["sensor","status"]],litterLevel:[["sensor","litter_level"]],wasteDrawer:[["sensor","waste_drawer_level"]],catWeight:[["sensor","last_cat_weight"],["sensor","pet_weight"]],totalCycles:[["sensor","clean_cycles"],["sensor","clean_cycle_count"]],lastVisit:[["sensor","last_cat_visit"]],visitDuration:[["sensor","last_visit_duration"]],cleanCycle:[["button","clean_cycle"],["button","start_clean_cycle"]],reset:[["button","reset"],["button","panel_reset"]],refresh:[["button","refresh_telemetry"],["button","refresh"]],emptyCycle:[["button","empty_cycle_danger"],["button","empty_cycle"],["button","start_empty_cycle"]],catDetected:[["binary_sensor","cat_detected"]],drawerFull:[["binary_sensor","waste_drawer_full"],["binary_sensor","drawer_full"],["binary_sensor","drawer_full_lockout"]],bonnetRemoved:[["binary_sensor","bonnet_removed"]],fault:[["binary_sensor","globe_motor_fault"]],sleeping:[["binary_sensor","sleep_mode"],["binary_sensor","panel_sleep_mode"]],laserDirty:[["binary_sensor","laser_dirty"]],hopperEnabled:[["switch","litter_hopper"],["binary_sensor","hopper_connected"],["binary_sensor","hopper"]],hopperEmpty:[["binary_sensor","hopper_empty"],["binary_sensor","hopper_out_of_litter"]],hopperStatus:[["sensor","hopper_status"]],hopperLevel:[["sensor","hopper_level"]],nightLightMode:[["select","night_light_mode"],["select","night_light"]],nightLightBrightness:[["number","night_light_brightness"]],panelBright:[["number","panel_brightness_bright_room"],["number","panel_brightness"]],panelDark:[["number","panel_brightness_dark_room"]],waitTime:[["number","clean_cycle_wait_time"],["number","clean_cycle_wait"]],buttonLock:[["switch","control_lock"],["switch","keypad_lockout"]],sleepSchedule:[["switch","sleep_mode"],["switch","weekday_sleep_schedule"],["switch","weekday_sleep"]],sleepStart:[["time","panel_sleep_time"]],sleepEnd:[["time","panel_wake_time"]],usbPower:[["switch","usb_port_power"]],wifiSignal:[["sensor","wi_fi_signal"],["sensor","wifi_signal"]]},un={status:[["sensor","status"],["sensor","robot_status"]],litterLevel:[["sensor","litter_level"]],wasteDrawer:[["sensor","waste_drawer_level"],["sensor","waste_drawer"]],catWeight:[["sensor","last_visit_weight"],["sensor","last_cat_weight"],["sensor","cat_weight"]],totalCycles:[["sensor","clean_cycles"],["sensor","clean_cycle_count"]],lastVisit:[["sensor","last_visit"],["sensor","last_cat_visit"]],visitDuration:[["sensor","last_visit_duration"]],cleanCycle:[["button","manual_cycle"],["button","clean_cycle"],["button","cycle"]],reset:[["button","reset"]],power:[["switch","power"]],emptyCycle:[["button","empty_litter"],["button","empty_cycle"]],replaceFilter:[["button","replace_filter"]],catDetected:[["binary_sensor","weight_detected"],["binary_sensor","cat_detected"]],curtainDetected:[["binary_sensor","curtain_detected"]],drawerFull:[["binary_sensor","waste_drawer_full"],["binary_sensor","drawer_full"]],bonnetRemoved:[["binary_sensor","bonnet_removed"]],bonnetSeated:[["binary_sensor","bonnet"]],fault:[["sensor","fault"],["binary_sensor","fault"]],sleeping:[["binary_sensor","sleeping"],["binary_sensor","sleep_mode"]],laserDirty:[["binary_sensor","laser_dirty"]],hopperEnabled:[["switch","hopper"],["switch","litter_hopper"]],hopperEmpty:[["binary_sensor","hopper_empty"]],hopperStatus:[["sensor","hopper_status"]],hopperLevel:[["sensor","hopper_level"]],nightLightMode:[["select","night_light_mode"]],nightLightBrightness:[["number","night_light_brightness"],["select","night_light_brightness"]],panelBright:[["number","panel_brightness_bright_room"],["select","panel_brightness"],["number","panel_brightness"]],panelDark:[["number","panel_brightness_dark_room"]],panelDimsBelow:[["number","panel_dims_below"]],panelBrightensAbove:[["number","panel_brightens_above"]],waitTime:[["number","clean_cycle_delay"],["select","clean_cycle_delay"]],buttonLock:[["switch","control_panel_lockout"],["switch","panel_lockout"]],sleepSchedule:[["switch","sleep_schedule"]],sleepStart:[["time","sleep_start"]],sleepEnd:[["time","sleep_end"]],autoCycle:[["switch","auto_cycle"]],smartDetection:[["switch","smart_cat_detection"]],odorControl:[["switch","odor_control"]],needsCleaning:[["binary_sensor","needs_cleaning"]],cleaningOverdue:[["binary_sensor","cleaning_overdue"]],mainboardLink:[["binary_sensor","mainboard_link"]],daysUntilFull:[["sensor","days_until_drawer_full"]],cyclesUntilFull:[["sensor","drawer_cycles_until_full"]],cyclesSinceFull:[["sensor","cycles_since_drawer_full"]],drawerCycles:[["sensor","waste_drawer_cycles"]],highestPile:[["sensor","drawer_highest_pile"]],globePosition:[["sensor","globe_position"]],cyclePhase:[["sensor","cycle_phase"]],cycleSubStatus:[["sensor","cycle_sub_status"]],globeCurrent:[["sensor","globe_motor_current"]],hopperCurrent:[["sensor","hopper_motor_current"]],liveWeight:[["sensor","live_scale_weight"]],lastCycle:[["sensor","last_cycle"]],lastCycleResult:[["sensor","last_cycle_result"]],lastCycleDuration:[["sensor","last_cycle_duration"]],lastCyclePeak:[["sensor","last_cycle_peak_current"]],supplyVoltage:[["sensor","supply_voltage"]],scaleReady:[["binary_sensor","scale_ready"]],usbPower:[["switch","usb_port_power"]],usbFault:[["binary_sensor","usb_port_fault"]],tareScale:[["button","tare_scale"]],dispenseLitter:[["button","dispense_litter"],["button","dispense_litter_3s"]],dispenseTime:[["number","dispense_time"]],wifiSignal:[["sensor","wi_fi_signal"],["sensor","wifi_signal"]],lastRestart:[["sensor","last_restart"]],mainboard:[["sensor","mainboard_mcu_info"]],restartModule:[["button","restart_esp32"]],firmwareUpdate:[["update","firmware"]]},hn={status:[["sensor","status_code"]],litterLevel:[["sensor","litter_level"]],wasteDrawer:[["sensor","waste_drawer"]],catWeight:[["sensor","pet_weight"]],totalCycles:[["sensor","total_cycles"]],cleanCycle:[["vacuum","litter_box"]],reset:[["button","reset"]],laserDirty:[["binary_sensor","laser_dirty"]],hopperEnabled:[["binary_sensor","hopper_connected"]],hopperStatus:[["sensor","hopper_status"]],nightLightMode:[["select","globe_light"]],nightLightBrightness:[["select","globe_brightness"]],panelBright:[["select","panel_brightness"]],waitTime:[["select","clean_cycle_wait_time_minutes"]],buttonLock:[["switch","panel_lockout"]],sleepSchedule:[["switch","sleep_mode"]]},xt={whiskerless:dn,esphome:un,litterrobot:hn},kt=Object.keys(xt),pn=[...new Set(kt.flatMap(s=>Object.keys(xt[s])))],Tr={poobots:"whiskerless",whiskerless:"whiskerless",esphome:"esphome",litterrobot:"litterrobot"},fn=["factory_reset","tracker_reset","restart_safe_mode","wifi_status"],mn=new Set([...fn,...kt.flatMap(s=>Object.values(xt[s]).flatMap(e=>e.map(([,t])=>t)))]);function Mr(s){return s.trim().toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_+|_+$/g,"")}function Mi(s){let e=s.slice(s.indexOf(".")+1);for(;;){if(mn.has(e))return e;let t=e.indexOf("_");if(t<0)return"";e=e.slice(t+1)}}function gn(s,e){let t=s.entities??{},i=kt.find(c=>c===e.preset),r=c=>Object.keys(t).filter(p=>t[p]?.device_id===c),o=c=>{let p=c.map(m=>Tr[t[m]?.platform??""]).find(Boolean),f=c.some(m=>m.endsWith("_status_code"))?"litterrobot":c.some(m=>m.endsWith("_manual_cycle"))||!c.length?"esphome":"whiskerless";return{preset:i??p??f,ids:c}},n=c=>{let p=[...new Set([...Object.keys(t),...Object.keys(s.states)])].filter(v=>{let y=Mi(v);return y&&v.slice(v.indexOf(".")+1)===`${c}_${y}`}),f=new Map;for(let v of p){let y=t[v]?.device_id;y&&f.set(y,(f.get(y)??0)+1)}let[m]=[...f].sort((v,y)=>y[1]-v[1])[0]??[];return m?[...r(m),...p.filter(v=>!t[v]?.device_id)]:p};if(e.device_id)return o(r(e.device_id));if(e.prefix)return o(n(Mr(e.prefix)));let l=e.name?n(Mr(e.name)):[];if(l.length)return o(l);let a=new Set;for(let[c,p]of Object.entries(t)){let f=Tr[p?.platform??""];!f||!p?.device_id||i&&f!==i||["waste_drawer_level","waste_drawer"].includes(Mi(c))&&a.add(p.device_id)}let[d]=a;return!d||a.size>1&&e.name?o([]):o(r(d))}function Li(s,e){let{preset:t,ids:i}=gn(s,e),r=new Map;for(let n of i){let l=Mi(n);if(!l)continue;let a=`${n.slice(0,n.indexOf("."))}.${l}`,d=r.get(a);(!d||n.length<d.length)&&r.set(a,n)}let o={};for(let n of pn){let a=e.entities?.[n]??[t,...kt.filter(d=>d!==t)].flatMap(d=>(xt[d][n]??[]).map(([c,p])=>r.get(`${c}.${p}`))).find(Boolean);a&&(o[n]=a)}return{preset:t,map:o}}var Lr=2.20462,bn=7*864e5,Rr=["lastVisit","catWeight","visitDuration","lastCycle","lastCycleResult"];async function Ri(s,e,t){let i=await s.callWS({type:"history/history_during_period",start_time:new Date(t).toISOString(),entity_ids:e,minimal_response:!0,no_attributes:!0,significant_changes_only:!1});return Object.fromEntries(e.map(r=>[r,(i[r]??[]).map(({s:o,lc:n,lu:l})=>({value:o,at:(n??l)*1e3}))]))}function Pr(s,e,t){let i=c=>e[c]&&s[e[c]]||[],r=(c,p)=>i(c).findLast(f=>f.at<=p+500)?.value,o=e.catWeight&&t[e.catWeight]?.attributes.unit_of_measurement==="kg"?Lr:1,n=new Map;for(let{value:c,at:p}of i("lastVisit")){let f=D(c);if(f===null||n.has(f))continue;let m=x(r("catWeight",p));n.set(f,{at:f,weight:m!==null&&m>1?m*o:null,seconds:x(r("visitDuration",p))})}let l=new Map;for(let{value:c,at:p}of i("lastCycle")){let f=D(c);f!==null&&!l.has(f)&&l.set(f,{at:f,completed:r("lastCycleResult",p)!=="Stopped early"})}let a=Date.now()-bn,d=c=>[...c].filter(p=>p.at>=a).sort((p,f)=>p.at-f.at);return{visits:d(n.values()),cleans:d(l.values())}}var vn=1.2,yn=.15;function Or(s,e,t){if(s===null)return-1;let i=e.map((n,l)=>{let a=n.weight?t[n.weight]:void 0,d=x(a?.state);return{index:l,off:d===null?1/0:Math.abs(s-d*(a?.attributes.unit_of_measurement==="kg"?Lr:1))}}).sort((n,l)=>n.off-l.off),[r,o]=i;return!r||r.off>vn||o&&o.off-r.off<yn?-1:r.index}function Dr(s,e){return e.find(t=>t.completed&&t.at>s.at)}var _n=864e5,Hr=7*_n,wn=6e3,xn=4e3,Ir=["#3fa7a0","#9a5b9e","#d08a3c","#4b7fc4","#b8566b"],$t=class{constructor(e){this.config={};this.hass=null;this.found={preset:"esphome",map:{}};this.robot=null;this.now=Date.now();this.diary=null;this.page=null;this.ops=new Be({changed:()=>this.changed(),echoMs:8e3,refused:"The robot did not react. Try again."});this.listeners=new Set;this.active=!1;this.clock=0;this.reading=0;this.diaryFor="";this.hopperRanAt=0;this.toaster=e}subscribe(e){return this.listeners.add(e),()=>this.listeners.delete(e)}changed(){for(let e of this.listeners)e()}setConfig(e){this.config={...e},this.hass&&(this.found=Li(this.hass,this.config),this.diary=null,this.diaryFor="",this.look())}setHass(e){let t=this.hass;if(this.hass=e,!t||t.entities!==e.entities||!this.found.map.status)this.found=Li(e,this.config);else{let i=[...Object.values(this.found.map),...this.cats.flatMap(r=>[r.weight,r.picture])];if(t.themes===e.themes&&t.locale===e.locale&&i.every(r=>!r||t.states[r]===e.states[r]))return}this.look()}setActive(e){this.active!==e&&(this.active=e,e&&this.hass?this.look():clearTimeout(this.clock))}dispose(){this.active=!1,clearTimeout(this.clock),clearTimeout(this.reading),this.ops.dispose()}get visible(){return this.active}look(){if(this.now=Date.now(),this.robot=Er(this.hass.states,this.found,this.now),this.robot.hopper?.running&&(this.hopperRanAt=this.now),this.ops.settle(),this.changed(),!this.active)return;clearTimeout(this.clock),this.clock=window.setTimeout(()=>this.look(),this.robot.secondsLeft===null?3e4:1e3);let e=`${this.state("lastVisit")?.state} ${this.state("lastCycle")?.state}`;this.found.map.lastVisit&&e!==this.diaryFor&&(clearTimeout(this.reading),this.reading=window.setTimeout(()=>void this.readDiary(),this.diaryFor?wn:0),this.diaryFor=e)}async readDiary(){let{map:e}=this.found,t=Rr.map(i=>e[i]).filter(i=>i!==void 0);try{this.diary=Pr(await Ri(this.hass,t,Date.now()-Hr),e,this.hass.states)}catch(i){console.warn("Poobot: no history",i),this.diary??={visits:[],cleans:[]}}this.changed()}async trend(e){let t=this.found.map[e];if(!t||!this.hass)return[];let{[t]:i=[]}=await Ri(this.hass,[t],Date.now()-Hr);return i.map(({value:r,at:o})=>({value:x(r),at:o})).filter(r=>r.value!==null)}state(e){let t=this.found.map[e];return t?this.hass?.states[t]:void 0}get name(){let e=this.hass?.devices?.[this.deviceId];return this.config.name||e?.name_by_user||e?.name||"Litter-Robot"}get deviceId(){return this.config.device_id||this.found.map.status&&this.hass?.entities?.[this.found.map.status]?.device_id||""}get cats(){return(this.config.cats??[]).filter(e=>e.name).map((e,t)=>({...e,color:e.color??Ir[t%Ir.length]}))}picture(e){return e.picture?/^(https?:|\/)/.test(e.picture)?e.picture:String(this.hass?.states[e.picture]?.attributes.entity_picture??""):""}catOf(e){return this.cats[Or(e.weight,this.cats,this.hass.states)]}get lastGuest(){let e=this.diary?.visits.at(-1);return e&&e.at===this.robot?.visit.at&&this.catOf(e)?.name||""}get uncleaned(){if(!this.robot?.used)return 0;let e=this.diary?.cleans.findLast(t=>t.completed)?.at??this.robot.cleanedAt??1/0;return Math.max(1,Math.min(4,this.diary?.visits.filter(t=>t.at>e).length??1))}get update(){let e=this.state("firmwareUpdate");return e?.attributes.in_progress?"running":e?.state==="on"?"ready":"none"}open(e){let t=this.config.settings_hash;if(t&&e!=="drawer"&&e!=="litter"&&e!=="visits"){history.pushState(null,"",t),window.dispatchEvent(new Event("location-changed"));return}this.page=e,this.changed()}close(){this.page=null;for(let e of["drawer","dispense","tareScale","emptyCycle","replaceFilter","restartModule","report"])this.ops.error(e)&&this.ops.clear(e);this.changed()}async send(e){let t=this.found.map[e],i=t.slice(0,t.indexOf("."));i==="vacuum"?await this.hass.callService("vacuum","start",{entity_id:t}):i==="switch"?await this.hass.callService("switch","turn_on",{entity_id:t}):await this.hass.callService("button","press",{entity_id:t})}press(e){let t=()=>this.robot.status;if(e==="drawer")this.open("drawer");else if(e==="clean")this.ops.run("clean",!0,()=>this.send("cleanCycle"),()=>["cleaning","waiting"].includes(t())||this.robot.globe.moving);else if(e==="power")this.ops.run("power",!0,()=>this.send("power"),()=>t()!=="off");else{let i=t();this.ops.run("reset",!0,()=>this.send("reset"),()=>t()!==i)}}async emptied(){if(await this.ops.run("drawer",!0,()=>this.send("reset"),()=>!this.robot.drawer.full&&!this.robot.drawer.beforeStop),this.found.preset!=="esphome"){this.toaster("The robot has been told");return}let e=Date.now()+15e3;for(;this.ops.pending("drawer")&&Date.now()<e;)await new Promise(t=>setTimeout(t,250));this.ops.error("drawer")||(await new Promise(t=>setTimeout(t,xn)),this.robot?.canReset&&await this.send("reset").catch(t=>console.warn("Poobot: the scale was not zeroed",t)),this.toaster(this.robot?.used?"Drawer emptied. The robot cleans up in a few minutes":"Drawer emptied"),this.page==="drawer"&&this.close())}addLitter(){let e=Date.now();this.ops.run("dispense",!0,()=>this.send("dispenseLitter"),()=>this.hopperRanAt>=e)}async job(e){let t={emptyCycle:()=>this.robot.status==="emptying",replaceFilter:()=>this.robot.status==="filter"};await this.ops.run(e,!0,()=>this.send(e),t[e]),!this.ops.error(e)&&(e==="tareScale"?this.toaster("The scale is set to zero"):e==="restartModule"?this.toaster("The Wi-Fi module restarts, about 15 seconds"):e!=="refresh"&&this.close())}setSwitch(e,t){this.ops.run(e,t?"on":"off",()=>this.hass.callService("switch",t?"turn_on":"turn_off",{entity_id:this.found.map[e]}),()=>this.state(e)?.state)}setChoice(e,t){this.ops.run(e,t,()=>this.hass.callService("select","select_option",{entity_id:this.found.map[e],option:t}),()=>this.state(e)?.state)}setNumber(e,t){this.ops.run(e,t,()=>this.hass.callService("number","set_value",{entity_id:this.found.map[e],value:t}),()=>x(this.state(e)?.state))}setTime(e,t){this.ops.run(e,t,()=>this.hass.callService("time","set_value",{entity_id:this.found.map[e],time:`${t}:00`}),()=>this.state(e)?.state.slice(0,5))}installUpdate(){this.ops.run("firmwareUpdate",!0,()=>this.hass.callService("update","install",{entity_id:this.found.map.firmwareUpdate}))}get canReport(){return this.hass?.config?.components?.includes("poobots")===!0}async report(){await this.ops.run("report",!0,async()=>{let{markdown:e}=await this.hass.callWS({type:"poobots/support_report",...this.deviceId?{device_id:this.deviceId}:{}});await kn(e)}),this.ops.error("report")||this.toaster("Report copied")}known(e){return S(this.state(e)?.state)}};async function kn(s){if(navigator.clipboard&&window.isSecureContext)return navigator.clipboard.writeText(s);let e=document.createElement("textarea");e.value=s,e.style.cssText="position:fixed;opacity:0",(document.querySelector("home-assistant")?.shadowRoot??document.body).append(e),e.select();let i=document.execCommand("copy");if(e.remove(),!i)throw new Error("This browser does not allow copying here.")}var St=class extends k{constructor(){super(...arguments);this.controller=new $t(t=>Ue(this.renderRoot.querySelector("poobot-hub")??this,{message:t,kind:"success"}));this.seen=null}static{this.styles=g`
+    :host { display: block; }
+    ha-card { display: block; overflow: hidden; }
+    poobot-lu-root { display: block; container-type: inline-size; }
+  `}static getStubConfig(){return{}}static getConfigElement(){return document.createElement("poobot-card-editor")}setConfig(t){this.controller.setConfig(t)}set hass(t){this.controller.setHass(t)}getCardSize(){return 10}getGridOptions(){return{columns:12,min_columns:6,rows:"auto"}}connectedCallback(){super.connectedCallback(),this.seen=new IntersectionObserver(t=>this.controller.setActive(t.at(-1)?.isIntersecting===!0)),this.seen.observe(this)}disconnectedCallback(){super.disconnectedCallback(),this.seen?.disconnect(),this.controller.dispose()}render(){return u`<ha-card><poobot-lu-root mode="card"><poobot-hub .c=${this.controller}></poobot-hub></poobot-lu-root></ha-card>`}};function he(s,{locale:e,language:t}){let i=e?.time_format,r=i==="12"?!0:i==="24"?!1:void 0;return new Intl.DateTimeFormat(i==="system"?void 0:e?.language??t,{hour:"numeric",minute:"2-digit",...r===void 0?{}:{hour12:r}}).format(s)}function $n(s,e){let[t=0,i=0]=s.split(":").map(Number);return he(new Date(2e3,0,1,t,i),e)}function Nr(s){let e=Math.max(0,Math.round(s));return`${Math.floor(e/60)}:${String(e%60).padStart(2,"0")}`}function ue(s){let e=Math.max(0,Math.round(s));if(e<60)return`${e} s`;let t=Math.floor(e/60);if(t<60)return e%60?`${t} min ${e%60} s`:`${t} min`;let i=Math.floor(t/60);return i<48?t%60&&i<10?`${i} h ${t%60} min`:`${i} h`:`${Math.floor(i/24)} days`}function Ct(s,e){let t=Math.floor((e-s)/6e4);if(t<1)return"just now";if(t<60)return`${t} min ago`;let i=Math.floor(t/60);return i<24?`${i} h ago`:i<48?"yesterday":`${Math.floor(i/24)} days ago`}function _e(s,e){return`${s} ${e}${s===1?"":"s"}`}var Sn={2:"Sifting the litter",3:"Dropping the waste",4:"Turning back",5:"Levelling the litter"};function Pi(s,e,t,i=""){let r=s.visit.at===null?s.visit.weight===null?"":`Last visitor ${s.visit.weight.toFixed(1)} ${s.visit.unit}`:`Last visit ${Ct(s.visit.at,e)}${i?`, ${i}`:s.visit.weight===null?"":`, ${s.visit.weight.toFixed(1)} ${s.visit.unit}`}`,o=s.onScale?`${s.onScale.value.toFixed(1)} ${s.onScale.unit}`:"";if(!s.found)return{headline:"No robot found",detail:"Check which robot this card is set to"};if(s.silent)return{headline:"Not responding",detail:"The robot does not answer its Wi-Fi module. Switch it off and on again"};if(s.overdue&&["cat_detected","entrance","loaded","waiting","paused"].includes(s.status))return{headline:"Waiting for too long",detail:"Check that nothing blocks the entrance"};switch(s.status){case"ready":return s.overdue?{headline:"A visit was not cleaned",detail:"Look inside, then clean now"}:s.used?{headline:"Used, not cleaned yet",detail:s.automatic?"Cleans by itself in a few minutes":"Automatic cleaning is off"}:{headline:s.used===!1?"Clean and ready":"Ready",detail:r};case"sleep":return s.overdue?{headline:"A visit was not cleaned",detail:"Look inside, then clean now"}:{headline:s.wakesAt?`Sleeping until ${$n(s.wakesAt,t)}`:"Sleeping",detail:s.used?"Cleans up when it wakes":r};case"drawer_full":return s.drawer.stopped?{headline:"Stopped, the drawer is full",detail:"Empty it, then it goes on by itself"}:{headline:"The drawer is full",detail:s.drawer.beforeStop?`Cleans ${s.drawer.beforeStop===1?"once":`${s.drawer.beforeStop} times`} more, then it stops`:"Empty it soon"};case"cat_detected":return{headline:o?`Cat inside, ${o}`:"Cat inside",detail:s.automatic&&s.waitMinutes?`Cleans ${s.waitMinutes} min after the visit`:""};case"entrance":return{headline:"Something at the entrance",detail:"The robot waits until it is gone"};case"loaded":return{headline:"Something on the scale",detail:o};case"waiting":return{headline:s.secondsLeft===null?"Waiting to clean":`Cleaning in ${Nr(s.secondsLeft)}`,detail:"Gives the litter time to clump"};case"cleaning":return{headline:s.secondsLeft===null?"Cleaning":`Cleaning, ${Nr(s.secondsLeft)} left`,detail:s.hopper?.running?"Adding litter":Sn[s.globe.phase??0]??""};case"paused":return s.catInside?{headline:o?`Paused, cat inside, ${o}`:"Paused, cat inside",detail:"Goes on when the cat has left"}:s.canResume?{headline:"Paused",detail:"Goes on by itself in a moment"}:{headline:"Paused",detail:"Something is in the way"};case"emptying":return{headline:"Emptying the globe",detail:"All litter goes into the drawer"};case"filter":return s.parked?{headline:"Ready for a new filter",detail:"Swap it, then press Done"}:{headline:"Turning the globe",detail:"So you can reach the filter"};case"fault":return{headline:s.fault||"Needs attention",detail:"Check the robot, then press Reset"};case"bonnet_removed":return{headline:"The bonnet is off",detail:"Put it back until it clicks, then press Reset"};case"battery":return{headline:"Running on battery",detail:"Check the power cable"};case"off":return{headline:"Switched off",detail:"Nothing is cleaned until you turn it on"};case"starting":return{headline:"Starting up",detail:""};case"calibrating":return{headline:"Calibrating",detail:""};case"offline":return{headline:"Offline",detail:"Check its power and the Wi-Fi"};case"other":return{headline:s.words,detail:""}}}function Br(s){let e={press:"clean",label:"Clean now",icon:"mdi:rotate-left",enabled:s.canClean,bright:s.canClean&&(s.overdue||s.used===!0&&!s.automatic)},t={press:"reset",label:"Reset",icon:"mdi:restart",enabled:s.canReset,bright:!0};switch(s.status){case"off":return[{press:"power",label:"Turn on",icon:"mdi:power",enabled:s.canTurnOn,bright:!0}];case"fault":case"bonnet_removed":return[t];case"filter":return s.parked?[{...t,label:"Done",icon:"mdi:check"}]:[];case"paused":return[{...e,label:"Carry on",icon:"mdi:play",enabled:s.canResume,bright:s.canResume},{...t,bright:!1}];case"drawer_full":{let i={press:"drawer",label:"Empty the drawer",icon:"mdi:delete-empty-outline",enabled:!0,bright:!0};return s.drawer.stopped?[i]:[i,{...e,bright:!1}]}case"waiting":case"cleaning":case"emptying":return[];default:return[e]}}function Vr(s,e){let t=[],i=(r,o,n,l)=>void t.push({text:r,tone:o,page:n,icon:l});return s.hopperMissing?i("Hopper not connected","warn","litter","mdi:cup-off-outline"):s.hopper&&s.hopper.percent===null&&s.hopper.low&&i("Hopper is running low","warn","litter","mdi:cup-outline"),s.dirtyLasers&&i("Wipe the lasers at the entrance","warn","robot","mdi:creation-outline"),s.usbOverloaded&&i("USB port overloaded","warn","robot","mdi:usb-port"),s.automatic||i("Automatic cleaning is off","warn","cleaning","mdi:timer-off-outline"),e==="running"?i("Updating the firmware","quiet","robot","mdi:download-outline"):e==="ready"&&i("Firmware update ready","quiet","robot","mdi:download-outline"),s.locked&&i("Buttons on the robot are locked","quiet","cleaning","mdi:lock-outline"),t}function At(s){let{drawer:e,litter:t,hopper:i}=s,r=e.full?e.percent!==null&&e.percent<80?"full, one high pile":"full":e.cyclesLeft!==null&&e.cyclesLeft<=2?"nearly full":e.daysLeft!==null&&e.daysLeft>0?e.daysLeft<1.5?"about a day left":`about ${Math.round(e.daysLeft)} days left`:e.cyclesLeft!==null&&e.cyclesLeft>0?`about ${_e(e.cyclesLeft,"cycle")} left`:"",o=[{page:"drawer",label:"Drawer",percent:e.percent,mark:e.percent!==null&&e.top-e.percent>=5?e.top:null,note:r,tone:e.tone},{page:"litter",label:"Litter",percent:t.percent,mark:null,note:t.low?"low":"",tone:t.low?"warn":"ok"}];if(i&&(i.percent!==null||i.running||i.empty||i.stuck)){let n=i.stuck?"jammed":i.running?"adding litter":i.empty?"needs litter":i.low?"running low":"";o.push({page:"litter",label:"Hopper",percent:i.percent,mark:null,note:n,tone:i.stuck?"bad":i.empty||i.low?"warn":"ok"})}return o}var Ur={ready:{color:"blue",blink:!1},drawer_full:{color:"blue",blink:!0},cat_detected:{color:"red",blink:!1},entrance:{color:"red",blink:!1},loaded:{color:"red",blink:!1},waiting:{color:"red",blink:!1},cleaning:{color:"green",blink:!1},calibrating:{color:"green",blink:!1},emptying:{color:"yellow",blink:!1},filter:{color:"yellow",blink:!1},paused:{color:"yellow",blink:!1},fault:{color:"red",blink:!0},bonnet_removed:{color:"red",blink:!0},sleep:{color:"purple",blink:!1},starting:{color:"blue",blink:!1},battery:{color:"blue",blink:!0},other:{color:"blue",blink:!1},off:{color:"off",blink:!1},offline:{color:"off",blink:!1}},qr=s=>s.silent?Ur.offline:Ur[s.status],Fr=600;function Wr(s,{map:e},t,i){let r=m=>e[m]?s[e[m]]?.state:void 0,o=[],n=(m,v,y,L=!1)=>void o.push({role:m,label:v,value:y,warn:L});["fault","bonnet_removed","battery","offline"].includes(t.status)&&n("status","Robot",Pi(t,i,{}).headline,!0);let l=r("lastCycleResult");if(S(l)){let m=x(r("lastCycleDuration")),v=D(r("lastCycle")),y=l==="Stopped early";n("lastCycleResult","Last clean cycle",`${l}${m!==null&&!y?` in ${ue(m)}`:""}${v===null?"":`, ${Ct(v,i)}`}`,y)}let a=x(r("lastCyclePeak"));a!==null&&a>0&&n("lastCyclePeak","Globe motor",`${a>Fr?"Works harder than usual":"Turns easily"}, ${Math.round(a)} mA`,a>Fr);let d=x(r("supplyVoltage"));if(d!==null){let m=d<13.5||d>16.5;n("supplyVoltage","Power supply",`${m?"Out of range":"Normal"}, ${d.toFixed(1)} V`,m)}S(r("scaleReady"))&&n("scaleReady","Scale",r("scaleReady")==="on"?"Ready":"Settling"),S(r("laserDirty"))&&n("laserDirty","Entrance lasers",t.dirtyLasers?"Need wiping":"Clean",t.dirtyLasers),t.usbOverloaded&&n("usbFault","USB port","Overloaded",!0);let c=x(r("wifiSignal"));c!==null&&n("wifiSignal","Wi-Fi",`${c>=-60?"Strong":c>=-72?"Good":"Weak"}, ${Math.round(c)} dBm`,c<-80);let p=D(r("lastRestart"));p!==null&&n("lastRestart","Wi-Fi module running for",ue((i-p)/1e3));let f=x(r("totalCycles"));return f!==null&&n("totalCycles","Clean cycles so far",Math.round(f).toLocaleString()),S(r("mainboard"))&&n("mainboard","Mainboard version",r("mainboard").replace(/^.*fw=/,"")),o}var M=class extends k{constructor(){super(...arguments);this.stop=null;this.frame=0}static{this.properties={c:{attribute:!1}}}connectedCallback(){super.connectedCallback(),this.follow()}disconnectedCallback(){super.disconnectedCallback(),this.stop?.(),this.stop=null,cancelAnimationFrame(this.frame),this.frame=0}willUpdate(t){t.has("c")&&this.follow()}follow(){this.stop?.(),this.stop=this.c&&this.isConnected?this.c.subscribe(()=>this.frame||=requestAnimationFrame(()=>{this.frame=0,this.requestUpdate()})):null}problem(...t){let i=t.map(r=>this.c.ops.error(r)).find(Boolean);return i?u`<p class="problem" role="alert">${_("mdi:alert-circle-outline")}<span>${i}</span></p>`:h}},P=g`
+  :host { display: block; min-width: 0; color: var(--lu-ink); font: 400 var(--lu-type-body)/1.4 var(--lu-font); }
+  [hidden] { display: none !important; }
+  *, *::before, *::after { box-sizing: border-box; }
+  h2, h3, p, ol, dl, dd { margin: 0; padding: 0; }
+  h3 { font: 600 var(--lu-type-body)/1.3 var(--lu-font); }
+  button { font: inherit; color: inherit; border: 0; background: none; text-align: start; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  button:focus-visible { outline: 2px solid var(--lu-focus); outline-offset: 2px; }
+  .icon { --lu-icon: 20px; flex: none; }
+  .quiet { color: var(--lu-ink-2); font-size: var(--lu-type-label); line-height: 1.4; }
+  .problem { display: flex; gap: 8px; align-items: flex-start; font-size: var(--lu-type-label); line-height: 1.4; overflow-wrap: anywhere; }
+  .problem .icon { color: var(--lu-danger); }
+  .bar { position: relative; display: block; height: 7px; border-radius: 999px; background: var(--lu-track-off); }
+  .bar i { position: absolute; inset: 0 auto 0 0; min-width: 8px; border-radius: inherit; background: var(--tone, var(--lu-positive)); transition: width 400ms var(--lu-ease); }
+  .bar b { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -3px; border-radius: 2px; background: var(--tone, var(--lu-positive)); }
+  .ok { --tone: var(--lu-positive); }
+  .warn { --tone: var(--lu-warning); }
+  .bad { --tone: var(--lu-danger); }
+  .face { flex: none; display: grid; place-items: center; width: var(--face, 40px); aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: color-mix(in srgb, var(--cat) 22%, transparent); color: color-mix(in srgb, var(--cat) 75%, var(--lu-ink)); box-shadow: 0 0 0 2px var(--cat); }
+  .face img { width: 100%; height: 100%; object-fit: cover; }
+  .sheet { display: flex; flex-direction: column; gap: 24px; padding: 10px 0 8px; }
+  .sheet section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+`;var we=864e5,Cn=we/4,An=8e3,Et=class extends M{constructor(){super();this.back=0;this.look=t=>{let i=t.currentTarget;if(t.type==="pointerdown")i.setPointerCapture(t.pointerId);else if(!i.hasPointerCapture(t.pointerId))return;let{left:r,width:o}=i.getBoundingClientRect(),n=this.c.now-we+(t.clientX-r)/o*we,l=this.visits.reduce((a,d)=>a&&Math.abs(a.at-n)<=Math.abs(d.at-n)?a:d,null);this.choose(l?.at??null)};this.step=t=>{let i={ArrowLeft:-1,ArrowRight:1}[t.key],{visits:r}=this;if(!i||!r.length)return;t.preventDefault();let o=this._chosen===null?r.length-1:r.findIndex(n=>n.at===this._chosen);this.choose(r[Math.max(0,Math.min(r.length-1,this._chosen===null?o:o+i))].at)};this._chosen=null}static{this.properties={...M.properties,_chosen:{state:!0}}}static{this.styles=[P,g`
+      :host { display: flex; flex-direction: column; gap: 10px; }
+      header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
+      header button { display: inline-flex; align-items: center; gap: 2px; min-height: 40px; margin-inline-end: -6px; padding: 0 6px; border-radius: var(--lu-radius-control); color: var(--lu-ink-2); font-size: var(--lu-type-label); }
+      .track { position: relative; height: 66px; margin-inline: 4px; touch-action: pan-y; cursor: pointer; user-select: none; -webkit-user-select: none; }
+      .track:focus-visible { outline: 2px solid var(--lu-focus); outline-offset: 6px; border-radius: 8px; }
+      .axis { position: absolute; inset: 42px 0 auto; height: 2px; border-radius: 1px; background: var(--lu-track-off); }
+      .hour { position: absolute; top: 47px; translate: -50% 0; color: var(--lu-ink-2); font-size: var(--lu-type-caption); line-height: 18px; white-space: nowrap; }
+      .hour::before { content: ""; position: absolute; left: 50%; top: -9px; width: 2px; height: 8px; margin-left: -1px; border-radius: 1px; background: var(--lu-track-off); }
+      .visit { position: absolute; bottom: 25px; width: 10px; margin-left: -5px; border-radius: 5px; background: var(--cat); transition: opacity 160ms ease; }
+      .visit.open { background: color-mix(in srgb, var(--cat) 16%, transparent); box-shadow: inset 0 0 0 2px var(--cat); }
+      .looking .visit:not(.chosen) { opacity: 0.35; }
+      .chosen::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--lu-ink); }
+      .told { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: var(--lu-type-label); line-height: 1.4; font-variant-numeric: tabular-nums; }
+      .told span { min-width: 0; overflow-wrap: anywhere; }
+      .told i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--cat); }
+      .cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+      .cat { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 60px; padding: 8px 12px; border-radius: var(--lu-radius-row); background: var(--lu-tile); }
+      .cat div { min-width: 0; overflow-wrap: anywhere; }
+      .cat strong { display: block; font-weight: 600; line-height: 1.3; }
+      @media (hover: hover) and (pointer: fine) { header button:hover, .cat:hover { background: var(--lu-material-hover-wash); } .cat:hover { background: var(--lu-glass-raised); } }
+    `]}disconnectedCallback(){super.disconnectedCallback(),clearTimeout(this.back)}get visits(){return(this.c.diary?.visits??[]).filter(t=>t.at>this.c.now-we&&t.at<=this.c.now)}choose(t){this._chosen=t,clearTimeout(this.back),this.back=window.setTimeout(()=>this._chosen=null,An)}tell(t){let{c:i}=this,r=i.catOf(t),o=i.robot.visit.unit,n=t.weight===null?"":`${(o==="kg"?t.weight/2.20462:t.weight).toFixed(1)} ${o}`;return[he(t.at,i.hass),r?.name??(i.cats.length?"not sure who":""),n,t.seconds?ue(t.seconds):""].filter(Boolean).join(", ")}render(){let{c:t,visits:i}=this;if(!t.found.map.lastVisit||!t.robot)return h;let{cats:r}=t,o=c=>(c-(t.now-we))/we*100,n=i.find(c=>c.at===this._chosen)??i.at(-1),l=n?this.tell(n):t.diary?"Nobody in the last 24 hours":"",a=new Date(t.now).setHours(0,0,0,0),d=[-3,-2,-1,0,1,2,3].map(c=>a+c*Cn).filter(c=>o(c)>5&&o(c)<95);return u`
+      <header><h3>Last 24 hours</h3><button @click=${()=>t.open("visits")}>${_e(i.length,"visit")}${_("mdi:chevron-right")}</button></header>
+      <div class="track ${this._chosen===null?"":"looking"}" role="slider" tabindex="0" aria-label="Visits in the last 24 hours" aria-valuemin="0" aria-valuemax=${i.length} aria-valuenow=${n?i.indexOf(n)+1:0} aria-valuetext=${l}
+        @pointerdown=${this.look} @pointermove=${this.look} @keydown=${this.step}>
+        <span class="axis"></span>
+        ${d.map(c=>u`<span class="hour" style=${`left:${o(c).toFixed(2)}%`}>${new Intl.DateTimeFormat(t.hass.locale?.language??t.hass.language,{hour:"numeric",...t.hass.locale?.time_format==="24"?{hour12:!1}:{}}).format(c)}</span>`)}
+        ${i.map(c=>{let p=13+17*Math.min(1,(c.seconds??60)/240),f=t.robot.used!==!1&&!Dr(c,t.diary.cleans);return u`<span class="visit ${f?"open":""} ${c===n&&this._chosen!==null?"chosen":""}" style=${`left:${o(c.at).toFixed(2)}%;height:${p.toFixed(0)}px;--cat:${t.catOf(c)?.color??"var(--lu-ink-2)"}`}></span>`})}
+      </div>
+      <p class="told" style=${`--cat:${(n&&t.catOf(n)?.color)??"var(--lu-ink-2)"}`}>${n?u`<i></i>`:h}<span>${l}</span></p>
+      ${r.length?u`<div class="cats">
+            ${r.map(c=>{let p=i.filter(y=>t.catOf(y)===void 0?!1:t.catOf(y).name===c.name).length,f=c.weight?t.hass.states[c.weight]:void 0,m=x(f?.state),v=t.picture(c);return u`<button class="cat" style=${`--cat:${c.color}`} @click=${()=>t.open("visits")}>
+                <span class="face">${v?u`<img src=${v} alt="" loading="lazy">`:_("mdi:cat")}</span>
+                <div><strong>${c.name}</strong><span class="quiet">${_e(p,"visit")}${m===null?"":`, ${m.toFixed(1)} ${String(f?.attributes.unit_of_measurement??t.robot.visit.unit)}`}</span></div>
+              </button>`})}
+          </div>`:h}
+    `}};var En=["esphome","poobots","whiskerless","litterrobot"].map(s=>({integration:s})),Tn=[{name:"device_id",selector:{device:{filter:En}}},{name:"name",selector:{text:{}}},{name:"shell",selector:{select:{mode:"box",options:[{value:"white",label:"White"},{value:"black",label:"Black"}]}}},{name:"cats",selector:{object:{multiple:!0,label_field:"name",fields:{name:{label:"Name",required:!0,selector:{text:{}}},weight:{label:"Usual weight",selector:{entity:{filter:[{domain:["input_number","number","sensor"]}]}}},picture:{label:"Picture",selector:{entity:{filter:[{domain:["image","person","camera"]}]}}},color:{label:"Colour, for example #3fa7a0",selector:{text:{}}}}}}},{name:"settings_hash",selector:{text:{}}}],Mn={device_id:"Robot",name:"Name",shell:"Colour of the robot",cats:"Cats",settings_hash:"Open my own pop-up for settings"},Ln={device_id:"Leave empty to find it automatically",cats:"The visit's weight decides who it was",settings_hash:"For example #my-settings. Leave empty to use the built-in settings"},Tt=class extends k{static{this.properties={hass:{attribute:!1},_config:{state:!0}}}setConfig(e){this._config=e}render(){return!this.hass||!this._config?h:u`<ha-form .hass=${this.hass} .data=${{shell:"white",...this._config}} .schema=${Tn} .computeLabel=${e=>Mn[e.name]} .computeHelper=${e=>Ln[e.name]}
+      @value-changed=${e=>{e.stopPropagation();let t=Object.fromEntries(Object.entries(e.detail.value).filter(([i,r])=>r!==""&&r!==void 0&&!(i==="shell"&&r==="white")&&!(Array.isArray(r)&&!r.length)));this.dispatchEvent(new CustomEvent("config-changed",{detail:{config:t},bubbles:!0,composed:!0}))}}></ha-form>`}};var Mt=class extends M{static{this.styles=[P,g`
+      .hub { display: grid; grid-template: "head" "picture" "main" "day" / minmax(0, 1fr); gap: 16px; padding: 8px 16px 18px; }
+      .main { grid-area: main; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+      .head { grid-area: head; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; margin-inline-end: -8px; }
+      h2 { min-width: 0; font: 500 var(--lu-type-body)/1.3 var(--lu-font); color: var(--lu-ink-2); overflow-wrap: anywhere; }
+      poobot-picture { grid-area: picture; width: min(100%, 236px); margin: -52px auto 0; aspect-ratio: 260 / 338; }
+      /* The robot is round, so a short name fits in the corner beside it. */
+      .head.long + poobot-picture { margin-top: -8px; }
+      .now { display: grid; gap: 4px; }
+      .headline { font: 600 24px/1.2 var(--lu-font); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-wrap: balance; }
+      .detail { min-height: 1.4em; color: var(--lu-ink-2); font-size: var(--lu-type-body); line-height: 1.4; overflow-wrap: anywhere; }
+      .act { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+      .act > poobot-lu-button { flex: 1 1 0; min-width: 0; }
+      .act > poobot-lu-button:first-child { flex-grow: 1.5; }
+      .act .bar { flex: 1; height: 12px; --tone: var(--lu-accent); }
+      .act .bar i { transition: width 1s linear; }
+      .levels { display: grid; gap: 2px; }
+      .level { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 18px; align-items: center; gap: 8px 10px; width: calc(100% + 20px); min-height: 56px; margin-inline: -10px; padding: 8px 6px 10px 10px; border-radius: var(--lu-radius-control); }
+      .level .note { color: var(--lu-ink-2); font-size: var(--lu-type-label); line-height: 1.3; text-align: end; }
+      .level.warn .note, .level.bad .note { color: var(--lu-ink); font-weight: 500; }
+      .level strong { min-width: 2.8em; font-weight: 600; text-align: end; font-variant-numeric: tabular-nums; }
+      .level > .icon { --lu-icon: 18px; color: var(--lu-ink-3); }
+      .level .bar { grid-column: 1 / 4; }
+      .notices { display: grid; gap: 6px; }
+      .notice { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 8px 6px 14px; border-radius: var(--lu-radius-control); background: var(--lu-tile); font-size: var(--lu-type-label); line-height: 1.35; }
+      .notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      .notice .icon:first-child { color: var(--tone, var(--lu-ink-2)); }
+      .notice .icon:last-child { --lu-icon: 18px; color: var(--lu-ink-3); }
+      .quietly { --tone: var(--lu-ink-2); }
+      poobot-day:not([hidden]) { grid-area: day; padding-top: 12px; border-top: 1px solid var(--lu-track-off); }
+      @media (hover: hover) and (pointer: fine) { .level:hover, .notice:hover { background: var(--lu-glass-raised); } }
+      @media (prefers-reduced-motion: reduce) { .act .bar i { transition: none; } }
 
-  const alert = (text, tone, ...roles) => view.alerts.push({ text, tone, role: roles.find((role) => map[role]) || "" });
-  if (silent) alert("The robot's mainboard does not answer", "coral", "mainboardLink");
-  if (on("cleaningOverdue")) alert("A visit was not cleaned", "coral", "cleaningOverdue");
-  if (drawerFull && sinceFull !== null) {
-    alert(lockedOut ? "Cleaning has stopped" : `Stops cleaning after ${plural(LOCKOUT_CYCLES - sinceFull, "more cycle")}`, "coral", "drawerFull");
-  }
-  if (view.hopper?.empty) alert("Hopper needs litter", "amber", "hopperEmpty", "hopperStatus");
-  else if (view.hopper?.low) alert("Hopper is running low", "amber", "hopperStatus");
-  if (view.hopper?.stuck) alert("Hopper is jammed or faulty", "coral", "hopperStatus");
-  if (!view.hopper && ["not connected", "motor disconnected"].includes(hopperText) && hopperState !== "off") alert("Hopper not connected", "amber", "hopperStatus");
-  if (view.litter.low && status !== "cleaning" && status !== "emptying") alert("Litter is low", "amber", "litterLevel");
-  if (on("laserDirty")) alert("Wipe the lasers", "amber", "laserDirty");
-  if (on("usbFault")) alert("USB port overloaded", "amber", "usbFault");
-  if (get("autoCycle") === "off") alert("Automatic cleaning is off", "amber", "");
-  if (on("buttonLock")) alert("Buttons locked", "muted", "");
-
-  const visit = get("lastVisit");
-  const ago = isKnown(visit) ? formatAgo(visit, now) : null;
-  const weight = num("catWeight");
-  const weightUnit = states[map.catWeight]?.attributes?.unit_of_measurement || "lb";
-  const parts = [];
-  if (ago) parts.push(`Last visit ${ago}`);
-  if (weight !== null && weight > 1) parts.push(`${ago ? "" : "Last visitor "}${weight.toFixed(1)} ${weightUnit}`);
-  view.visit = parts.join(", ");
-  return view;
-}
-
-// What the two big buttons say and do. ask: the text for a second tap, when one must be sure.
-function describeButtons(view, map) {
-  const { status } = view;
-  const clean = { label: "Clean now", role: "cleanCycle", icon: "cycle", enabled: view.canClean };
-  if (status === "off" && map.power) Object.assign(clean, { label: "Turn on", role: "power", icon: "power", enabled: view.canTurnOn });
-  else if (status === "cleaning") clean.label = view.secondsLeft === null ? "Cleaning" : `${formatClock(view.secondsLeft)} left`;
-  else if (status === "emptying") clean.label = "Emptying";
-  else if (status === "waiting") clean.label = view.secondsLeft === null ? "Waiting" : "Cleans by itself";
-  else if (status === "paused") Object.assign(clean, { label: "Carry on", enabled: view.canResume });
-  clean.enabled = clean.enabled && Boolean(map[clean.role]);
-
-  // Reset does two jobs on this robot: it clears a stop, and after emptying it reads the drawer anew.
-  // Through the cloud it is a different command, which may start a cycle.
-  const drawer = !STOPPED.has(status) && map.preset !== "litterrobot";
-  const reset = {
-    label: drawer ? "Drawer emptied" : "Reset",
-    role: "reset",
-    icon: drawer ? "drawer" : "reset",
-    enabled: view.canReset && Boolean(map.reset),
-    ask: map.preset === "litterrobot" ? "May start a cycle. Sure?" : "",
-  };
-  return { clean, reset };
-}
-
-// The health list in the settings sheet. Each entry: label, value and whether it needs attention.
-function describeHealth(states, map, now) {
-  const get = (role) => (map[role] ? states[map[role]]?.state : undefined);
-  const items = [];
-  const add = (role, label, value, warn = false) => items.push({ role, label, value, warn });
-
-  const { status, label } = describeRobot(states, map, now);
-  if (TROUBLE.has(status)) add("status", "Robot", label, true);
-  const stay = toNumber(get("visitDuration"));
-  if (stay) add("visitDuration", "Last visit lasted", formatDuration(stay));
-  const result = get("lastCycleResult");
-  if (isKnown(result)) {
-    const seconds = toNumber(get("lastCycleDuration"));
-    const ago = isKnown(get("lastCycle")) ? formatAgo(get("lastCycle"), now) : null;
-    const took = seconds !== null && result !== "Stopped early" ? ` in ${formatDuration(seconds)}` : "";
-    add("lastCycleResult", "Last clean cycle", `${result}${took}${ago ? `, ${ago}` : ""}`, result === "Stopped early");
-  }
-  const peak = toNumber(get("lastCyclePeak"));
-  if (peak !== null && peak > 0) {
-    const hard = peak > MOTOR_EFFORT_HIGH_MA;
-    add("lastCyclePeak", "Globe motor effort", `${Math.round(peak)} mA, ${hard ? "higher than usual" : "normal"}`, hard);
-  }
-  const volts = toNumber(get("supplyVoltage"));
-  if (volts !== null) {
-    const bad = volts < 13.5 || volts > 16.5;
-    add("supplyVoltage", "Power supply", `${volts.toFixed(1)} V, ${bad ? "out of range" : "normal"}`, bad);
-  }
-  if (isKnown(get("scaleReady"))) add("scaleReady", "Scale", get("scaleReady") === "on" ? "Ready" : "Settling");
-  if (isKnown(get("laserDirty"))) {
-    add("laserDirty", "Lasers", get("laserDirty") === "on" ? "Need wiping" : "Clean", get("laserDirty") === "on");
-  }
-  if (isKnown(get("usbFault")) && get("usbFault") === "on") add("usbFault", "USB port", "Overloaded", true);
-  const signal = toNumber(get("wifiSignal"));
-  if (signal !== null) {
-    const word = signal >= -60 ? "strong" : signal >= -72 ? "good" : "weak";
-    add("wifiSignal", "Wi-Fi", `${Math.round(signal)} dBm, ${word}`, signal < -80);
-  }
-  const restart = get("lastRestart");
-  if (isKnown(restart) && Number.isFinite(Date.parse(restart))) {
-    add("lastRestart", "Wi-Fi module running for", formatDuration((now - Date.parse(restart)) / 1000));
-  }
-  if (isKnown(get("mainboard"))) add("mainboard", "Mainboard version", String(get("mainboard")).replace(/^.*fw=/, ""));
-  return items;
-}
-
-const STYLES = `
-:host {
-  display: block;
-  container-type: inline-size;
-  --pb-teal: #2dd4bf;
-  --pb-blue: #38bdf8;
-  --pb-amber: #fbbf24;
-  --pb-coral: #f87171;
-  --pb-green: #34d399;
-  --pb-indigo: #a5b4fc;
-  --pb-muted: #94a3b8;
-  --pb-line: color-mix(in srgb, var(--primary-text-color) 10%, transparent);
-  --pb-soft: color-mix(in srgb, var(--primary-text-color) 5%, transparent);
-  --pb-accent: var(--pb-teal);
-  --pb-on-accent: #042f2e;
-}
-:host([data-theme="light"]) {
-  --pb-teal: #0f766e;
-  --pb-blue: #0369a1;
-  --pb-amber: #b45309;
-  --pb-coral: #c62828;
-  --pb-green: #047857;
-  --pb-indigo: #4f46e5;
-  --pb-muted: #64748b;
-  --pb-on-accent: #ffffff;
-}
-[data-tone="teal"] { --pb-tone: var(--pb-teal); }
-[data-tone="ok"] { --pb-tone: var(--pb-green); }
-[data-tone="blue"] { --pb-tone: var(--pb-blue); }
-[data-tone="amber"] { --pb-tone: var(--pb-amber); }
-[data-tone="coral"], [data-tone="alert"] { --pb-tone: var(--pb-coral); }
-[data-tone="indigo"] { --pb-tone: var(--pb-indigo); }
-[data-tone="muted"] { --pb-tone: var(--pb-muted); }
-
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-button, input, summary {
-  font: inherit;
-  color: inherit;
-  -webkit-tap-highlight-color: transparent;
-}
-button {
-  appearance: none;
-  border: 0;
-  background: none;
-  cursor: pointer;
-}
-button:disabled { cursor: default; }
-:focus { outline: none; }
-:focus-visible {
-  outline: 2px solid var(--pb-accent);
-  outline-offset: 2px;
-}
-
-ha-card {
-  overflow: hidden;
-  color: var(--primary-text-color);
-}
-.pb-shell {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  padding: 16px;
-}
-@container (min-width: 520px) {
-  .pb-shell {
-    grid-template-columns: minmax(220px, 0.92fr) minmax(0, 1.1fr);
-    align-items: center;
-    gap: 22px;
-    padding: 20px;
-  }
-}
-
-/* Picture */
-.pb-stage {
-  display: grid;
-  place-items: center;
-  border-radius: 14px;
-  padding: 12px 10px 8px;
-  background:
-    radial-gradient(ellipse 80% 52% at 50% 34%, color-mix(in srgb, var(--pb-tone) 14%, transparent), transparent 74%),
-    var(--pb-soft);
-}
-.pb-svg {
-  width: 100%;
-  max-width: 292px;
-  height: auto;
-  display: block;
-}
-.pb-stage[data-tone="muted"] .pb-svg { opacity: 0.62; }
-.pb-hopper-group { transition: opacity 240ms ease; }
-.pb-globe-drum { transform-origin: 150px 124px; }
-.pb-litter-group { transform-origin: 150px 168px; }
-.pb-stage[data-motion="css"] .pb-globe-drum { transition: transform 350ms ease; }
-.pb-stage[data-motion="css"][data-state="cleaning"] .pb-globe-drum { animation: pb-clean 6.5s ease-in-out infinite; }
-.pb-stage[data-motion="css"][data-state="emptying"] .pb-globe-drum { animation: pb-empty 6s linear infinite; }
-.pb-stage[data-motion="css"]:is([data-state="cleaning"], [data-state="emptying"], [data-state="filter"]) .pb-litter-group { opacity: 0.4; }
-.pb-stage[data-dispensing="on"] :is(.pb-hopper-led, .pb-hopper-fill) { animation: pb-pulse 1s ease-in-out infinite; }
-.pb-light-bar {
-  stroke: var(--pb-tone);
-  transition: stroke 240ms ease;
-}
-.pb-stage[data-tone="muted"] .pb-light-bar { opacity: 0.3; }
-.pb-stage:is([data-tone="blue"], [data-tone="amber"], [data-tone="coral"]) .pb-light-bar { animation: pb-pulse 2.2s ease-in-out infinite; }
-.pb-cat-presence {
-  opacity: 0;
-  transition: opacity 240ms ease;
-}
-.pb-stage[data-cat="on"] .pb-cat-presence { opacity: 0.94; }
-.pb-night-wash, .pb-litter-bed, .pb-drawer-fill, .pb-hopper-fill { transition: all 280ms ease; }
-@keyframes pb-clean {
-  0%, 100% { transform: rotate(0deg); }
-  45%, 55% { transform: rotate(-145deg); }
-}
-@keyframes pb-empty { to { transform: rotate(-360deg); } }
-@keyframes pb-pulse {
-  0%, 100% { opacity: 0.6; }
-  50% { opacity: 1; }
-}
-
-/* Panel */
-.pb-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 13px;
-  min-width: 0;
-}
-.pb-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-.pb-title-wrap { min-width: 0; }
-.pb-title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
-.pb-subtitle {
-  margin: 4px 0 0;
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 14px;
-  line-height: 1.35;
-  color: var(--secondary-text-color);
-  font-variant-numeric: tabular-nums;
-}
-.pb-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex: none;
-  background: var(--pb-tone);
-}
-.pb-gear, .pb-dlg-close {
-  width: 44px;
-  height: 44px;
-  margin: -6px -8px 0 0;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  flex: none;
-  color: var(--secondary-text-color);
-}
-.pb-levels {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.pb-meter {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-  padding: 7px 8px;
-  margin: 0 -8px;
-  width: calc(100% + 16px);
-  border-radius: 10px;
-  text-align: start;
-}
-.pb-meter-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  width: 100%;
-  font-size: 14px;
-}
-.pb-meter-label { font-weight: 500; }
-.pb-meter-note {
-  flex: 1;
-  min-width: 0;
-  text-align: end;
-  font-size: 13px;
-  color: var(--secondary-text-color);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pb-meter-value {
-  min-width: 2.6em;
-  text-align: end;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.pb-track {
-  display: block;
-  width: 100%;
-  height: 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--primary-text-color) 12%, transparent);
-  overflow: hidden;
-}
-.pb-fill {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--pb-tone);
-  transition: width 300ms ease, background 220ms ease;
-}
-.pb-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.pb-chip {
-  min-height: 36px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 500;
-  text-align: start;
-  color: var(--pb-tone);
-  background: color-mix(in srgb, var(--pb-tone) 13%, transparent);
-}
-.pb-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-.pb-btn {
-  position: relative;
-  overflow: hidden;
-  min-height: 44px;
-  padding: 9px 8px;
-  border-radius: 12px;
-  font-size: 14px;
-  font-weight: 500;
-  white-space: nowrap;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background: color-mix(in srgb, var(--primary-text-color) 7%, transparent);
-  font-variant-numeric: tabular-nums;
-  transition: background 140ms ease, color 140ms ease;
-}
-.pb-btn > * { position: relative; }
-.pb-btn svg { flex: none; }
-.pb-btn:disabled { color: color-mix(in srgb, var(--primary-text-color) 48%, transparent); }
-.pb-clean:not(:disabled) {
-  background: var(--pb-accent);
-  color: var(--pb-on-accent);
-}
-.pb-clean[data-busy="true"] { color: var(--primary-text-color); }
-.pb-clean[data-busy="true"]::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: var(--pb-progress, 0%);
-  background: color-mix(in srgb, var(--pb-blue) 30%, transparent);
-  transition: width 900ms linear;
-}
-.pb-reset[data-tone="alert"]:not(:disabled) {
-  color: var(--pb-tone);
-  background: color-mix(in srgb, var(--pb-tone) 15%, transparent);
-}
-.pb-footer {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  width: calc(100% + 16px);
-  min-height: 36px;
-  margin: -4px -8px;
-  padding: 6px 8px;
-  border-radius: 10px;
-  text-align: start;
-  font-size: 13px;
-  line-height: 1.35;
-  color: var(--secondary-text-color);
-}
-.pb-cycles {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-@media (hover: hover) and (pointer: fine) {
-  :is(.pb-gear, .pb-dlg-close, .pb-meter, .pb-footer, .pb-health button):not(:disabled):hover { background: var(--pb-soft); }
-  .pb-btn:not(.pb-clean):not(:disabled):hover, .pb-small-btn:not(:disabled):hover { background: color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
-}
-
-/* Settings sheet */
-.pb-dialog {
-  width: min(480px, calc(100vw - 32px));
-  max-width: none;
-  max-height: min(820px, calc(100dvh - 48px));
-  padding: 0;
-  border: 0;
-  border-radius: 20px;
-  overflow: hidden;
-  flex-direction: column;
-  background: var(--card-background-color, var(--ha-card-background, #1c1c1e));
-  color: var(--primary-text-color);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
-}
-.pb-dialog[open] { display: flex; }
-.pb-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
-.pb-dlg-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: calc(8px + env(safe-area-inset-top, 0px) * var(--pb-full, 0)) 16px 4px 20px;
-}
-.pb-dlg-close { margin: 0 -8px 0 0; }
-.pb-dlg-title {
-  outline: none;
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-}
-.pb-dlg-body {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-  padding: 4px 20px calc(24px + env(safe-area-inset-bottom, 0px));
-}
-@media (max-width: 680px) {
-  .pb-dialog {
-    --pb-full: 1;
-    width: 100%;
-    height: 100dvh;
-    max-height: none;
-    margin: 0;
-    border-radius: 0;
-  }
-}
-.pb-group { padding: 14px 0 6px; }
-.pb-group h4 {
-  margin: 0 0 2px;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--pb-accent);
-}
-.pb-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 52px;
-  padding: 8px 0;
-  font-size: 15px;
-}
-.pb-row + .pb-row { border-top: 1px solid var(--pb-line); }
-.pb-stacked {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-}
-.pb-row-text {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 12px;
-  min-width: 0;
-}
-.pb-row small {
-  grid-column: 1 / -1;
-  font-size: 13px;
-  line-height: 1.35;
-  color: var(--secondary-text-color);
-}
-output {
-  color: var(--secondary-text-color);
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-}
-.pb-hint { color: var(--secondary-text-color); }
-.pb-switch {
-  position: relative;
-  flex: none;
-  width: 52px;
-  height: 44px;
-  padding: 0;
-}
-.pb-switch::before, .pb-switch::after {
-  content: "";
-  position: absolute;
-  border-radius: 999px;
-  transition: background 160ms ease, transform 160ms ease;
-}
-.pb-switch::before {
-  inset: 7px 0;
-  background: color-mix(in srgb, var(--primary-text-color) 24%, transparent);
-}
-.pb-switch::after {
-  top: 10px;
-  left: 3px;
-  width: 24px;
-  height: 24px;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-}
-.pb-switch[aria-checked="true"]::before { background: var(--pb-accent); }
-.pb-switch[aria-checked="true"]::after { transform: translateX(22px); }
-.pb-switch:disabled { opacity: 0.45; }
-.pb-choice {
-  display: flex;
-  padding: 3px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--primary-text-color) 8%, transparent);
-}
-.pb-choice button {
-  flex: 1;
-  min-width: 52px;
-  min-height: 38px;
-  padding: 4px 10px;
-  border-radius: 9px;
-  font-size: 14px;
-}
-.pb-choice [aria-checked="true"] {
-  background: var(--pb-accent);
-  color: var(--pb-on-accent);
-  font-weight: 600;
-}
-input[type="range"] {
-  appearance: none;
-  width: 100%;
-  height: 40px;
-  margin: 0;
-  background: none;
-  cursor: pointer;
-  touch-action: pan-y;
-}
-input[type="range"]::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(to right, var(--pb-accent) var(--pb-range, 0%), color-mix(in srgb, var(--primary-text-color) 16%, transparent) var(--pb-range, 0%));
-}
-input[type="range"]::-moz-range-track {
-  height: 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--primary-text-color) 16%, transparent);
-}
-input[type="range"]::-moz-range-progress {
-  height: 6px;
-  border-radius: 999px;
-  background: var(--pb-accent);
-}
-input[type="range"]::-webkit-slider-thumb {
-  appearance: none;
-  width: 26px;
-  height: 26px;
-  margin-top: -10px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
-}
-input[type="range"]::-moz-range-thumb {
-  width: 26px;
-  height: 26px;
-  border: 0;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
-}
-input[type="range"]:disabled { opacity: 0.45; }
-.pb-times {
-  display: flex;
-  gap: 8px;
-}
-input[type="time"] {
-  min-height: 44px;
-  padding: 4px 10px;
-  border: 0;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--primary-text-color) 8%, transparent);
-  color-scheme: dark;
-}
-:host([data-theme="light"]) input[type="time"] { color-scheme: light; }
-.pb-small-btn {
-  flex: none;
-  min-height: 44px;
-  padding: 8px 16px;
-  border-radius: 12px;
-  font-size: 14px;
-  font-weight: 500;
-  background: color-mix(in srgb, var(--primary-text-color) 8%, transparent);
-}
-.pb-small-btn:disabled { color: color-mix(in srgb, var(--primary-text-color) 48%, transparent); }
-.pb-small-btn[data-armed="true"] {
-  background: var(--pb-coral);
-  color: #1a0505;
-}
-:host([data-theme="light"]) .pb-small-btn[data-armed="true"] { color: #fff; }
-.pb-verdict {
-  margin: 6px 0;
-  font-size: 15px;
-  color: var(--pb-tone);
-}
-.pb-health button {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  width: calc(100% + 16px);
-  min-height: 40px;
-  margin: 0 -8px;
-  padding: 8px;
-  border-radius: 10px;
-  font-size: 14px;
-  text-align: start;
-}
-.pb-health strong {
-  font-weight: 500;
-  text-align: end;
-  color: var(--secondary-text-color);
-  font-variant-numeric: tabular-nums;
-}
-.pb-health [data-warn="true"] strong { color: var(--pb-amber); }
-.pb-more { margin-top: 12px; }
-.pb-more summary {
-  display: flex;
-  align-items: center;
-  min-height: 48px;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--pb-accent);
-  cursor: pointer;
-  list-style: none;
-}
-.pb-more summary::-webkit-details-marker { display: none; }
-.pb-more summary::after {
-  content: "";
-  width: 8px;
-  height: 8px;
-  margin-left: 10px;
-  border: solid currentColor;
-  border-width: 0 2px 2px 0;
-  transform: translateY(-2px) rotate(45deg);
-  transition: transform 160ms ease;
-}
-.pb-more[open] summary::after { transform: translateY(2px) rotate(-135deg); }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-`;
-
-const SVG_MARKUP = `
-<svg class="pb-svg" viewBox="0 0 320 302" role="img" aria-label="Litter-Robot 4 illustration">
+      @container (min-width: 600px) {
+        .hub { grid-template: "picture head" auto "picture main" 1fr "day day" auto / minmax(200px, 0.82fr) minmax(0, 1.18fr); gap: 4px 28px; padding: 14px 24px 22px; }
+        poobot-picture, .head.long + poobot-picture { align-self: center; width: min(100%, 300px); margin: 0 auto; }
+        .headline { font-size: 28px; }
+        poobot-day:not([hidden]) { margin-top: 14px; }
+      }
+      @container (min-width: 980px) {
+        .hub { grid-template: "picture head day" auto "picture main day" 1fr / minmax(230px, 0.8fr) minmax(0, 1.2fr) minmax(0, 1.15fr); gap: 4px 32px; padding: 18px 28px 24px; }
+        poobot-day:not([hidden]) { align-self: center; margin: 0; padding: 0 0 0 32px; border-top: 0; border-inline-start: 1px solid var(--lu-track-off); }
+      }
+    `]}render(){let{c:e}=this,t=e.robot;if(!e.hass||!t)return u`<div class="hub"></div>`;let{headline:i,detail:r}=Pi(t,e.now,e.hass,e.lastGuest),o=String(e.state("nightLightMode")?.state??"").toLowerCase(),n=e.state("nightLightBrightness")?.state,l=o==="off"?0:(x(n)??{low:25,medium:50,high:100}[String(n).toLowerCase()]??50)/100;return u`<div class="hub">
+      <header class="head ${e.name.length>13?"long":""}"><h2>${e.name}</h2><poobot-lu-button icon-only kind="quiet" icon="mdi:cog-outline" label="Settings" @click=${()=>e.open("cleaning")}></poobot-lu-button></header>
+      <poobot-picture role="img" aria-label=${i} .robot=${t} .clumps=${e.uncleaned} .night=${o==="auto"?l*.6:l} .shell=${e.config.shell??"white"} .dark=${e.hass.themes?.darkMode===!0} .active=${e.visible}></poobot-picture>
+      <div class="main">
+        <div class="now" role="status"><p class="headline">${i}</p><p class="detail">${r}</p></div>
+        <div class="act">${this.act()}</div>
+        ${this.problem("clean","reset","power")}
+        <div class="levels">
+          ${At(t).map(a=>u`<button class="level ${a.tone}" @click=${()=>e.open(a.page)}>
+            <span>${a.label}</span><span class="note">${a.note}</span><strong>${a.percent===null?"":`${Math.round(a.percent)}%`}</strong>${_("mdi:chevron-right")}
+            <span class="bar"><i style=${a.percent?`width:${a.percent}%`:"width:0;min-width:0"}></i>${a.mark===null?h:u`<b style=${`left:${a.mark}%`}></b>`}</span>
+          </button>`)}
+        </div>
+        ${this.notices()}
+      </div>
+      <poobot-day .c=${e} ?hidden=${!e.found.map.lastVisit}></poobot-day>
+    </div>
+    <poobot-drawer-sheet .c=${e}></poobot-drawer-sheet>
+    <poobot-litter-sheet .c=${e}></poobot-litter-sheet>
+    <poobot-visits-sheet .c=${e}></poobot-visits-sheet>
+    <poobot-settings .c=${e}></poobot-settings>`}act(){let{c:e}=this,t=e.robot,i=Br(t);if(i.length)return i.map((o,n)=>u`<poobot-lu-button fill kind=${o.bright?"primary":"secondary"} icon=${n?"":o.icon} label=${o.label} ?loading=${e.ops.pending(o.press)} ?disabled=${!o.enabled&&!e.ops.pending(o.press)} @click=${()=>e.press(o.press)}></poobot-lu-button>`);let r=t.progress??(t.secondsLeft!==null&&t.waitMinutes?1-t.secondsLeft/(t.waitMinutes*60):null);return r===null?h:u`<span class="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${Math.round(r*100)}><i style=${`width:${Math.max(3,r*100).toFixed(1)}%`}></i></span>`}notices(){let{c:e}=this,t=Vr(e.robot,e.update);return t.length?u`<div class="notices">${t.map(({icon:i,text:r,tone:o,page:n})=>u`<button class="notice ${o==="quiet"?"quietly":o}" @click=${()=>e.open(n)}>${_(i)}<span>${r}</span>${_("mdi:chevron-right")}</button>`)}</div>`:h}};var qe=class extends ee{constructor(e){if(super(e),this.it=h,e.type!==W.CHILD)throw Error(this.constructor.directiveName+"() can only be used in child bindings")}render(e){if(e===h||e==null)return this._t=void 0,this.it=e;if(e===T)return e;if(typeof e!="string")throw Error(this.constructor.directiveName+"() called with a non-string value");if(e===this.it)return this._t;this.it=e;let t=[e];return t.raw=t,this._t={_$litType$:this.constructor.resultType,strings:t,values:[]}}};qe.directiveName="unsafeHTML",qe.resultType=1;var zr=be(qe);var H=s=>s*Math.PI/180,jr=s=>[160+86*Math.cos(H(s)),132+86*Math.sin(H(s))],Gr=jr(176),Rt=jr(262),Kr=[162,84],Zr=[134,114],xe={from:270,to:304},pe=([s,e])=>`${s.toFixed(1)} ${e.toFixed(1)}`,Pt=`M${pe(Rt)} C${pe(Kr)} ${pe(Zr)} ${pe(Gr)}`,Ot=`${Pt} A86 86 0 0 1 ${pe(Rt)} Z`,Yr=`${Pt} A86 86 0 1 0 ${pe(Rt)} Z`,Xr=(()=>{let s=(e,t)=>pe([160+t*Math.cos(H(e)),132+t*Math.sin(H(e))]);return`M${s(xe.from,66)} A66 66 0 0 1 ${s(xe.to,66)} L${s(xe.to,90)} A90 90 0 0 0 ${s(xe.from,90)} Z`})(),ke=Array.from({length:25},(s,e)=>{let t=e/24,i=1-t,r=o=>i**3*Rt[o]+3*i*i*t*Kr[o]+3*i*t*t*Zr[o]+t**3*Gr[o];return[r(0),r(1)]});function Lt([s,e],t){let[i,r]=[Math.sin(H(t)),Math.cos(H(t))];return[160+(s-160)*r-(e-132)*i,132+(s-160)*i+(e-132)*r]}var Rn=s=>{let e=Math.max(0,Math.min(1,s));return e*e*(3-2*e)};function $e(s,e){let t=25+.34*(e??60),i=Rn((-s-50)/75),r=o=>o<.01?86:86-t*o**.7;return{front:r(1-i),back:r(i)}}var Di=5;function Pn(s,e,t,i,r){let o=Math.max(-85,Math.min(85,s-160)),n=132+Math.sqrt(7396-o*o),l=132+r/Math.cos(H(i))+o*Math.tan(H(i));l>=e-8&&(n=Math.min(n,l));let a=Lt(ke[0],t);for(let d of ke.slice(1)){let c=Lt(d,t);if((a[0]-s)*(c[0]-s)<=0&&a[0]!==c[0]){let p=a[1]+(s-a[0])/(c[0]-a[0])*(c[1]-a[1]);p>=e-8&&(n=Math.min(n,p))}a=c}return n}var Oi=[...ke,...Array.from({length:9},(s,e)=>[160+120*Math.cos(H(176+e*10.75)),132+120*Math.sin(H(176+e*10.75))])];function On([s,e]){let t=!1;for(let[i,[r,o]]of Oi.entries()){let[n,l]=Oi[(i||Oi.length)-1];o>e!=l>e&&s<(n-r)*(e-o)/(l-o)+r&&(t=!t)}return t}function Dn(s,e){let t=Lt([s.x,s.y],-e);if(!On(t))return;let i=ke[0],r=1/0;for(let[n,[l,a]]of ke.entries()){let[d,c]=ke[Math.max(0,n-1)],p=(l-d)**2+(a-c)**2,f=p?Math.max(0,Math.min(1,((t[0]-d)*(l-d)+(t[1]-c)*(a-c))/p)):0,m=[d+f*(l-d),c+f*(a-c)],v=Math.hypot(m[0]-t[0],m[1]-t[1]);v<r&&([i,r]=[m,v])}let o=r>.01?Di/r:0;[s.x,s.y]=Lt([i[0]+(i[0]-t[0])*o,i[1]+(i[1]-t[1])*o],e)}function Hi(s,e,t,i){for(let[r,o]of s.entries()){if(o.gone)continue;let n=e+4*r;Dn(o,n);let l=m=>Pn(m,o.y,n,t,i),a=(l(o.x+3)-l(o.x-3))/6,d=i<80?.62:.12;Math.abs(a)>d&&(o.x+=Math.sign(a)*Math.min(1.4,Math.abs(a)*1.6)),o.x=Math.max(83,Math.min(237,o.x));let c=l(o.x)-Di;o.y+=Math.max(-3,Math.min(3,c-o.y));let f=((Math.atan2(o.y-132,o.x-160)*180/Math.PI-n)%360+360)%360;n<-164&&f>xe.from-4&&f<xe.to+4&&(o.gone=!0)}}var Hn=[-16,14,38,-40];function Ii(s,e){return Hn.slice(0,s).map(t=>({x:160+t,y:132+e-Di+2,gone:!1}))}function Qr(s,e,t,i){let r=Ii(s,$e(0,i).front),o=Math.ceil(Math.abs(e)/2);for(let n=1;n<=o;n++){let l=e*n/o;for(let a=0;a<6;a++)Hi(r,l,Math.max(-28,Math.min(28,n===o?t:l)),$e(l,i).front)}return r}var We='<path d="M-9.5 1.5C-10 -3 -5.5 -6 -.5 -5.6C5 -5.8 9.6 -3.4 9.5 1C9.4 4.2 5 5.4 0 5.3C-5 5.5 -9.2 4.6 -9.5 1.5Z" fill="var(--clump)"/><path d="M-6.5 -1.4C-5 -4 -1 -4.6 2.6 -4" fill="none" stroke="var(--clump-light)" stroke-width="1.6" stroke-linecap="round"/>',I=(s,e)=>{let t=s*Math.PI/180;return`${(160+e*Math.cos(t)).toFixed(1)} ${(132+e*Math.sin(t)).toFixed(1)}`},Jr=`M${I(-65,117)}A117 117 0 0 1 ${I(-45,117)}`,Ge={bottom:290,height:28},eo="M90 259Q160 264 230 259V267C229 281 214 288.500 190 290H130C106 288.500 91 281 90 267Z",to="M63.500 203C64 225 66 250 70.500 280C73 296 76 309 79 316C83 325 90 329 101 331.500C118 334.500 138 335 160 335S202 334.500 219 331.500C230 329 237 325 241 316C244 309 247 296 249.500 280C254 250 256 225 256.500 203Z",io=`
+<svg viewBox="30 6 260 338" aria-hidden="true" focusable="false">
   <defs>
-    <radialGradient id="pb-floor-shadow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#000000" stop-opacity="0.34"/>
-      <stop offset="65%" stop-color="#000000" stop-opacity="0.12"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    <radialGradient id="ground"><stop offset="0" stop-color="#000" stop-opacity=".34"/><stop offset=".6" stop-color="#000" stop-opacity=".13"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+    <radialGradient id="ring" gradientUnits="userSpaceOnUse" cx="160" cy="132" r="121" fx="154" fy="124">
+      <stop offset=".7" stop-color="var(--shell-low)"/><stop offset=".78" stop-color="var(--shell)"/><stop offset=".88" stop-color="var(--shell-high)"/><stop offset=".95" stop-color="var(--shell)"/><stop offset="1" stop-color="var(--shell-low)"/>
     </radialGradient>
-    <linearGradient id="pb-shell-dark" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#2c3747"/>
-      <stop offset="55%" stop-color="#1b2330"/>
-      <stop offset="100%" stop-color="#111722"/>
-    </linearGradient>
-    <linearGradient id="pb-shell-light" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="58%" stop-color="#eef2f6"/>
-      <stop offset="100%" stop-color="#d8e1eb"/>
-    </linearGradient>
-    <linearGradient id="pb-cavity-dark" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0f1724"/>
-      <stop offset="100%" stop-color="#172231"/>
-    </linearGradient>
-    <linearGradient id="pb-rim-metal" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#94a3b8" stop-opacity="0.55"/>
-      <stop offset="50%" stop-color="#f8fafc" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#475569" stop-opacity="0.50"/>
-    </linearGradient>
-    <radialGradient id="pb-night-grad" cx="50%" cy="18%" r="72%">
-      <stop offset="0%" stop-color="#bae6fd" stop-opacity="0.34"/>
-      <stop offset="65%" stop-color="#38bdf8" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="pb-litter-grad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#cbd5e1"/>
-      <stop offset="100%" stop-color="#7c8a9b"/>
-    </linearGradient>
-    <linearGradient id="pb-drawer-ok" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#10b981"/>
-      <stop offset="100%" stop-color="#34d399"/>
-    </linearGradient>
-    <linearGradient id="pb-drawer-warn" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#d97706"/>
-      <stop offset="100%" stop-color="#fbbf24"/>
-    </linearGradient>
-    <linearGradient id="pb-drawer-full" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#dc2626"/>
-      <stop offset="100%" stop-color="#f87171"/>
-    </linearGradient>
-    <filter id="pb-glow" x="-25%" y="-25%" width="150%" height="150%">
-      <feGaussianBlur stdDeviation="3.4" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-    <clipPath id="pb-cavity-clip">
-      <circle cx="150" cy="124" r="72"/>
-    </clipPath>
-    <clipPath id="pb-drawer-clip">
-      <rect x="80" y="234" width="140" height="32" rx="7"/>
-    </clipPath>
-    <clipPath id="pb-hopper-clip">
-      <rect x="255" y="88" width="11" height="86" rx="5.5"/>
-    </clipPath>
+    <linearGradient id="shade" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".25"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#0b1522" stop-opacity=".16"/></linearGradient>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="var(--shell-low)"/><stop offset=".09" stop-color="var(--shell)"/><stop offset=".5" stop-color="var(--shell-high)"/><stop offset=".91" stop-color="var(--shell)"/><stop offset="1" stop-color="var(--shell-low)"/></linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--shell)"/><stop offset=".45" stop-color="var(--shell-high)"/><stop offset=".8" stop-color="var(--shell)"/><stop offset="1" stop-color="var(--shell-low)"/></linearGradient>
+    <linearGradient id="lip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--shell-high)"/><stop offset=".35" stop-color="var(--shell)"/><stop offset="1" stop-color="var(--shell-low)"/></linearGradient>
+    <radialGradient id="inside" gradientUnits="userSpaceOnUse" cx="160" cy="112" r="104"><stop offset="0" stop-color="#2c343f"/><stop offset=".7" stop-color="#1a1f27"/><stop offset="1" stop-color="#0e1116"/></radialGradient>
+    <radialGradient id="night" gradientUnits="userSpaceOnUse" cx="160" cy="44" r="150"><stop offset="0" stop-color="#ffe9c4" stop-opacity=".62"/><stop offset=".5" stop-color="#ffd9a0" stop-opacity=".18"/><stop offset="1" stop-color="#ffd9a0" stop-opacity="0"/></radialGradient>
+    <linearGradient id="litter" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ddd6c9"/><stop offset=".5" stop-color="#bfb7a9"/><stop offset="1" stop-color="#9c9486"/></linearGradient>
+    <pattern id="grains" width="17" height="13" patternUnits="userSpaceOnUse"><circle cx="3" cy="4" r="1" fill="#8d8577"/><circle cx="11" cy="2.5" r=".8" fill="#f3eee4"/><circle cx="8" cy="9.5" r="1.1" fill="#a59c8d"/><circle cx="15" cy="8" r=".8" fill="#80786b"/></pattern>
+    <pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(38)"><circle cx="4" cy="4" r="1.9" fill="#12161c"/></pattern>
+    <clipPath id="opening"><circle cx="160" cy="132" r="90"/></clipPath>
+    <clipPath id="chamber"><path data-part="front" d="${Yr}"/></clipPath>
+    <clipPath id="store"><path data-part="back" d="${Ot}"/></clipPath>
+    <clipPath id="window"><path d="${eo}"/></clipPath>
+    <clipPath id="body"><path d="${to}"/></clipPath>
   </defs>
 
-  <!-- Grounded ambient shadow -->
-  <ellipse cx="156" cy="290" rx="108" ry="8" fill="url(#pb-floor-shadow)"/>
+  <ellipse cx="160" cy="333.500" rx="112" ry="8.500" fill="url(#ground)"/>
 
-  <!-- Optional rear LitterHopper attachment -->
-  <g class="pb-hopper-group" opacity="0">
-    <path class="pb-hopper-body"
-          d="M208,60 C242,56 268,64 276,86 L280,196 C280,210 268,218 252,218 L220,218 Z"
-          fill="url(#pb-shell-dark)" stroke="rgba(255,255,255,0.14)" stroke-width="1.2"/>
-    <path d="M222,66 L268,76" stroke="url(#pb-rim-metal)" stroke-width="1.3" stroke-linecap="round" opacity="0.5"/>
-    <rect x="255" y="88" width="11" height="86" rx="5.5" fill="#09101a" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
-    <g clip-path="url(#pb-hopper-clip)">
-      <rect class="pb-hopper-fill" x="255" y="106" width="11" height="68" fill="url(#pb-litter-grad)"/>
+  <path d="${to}" fill="url(#base)" stroke="var(--edge)"/>
+  <path d="M67 214C68 232 70 246 72.500 257C76 278 80 294 88 306C97 320 118 330 160 330S223 320 232 306C240 294 244 278 247.500 257C250 246 252 232 253 214Z" fill="url(#front)" stroke="var(--seam)" stroke-width=".9"/>
+  <path d="M72.500 256.500Q160 265.500 247.500 256.500" fill="none" stroke="var(--seam)" stroke-width="1.100"/>
+  <g clip-path="url(#body)" fill="none" stroke="#0b1522"><circle cx="160" cy="135" r="122" stroke-width="9" opacity=".07"/><circle cx="160" cy="133.500" r="121" stroke-width="4" opacity=".1"/></g>
+  <g clip-path="url(#window)">
+    <rect x="84" y="254" width="152" height="40" fill="#0f1217"/>
+    <path data-part="waste" fill="var(--waste)"/>
+    <path data-part="crest" fill="none" stroke="var(--waste-light)" stroke-width="1.500"/>
+    <g data-part="drops">${We}</g>
+    <path d="M84 254H236V264Q160 269 84 264Z" fill="#000" opacity=".3"/>
+  </g>
+  <path d="${eo}" fill="none" stroke="var(--seam)" stroke-width="1.100"/>
+
+  <g data-part="globe"><circle cx="160" cy="132" r="110" fill="url(#ring)"/><circle cx="160" cy="132" r="110" fill="#0b1522" opacity=".22"/><circle cx="160" cy="132" r="110" fill="none" stroke="var(--edge)"/></g>
+  <g clip-path="url(#opening)">
+    <circle cx="160" cy="132" r="91" fill="url(#inside)"/>
+    <path d="M160 41A91 91 0 1 0 160.100 41ZM162 50A87 87 0 1 1 161.900 50Z" fill="#000" fill-rule="evenodd" opacity=".35"/>
+    <g data-part="drum">
+      <circle cx="160" cy="132" r="83" fill="none" stroke="#fff" stroke-opacity=".08" stroke-width="7" stroke-dasharray="2.500 11.990"/>
+      <path d="M${I(330,40)}L${I(330,80)}M${I(20,44)}L${I(20,80)}M${I(75,48)}L${I(75,80)}M${I(130,48)}L${I(130,80)}" stroke="#fff" stroke-opacity=".06" stroke-width="2" stroke-linecap="round"/>
+      <path d="${Xr}" fill="#050608" stroke="#56616f" stroke-width="1.500" stroke-linejoin="round"/>
     </g>
-    <circle class="pb-hopper-led" cx="260.5" cy="192" r="3" fill="#34d399"/>
+    <g clip-path="url(#chamber)"><g data-part="frontBed"><path d="M-110 0Q-92 -2.500 -74 0T-38 0T-2 0T34 0T70 0T110 0V190H-110Z" fill="url(#litter)"/><path d="M-110 3H110V190H-110Z" fill="url(#grains)" opacity=".5"/></g></g>
+    <g clip-path="url(#store)"><g data-part="backBed"><path d="M-110 0Q-92 -2.500 -74 0T-38 0T-2 0T34 0T70 0T110 0V190H-110Z" fill="url(#litter)"/><path d="M-110 3H110V190H-110Z" fill="url(#grains)" opacity=".5"/></g></g>
+    <g data-part="sieve">
+      <path d="${Ot}" fill="#3a4452" fill-opacity=".72"/>
+      <path d="${Ot}" fill="url(#holes)"/>
+      <path d="${Pt}" fill="none" stroke="#77859a" stroke-width="2.600" stroke-linecap="round"/>
+    </g>
+    <g data-part="clump">${We}</g><g data-part="clump">${We}</g><g data-part="clump">${We}</g><g data-part="clump">${We}</g>
+    <g data-part="pour" fill="#d8d1c3">${[-9,3,-3,8,-6,1,6,-1].map((s,e)=>`<circle cx="${160+s}" cy="48" r="${e%2?1.7:1.3}" style="--i:${e}"/>`).join("")}</g>
+    <g data-part="cat">
+      <path d="M160 122C140 122 131 140 125 163C118 188 120 206 132 210H188C200 206 202 188 195 163C189 140 180 122 160 122Z" fill="var(--fur)"/>
+      <path d="M125 163C118 188 120 206 132 210H146C137 198 134 180 139 160C134 158 128 158 125 163ZM195 163C202 188 200 206 188 210H174C183 198 186 180 181 160C186 158 192 158 195 163Z" fill="var(--fur-low)" opacity=".55"/>
+      <path d="M144 134C147 152 153 162 160 164C167 162 173 152 176 134Z" fill="var(--fur-high)"/>
+      <path d="M160 170V208" stroke="var(--fur-low)" stroke-width="1.800" stroke-linecap="round"/>
+      <path d="M134 106C133 97 134 86 136.500 79C137.300 76.500 139.800 76.300 141.500 78L152 88.500C157 87.300 163 87.300 168 88.500L178.500 78C180.200 76.300 182.700 76.500 183.500 79C186 86 187 97 186 106C188 124 177 135 160 135S132 124 134 106Z" fill="var(--fur)"/>
+      <path d="M139.300 85L147 92.500C143.500 94.500 141 97 139 100C138.400 95 138.500 90 139.300 85ZM180.700 85L173 92.500C176.500 94.500 179 97 181 100C181.600 95 181.500 90 180.700 85Z" fill="#c99b92" opacity=".75"/>
+      <path d="M160 116C150 116 145.500 121 146 126.500C146.600 132 152 135 160 135S173.400 132 174 126.500C174.500 121 170 116 160 116Z" fill="var(--fur-high)"/>
+      <path d="M144.500 110.500C146 104.500 153 104.500 155 111C152.500 115 146.500 115 144.500 110.500ZM165 111C167 104.500 174 104.500 175.500 110.500C173.500 115 167.500 115 165 111Z" fill="#20262e"/>
+      <circle cx="151.500" cy="108.600" r="1.300" fill="#fff"/><circle cx="171.700" cy="108.600" r="1.300" fill="#fff"/>
+      <path d="M156.800 118.500H163.200L160 122Z" fill="#b9857b"/>
+      <path d="M160 122V124.500M160 124.500C158.500 127 155.500 127.200 154 125.600M160 124.500C161.500 127 164.500 127.200 166 125.600" fill="none" stroke="#8c7d72" stroke-width="1.200" stroke-linecap="round"/>
+    </g>
+    <circle data-part="night" cx="160" cy="132" r="91" fill="url(#night)"/>
+    <path d="M76 170C102 194 130 205 160 205C190 205 218 194 244 170V230H76Z" fill="url(#lip)"/>
+    <path d="M76 170C102 194 130 205 160 205C190 205 218 194 244 170" fill="none" stroke="var(--shell-high)" stroke-width="1.500"/>
+    <g fill="#aeb7c2" opacity=".75"><circle cx="137" cy="50.500" r="1.700"/><circle cx="148.500" cy="48" r="1.700"/><circle cx="160" cy="47" r="1.700"/><circle cx="171.500" cy="48" r="1.700"/><circle cx="183" cy="50.500" r="1.700"/></g>
   </g>
 
-  <!-- Outer bonnet & curved globe housing -->
-  <path class="pb-outer-shell"
-        d="M44,148 C44,58 84,12 150,12 C216,12 256,58 256,148 L250,218 L50,218 Z"
-        fill="url(#pb-shell-dark)" stroke="rgba(255,255,255,0.16)" stroke-width="1.2"/>
-
-  <!-- Outer sculptural rim highlight & inner dark bevel (cleanly above pedestal seam) -->
-  <circle cx="150" cy="124" r="84" fill="none" stroke="url(#pb-rim-metal)" stroke-width="1.6"/>
-  <circle cx="150" cy="124" r="78" fill="#0b111c" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
-
-  <!-- Inner rotating globe cavity -->
-  <circle cx="150" cy="124" r="72" fill="url(#pb-cavity-dark)"/>
-  <g clip-path="url(#pb-cavity-clip)">
-    <!-- Night-light top illumination wash -->
-    <circle class="pb-night-wash" cx="150" cy="124" r="72" fill="url(#pb-night-grad)" opacity="0.5"/>
-
-    <!-- Rotating drum assembly (animates during cleaning/empty) -->
-    <g class="pb-globe-drum">
-      <circle cx="150" cy="124" r="66" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="1.5" stroke-dasharray="14 8"/>
-      <!-- Sifting grate / liner shoulder arcs -->
-      <path d="M86,130 C98,104 118,88 150,88 C182,88 202,104 214,130"
-            fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="2" stroke-linecap="round"/>
-      <!-- Waste drop port pocket at top-back of drum -->
-      <rect x="130" y="58" width="40" height="12" rx="6" fill="#070c14" stroke="rgba(148,163,184,0.18)" stroke-width="1"/>
-      <line x1="108" y1="72" x2="118" y2="88" stroke="rgba(148,163,184,0.18)" stroke-width="1.6" stroke-linecap="round"/>
-      <line x1="192" y1="72" x2="182" y2="88" stroke="rgba(148,163,184,0.18)" stroke-width="1.6" stroke-linecap="round"/>
-    </g>
-
-    <!-- Dynamic litter bed -->
-    <g class="pb-litter-group">
-      <path class="pb-litter-bed"
-            d="M72,160 Q150,166 228,160 L228,202 L72,202 Z"
-            fill="url(#pb-litter-grad)"/>
-      <path class="pb-litter-crest"
-            d="M80,161 Q150,167 220,161"
-            fill="none" stroke="#f8fafc" stroke-width="1.2" opacity="0.45" stroke-linecap="round"/>
-      <g class="pb-litter-specks" fill="#475569" opacity="0.42">
-        <circle cx="118" cy="172" r="1.4"/>
-        <circle cx="136" cy="179" r="1.1"/>
-        <circle cx="152" cy="170" r="1.5"/>
-        <circle cx="168" cy="177" r="1.2"/>
-        <circle cx="185" cy="172" r="1.3"/>
-      </g>
-    </g>
-
-    <!-- Minimalist cat silhouette inside arch when cat_detected is active -->
-    <g class="pb-cat-presence">
-      <path d="M127,174 C126,156 132,141 137,131 L134,118 L143,126 C148,124 152,124 157,126 L166,118 L163,131 C168,141 174,156 173,174 Z"
-            fill="#fbbf24" opacity="0.88"/>
-      <ellipse cx="150" cy="174" rx="28" ry="6" fill="#f59e0b" opacity="0.30"/>
-    </g>
+  <g data-part="bonnet">
+    <path d="M160 12A120 120 0 1 1 159.900 12ZM160 44A88 88 0 1 0 160.100 44Z" fill="url(#ring)" fill-rule="evenodd"/>
+    <path d="M160 12A120 120 0 1 1 159.900 12ZM160 44A88 88 0 1 0 160.100 44Z" fill="url(#shade)" fill-rule="evenodd"/>
+    <circle cx="160" cy="132" r="120" fill="none" stroke="var(--edge)"/>
+    <circle cx="160" cy="129" r="113" fill="none" stroke="var(--shell-low)" stroke-width="1.100"/>
+    <circle cx="160" cy="132" r="88.500" fill="none" stroke="#000" stroke-opacity=".3" stroke-width="1.500"/>
+    <g data-part="light" fill="none" stroke-linecap="round"><path d="${Jr}" stroke="var(--light)" stroke-width="14" opacity=".22"/><path d="${Jr}" stroke="var(--light)" stroke-width="5.500"/></g>
   </g>
-
-  <!-- Curved status LED bezel light bar along upper entry arch -->
-  <path d="M79,98 A79,79 0 0,1 221,98" fill="none" stroke="rgba(15,23,42,0.55)" stroke-width="6.5" stroke-linecap="round"/>
-  <path class="pb-light-bar" d="M79,98 A79,79 0 0,1 221,98"
-        fill="none" stroke-width="4.8" stroke-linecap="round" filter="url(#pb-glow)" opacity="0.92"/>
-
-  <!-- Bezel control button dots (Connect/Cycle/Reset/Empty/Power silhouette) -->
-  <g fill="#64748b" opacity="0.65">
-    <circle cx="126" cy="27" r="2.2"/>
-    <circle cx="138" cy="25.5" r="2.2"/>
-    <circle cx="150" cy="25" r="2.5"/>
-    <circle cx="162" cy="25.5" r="2.2"/>
-    <circle cx="174" cy="27" r="2.2"/>
-  </g>
-
-  <!-- Entry step sill lip (between globe rim and pedestal seam) -->
-  <rect x="104" y="213" width="92" height="6" rx="3" fill="url(#pb-rim-metal)" opacity="0.72"/>
-
-  <!-- Lower base pedestal + waste drawer skirt (cleanly separated below globe rim) -->
-  <path class="pb-base-body"
-        d="M50,220 L250,220 L260,268 C261,278 252,284 238,284 L62,284 C48,284 39,278 40,268 Z"
-        fill="url(#pb-shell-dark)" stroke="rgba(255,255,255,0.16)" stroke-width="1.2"/>
-
-  <!-- Base waste drawer cutaway fill meter -->
-  <rect x="80" y="234" width="140" height="32" rx="7" fill="#09101a" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
-  <g clip-path="url(#pb-drawer-clip)">
-    <path class="pb-drawer-fill" d="M80,268 Z" fill="url(#pb-drawer-ok)"/>
-  </g>
-  <rect x="132" y="272" width="36" height="3.2" rx="1.6" fill="rgba(148,163,184,0.35)"/>
-</svg>
-`;
-
-const ICONS = {
-  gear: "M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z",
-  cycle: "M12,6V9L16,5L12,1V4A8,8 0 0,0 4,12C4,13.57 4.46,15.03 5.24,16.26L6.7,14.8C6.25,13.97 6,13 6,12A6,6 0 0,1 12,6M18.76,7.74L17.3,9.2C17.74,10.04 18,11 18,12A6,6 0 0,1 12,18V15L8,19L12,23V20A8,8 0 0,0 20,12C20,10.43 19.54,8.97 18.76,7.74Z",
-  drawer: "M2,10.96C1.5,10.68 1.35,10.07 1.63,9.59L3.13,7C3.24,6.8 3.41,6.66 3.6,6.58L11.43,2.18C11.59,2.06 11.79,2 12,2C12.21,2 12.41,2.06 12.57,2.18L20.47,6.62C20.66,6.72 20.82,6.88 20.91,7.08L22.36,9.6C22.64,10.08 22.47,10.69 22,10.96L21,11.54V16.5C21,16.88 20.79,17.21 20.47,17.38L12.57,21.82C12.41,21.94 12.21,22 12,22C11.79,22 11.59,21.94 11.43,21.82L3.53,17.38C3.21,17.21 3,16.88 3,16.5V10.96C2.7,11.13 2.32,11.14 2,10.96M12,4.15V4.15L12,10.85V10.85L17.96,7.5L12,4.15M5,15.91L11,19.29V12.58L5,9.21V15.91M19,15.91V12.69L14,15.59C13.67,15.77 13.3,15.76 13,15.6V19.29L19,15.91M13.85,13.36L20.13,9.73L19.55,8.72L13.27,12.35L13.85,13.36Z",
-  reset: "M12,4C14.1,4 16.1,4.8 17.6,6.3C20.7,9.4 20.7,14.5 17.6,17.6C15.8,19.5 13.3,20.2 10.9,19.9L11.4,17.9C13.1,18.1 14.9,17.5 16.2,16.2C18.5,13.9 18.5,10.1 16.2,7.7C15.1,6.6 13.5,6 12,6V10.6L7,5.6L12,0.6V4M6.3,17.6C3.7,15 3.3,11 5.1,7.9L6.6,9.4C5.5,11.6 5.9,14.4 7.8,16.2C8.3,16.7 8.9,17.1 9.6,17.4L9,19.4C8,19 7.1,18.4 6.3,17.6Z",
-  power: "M16.56,5.44L15.11,6.89C16.84,7.94 18,9.83 18,12A6,6 0 0,1 12,18A6,6 0 0,1 6,12C6,9.83 7.16,7.94 8.88,6.88L7.44,5.44C5.36,6.88 4,9.28 4,12A8,8 0 0,0 12,20A8,8 0 0,0 20,12C20,9.28 18.64,6.88 16.56,5.44M13,3H11V13H13",
-  close: "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
-};
-const icon = (name, size) =>
-  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
-
-const meterMarkup = (key, label, tone) => `
-  <button class="pb-meter" data-meter="${key}" type="button">
-    <span class="pb-meter-head">
-      <span class="pb-meter-label">${label}</span>
-      <span class="pb-meter-note"></span>
-      <strong class="pb-meter-value">--</strong>
-    </span>
-    <span class="pb-track"><span class="pb-fill" data-tone="${tone}"></span></span>
-  </button>`;
-
-const CARD_MARKUP = `
-  <ha-card>
-    <div class="pb-shell">
-      <div class="pb-stage" data-state="offline" data-cat="off">${SVG_MARKUP}</div>
-      <div class="pb-panel">
-        <div class="pb-header">
-          <div class="pb-title-wrap">
-            <h2 class="pb-title"></h2>
-            <p class="pb-subtitle"><span class="pb-dot"></span><span class="pb-subtext" role="status"></span></p>
-          </div>
-          <button class="pb-gear" type="button" aria-label="Settings">${icon("gear", 18)}</button>
-        </div>
-        <div class="pb-levels">
-          ${meterMarkup("drawer", "Waste drawer", "ok")}
-          ${meterMarkup("litter", "Litter", "blue")}
-          ${meterMarkup("hopper", "Hopper", "teal")}
-        </div>
-        <div class="pb-chips"></div>
-        <div class="pb-actions">
-          <button class="pb-btn pb-clean" type="button">${icon("cycle", 16)}<span></span></button>
-          <button class="pb-btn pb-reset" type="button">${icon("drawer", 16)}<span></span></button>
-        </div>
-        <button class="pb-footer" type="button"><span class="pb-visit"></span><span class="pb-cycles"></span></button>
+</svg>`;var Nn=38,Dt=class extends k{constructor(){super();this.globe=new wt;this.lying=[];this.seen="";this.raf=0;this.drawnAt=0;this.parts={};this.robot=null,this.clumps=0,this.night=0,this.shell="white",this.dark=!1,this.active=!1}static{this.properties={robot:{attribute:!1},clumps:{type:Number},night:{type:Number},shell:{type:String,reflect:!0},dark:{type:Boolean,reflect:!0},active:{type:Boolean}}}static{this.styles=g`
+    :host { display: block; min-width: 0; --shell: #eef1f5; --shell-high: #fff; --shell-low: #c9d2dc; --edge: #9aa6b3; --seam: #b3bdc8; --waste: #8f8878; --waste-light: #b9b1a0; --clump: #857b6c; --clump-light: #a89d8c; --fur: #d2c9bd; --fur-low: #a69c8f; --fur-high: #efe9e0; --light: transparent; }
+    :host([dark]) { --shell: #e4e8ed; --shell-high: #f7f9fa; --shell-low: #b9c3ce; --edge: #8995a2; }
+    :host([shell="black"]) { --shell: #2b3038; --shell-high: #3d444e; --shell-low: #171b20; --edge: #0d1013; --seam: #4a525d; }
+    :host([shell="black"][dark]) { --edge: #59626e; }
+    svg { display: block; width: 100%; height: 100%; overflow: visible; transition: opacity var(--lu-motion-layer, 220ms) ease; }
+    svg[data-asleep] { opacity: 0.55; }
+    [data-part="globe"] { visibility: hidden; }
+    [data-open] [data-part="globe"] { visibility: visible; }
+    [data-part="bonnet"] { transform-origin: 60px 190px; transition: transform 420ms cubic-bezier(0.3, 0, 0.2, 1); }
+    [data-open] [data-part="bonnet"] { transform: rotate(5deg) translateY(-7px); }
+    [data-part="cat"] { opacity: 0; transition: opacity 260ms ease; }
+    [data-cat] [data-part="cat"] { opacity: 1; }
+    [data-part="light"] { transition: stroke 260ms ease; }
+    [data-full="warn"] { --waste: #a08a55; --waste-light: #cdb679; }
+    [data-full="bad"] { --waste: #a5604f; --waste-light: #d58d7a; }
+    [data-part="drops"], [data-part="pour"] { visibility: hidden; }
+    [data-pouring] [data-part="pour"] { visibility: visible; }
+    @media (prefers-reduced-motion: no-preference) {
+      [data-blink] [data-part="light"] { animation: blink 2.4s ease-in-out infinite; }
+      [data-pouring] [data-part="pour"] circle { animation: pour 640ms cubic-bezier(0.5, 0, 0.9, 0.6) calc(var(--i) * -80ms) infinite; }
+    }
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+    @keyframes pour { to { transform: translateY(var(--fall, 126px)); } }
+  `}disconnectedCallback(){super.disconnectedCallback(),cancelAnimationFrame(this.raf),this.raf=0}render(){return u`${zr(io)}`}firstUpdated(){for(let t of this.renderRoot.querySelectorAll("[data-part]"))(this.parts[t.dataset.part]??=[]).push(t)}updated(t){let i=this.robot;if(!i)return;let r=this.renderRoot.querySelector("svg"),o=qr(i);r.toggleAttribute("data-cat",i.catInside),r.toggleAttribute("data-asleep",o.color==="off"),r.toggleAttribute("data-open",i.status==="bonnet_removed"),r.toggleAttribute("data-blink",o.blink),r.toggleAttribute("data-pouring",i.hopper?.running===!0),r.dataset.full=i.drawer.tone,this.style.setProperty("--light",{blue:"#2f6bff",red:"#f0402f",green:"#22c55e",yellow:"#f5b301",purple:"#8b5cf6",off:"transparent"}[o.color]),this.parts.night[0].setAttribute("opacity",o.color==="off"?"0":String(this.night));let n=y=>(Ge.bottom-Math.min(100,y)/100*Ge.height).toFixed(1),[l,a]=[n(i.drawer.sides),n(i.drawer.top)],d=`M84 ${l}C118 ${l} 130 ${a} 160 ${a}S202 ${l} 236 ${l}`;this.parts.crest[0].setAttribute("d",i.drawer.percent?d:""),this.parts.waste[0].setAttribute("d",i.drawer.percent?`${d}V294H84Z`:"");let{angle:c,velocity:p}=i.globe,f=`${c.toFixed(1)} ${p}`,m=performance.now(),v=this.seen==="";f!==this.seen&&(this.seen=f,this.globe.read(c,p,m)),(v||matchMedia("(prefers-reduced-motion: reduce)").matches)&&this.globe.jump(m),this.layLitter(i,v),(v||t.has("robot")||t.has("clumps"))&&this.draw(),this.active&&this.run()}layLitter(t,i){!t.globe.moving&&Math.abs(t.globe.angle)<2&&Math.abs(this.globe.angle)<2?(this.lying.length!==this.clumps||this.lying.some(o=>o.gone))&&(this.lying=Ii(this.clumps,$e(0,t.litter.percent).front)):i&&t.globe.angle<0&&t.globe.velocity<=0&&(this.lying=Qr(this.clumps,this.globe.angle,this.globe.lean,t.litter.percent))}run(){if(this.raf||matchMedia("(prefers-reduced-motion: reduce)").matches)return;let t=i=>{if(this.raf=0,!this.active||!this.isConnected)return;if(i-this.drawnAt<Nn){this.raf=requestAnimationFrame(t);return}let r=Math.min(75,Math.max(1,Math.round((i-this.drawnAt)/20)));this.drawnAt=i;let o=this.globe.step(i),n=$e(this.globe.angle,this.robot?.litter.percent??null).front,l=this.lying.map(d=>({...d}));for(let d=0;d<r;d++)Hi(this.lying,this.globe.angle,this.globe.lean,n);let a=!1;for(let[d,c]of this.lying.entries()){let{x:p,y:f,gone:m}=l[d];c.gone&&!m&&this.drop(d),a||=!c.gone&&Math.abs(c.x-p)+Math.abs(c.y-f)>.2}this.draw(),(o||a)&&(this.raf=requestAnimationFrame(t))};this.raf=requestAnimationFrame(t)}draw(){let{angle:t,lean:i}=this.globe,r=$e(t,this.robot?.litter.percent??null),o=`rotate(${t.toFixed(2)} ${160} ${132})`;for(let n of["front","back","drum","sieve"])this.parts[n][0].setAttribute("transform",o);for(let[n,l]of[["frontBed",r.front],["backBed",r.back]]){let a=this.parts[n][0];a.style.display=l>86-.5?"none":"",a.setAttribute("transform",`translate(${160} ${132}) rotate(${i.toFixed(2)}) translate(0 ${l.toFixed(2)})`)}for(let[n,l]of this.parts.clump.entries()){let a=this.lying[n];l.style.display=!a||a.gone?"none":"",a&&l.setAttribute("transform",`translate(${a.x.toFixed(1)} ${a.y.toFixed(1)})`)}this.robot?.hopper?.running&&this.style.setProperty("--fall",`${(132+r.front-48).toFixed(0)}px`)}drop(t){let i=160+(t%2?18:-14)*(t>1?1.6:.6),r=Ge.bottom-(this.robot?.drawer.top??0)/100*Ge.height-3;this.parts.drops[0].animate([{transform:`translate(${i}px, 248px)`,visibility:"visible"},{transform:`translate(${i}px, ${Math.max(266,r)}px)`,visibility:"visible"}],{duration:380,delay:160,easing:"cubic-bezier(0.5, 0, 0.9, 0.6)",fill:"backwards"})}};var K=be(class extends ee{constructor(s){if(super(s),s.type!==W.PROPERTY&&s.type!==W.ATTRIBUTE&&s.type!==W.BOOLEAN_ATTRIBUTE)throw Error("The `live` directive is not allowed on child or event bindings");if(!Xs(s))throw Error("`live` bindings can only contain a single expression")}render(s){return s}update(s,[e]){if(e===T||e===h)return e;let t=s.element,i=s.name;if(s.type===W.PROPERTY){if(e===t[i])return T}else if(s.type===W.BOOLEAN_ATTRIBUTE){if(!!e===t.hasAttribute(i))return T}else if(s.type===W.ATTRIBUTE&&t.getAttribute(i)===e+"")return T;return ft(s),e}});var so=[{value:"cleaning",label:"Cleaning"},{value:"night",label:"Lights"},{value:"care",label:"Care"},{value:"robot",label:"Robot"}],Ht=class extends M{static{this.styles=[P,g`
+      .tabs { position: sticky; top: 0; z-index: 1; margin: 0 -4px; padding: 0 4px 12px; background: linear-gradient(var(--lu-sheet) 80%, transparent); }
+      .list { display: flex; flex-direction: column; gap: 8px; }
+      .tile { display: flex; flex-direction: column; gap: 4px; padding: 10px 16px; border-radius: var(--lu-radius-row); background: var(--lu-tile); }
+      .times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9em), 1fr)); gap: 10px; padding-bottom: 4px; }
+      .times label { display: grid; gap: 4px; min-width: 0; }
+      input[type="time"] { width: 100%; min-height: 48px; min-width: 0; padding: 0 12px; border: 1px solid var(--lu-edge); border-radius: var(--lu-radius-control); background: var(--lu-tile); color: var(--lu-ink); font: inherit; }
+      input:focus-visible { outline: 2px solid var(--lu-focus); outline-offset: 2px; }
+      .verdict { display: flex; align-items: center; gap: 10px; padding: 4px 4px 8px; font-weight: 600; }
+      .verdict .icon { color: var(--tone); --lu-icon: 24px; }
+      .fact { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 48px; padding: 6px 4px; border-bottom: 1px solid var(--lu-track-off); }
+      .fact span:last-child { display: inline-flex; align-items: center; gap: 6px; text-align: end; color: var(--lu-ink-2); font-size: var(--lu-type-label); line-height: 1.35; font-variant-numeric: tabular-nums; }
+      .fact .icon { color: var(--lu-warning); }
+      @media (hover: hover) and (pointer: fine) { .fact:hover { background: var(--lu-material-hover-wash); } }
+    `]}render(){let{c:e}=this,t=so.find(({value:i})=>i===e.page)?.value;return u`<poobot-lu-sheet engine="native" .history=${!1} ?open=${t!==void 0} heading="Settings" @lu-close=${i=>{i.stopPropagation(),t&&e.close()}}>
+      ${t&&e.robot?u`<div class="tabs"><poobot-lu-choice as="tab" label="Settings" .options=${[...so]} .value=${K(t)} @lu-change=${i=>e.open(i.detail.value)}></poobot-lu-choice></div>
+            <div class="list" role="tabpanel">${this[t]()}</div>`:h}
+    </poobot-lu-sheet>`}cleaning(){return[this.slider("waitTime","Wait after a visit","Gives the litter time to clump"),this.toggle("autoCycle","Clean by itself","Off: only when you say so"),this.toggle("smartDetection","Ignore false alarms","A cat only counts when the scale and the entrance both see one"),this.toggle("odorControl","Clean sooner after a smelly visit"),this.toggle("buttonLock","Lock the buttons on the robot")]}night(){let{c:e}=this,t=e.state("sleepStart"),i=e.state("sleepEnd"),r=e.ops.shown("sleepSchedule",e.state("sleepSchedule")?.state)==="on",o=(n,l)=>u`<label><span class="quiet">${l}</span><input type="time" ?disabled=${!e.known(n)||e.ops.busy(n)} .value=${K(String(e.ops.shown(n,e.state(n).state.slice(0,5))))} @change=${a=>a.target.value&&e.setTime(n,a.target.value)}></label>`;return[this.toggle("sleepSchedule","Sleep every night","Lights off, and no cleaning until it wakes"),t&&i&&r?u`<poobot-lu-setting stack heading="Its night" ?busy=${e.ops.pending("sleepStart")||e.ops.pending("sleepEnd")} error=${e.ops.error("sleepStart")||e.ops.error("sleepEnd")}><div class="times">${o("sleepStart","Asleep at")}${o("sleepEnd","Awake at")}</div></poobot-lu-setting>`:h,this.choice("nightLightMode","Night light in the globe"),this.slider("nightLightBrightness","Night light brightness"),this.slider("panelBright",e.state("panelDark")?"Light bar in a bright room":"Light bar"),this.slider("panelDark","Light bar in a dark room"),this.slider("panelDimsBelow","The room is dark below"),this.slider("panelBrightensAbove","The room is bright above")]}care(){let{c:e}=this,t=e.robot;return[this.job("replaceFilter","Change the filter","Turns the globe so you can reach it","Turn",t.resting),e.state("emptyCycle")?u`<poobot-lu-setting stack heading="Empty the globe" detail="For a deep clean: all litter goes into the drawer" error=${e.ops.error("emptyCycle")}>
+            <poobot-lu-hold-button kind="danger" icon="mdi:delete-sweep-outline" label="Hold to empty" confirm-label="Empty it" ?busy=${e.ops.pending("emptyCycle")} ?disabled=${!t.canClean} @lu-confirm=${()=>void e.job("emptyCycle")}></poobot-lu-hold-button>
+          </poobot-lu-setting>`:h,this.job("tareScale","Zero the scale","When weights look wrong. Nothing may touch the robot","Zero",t.resting),this.job("refresh","Read the robot again","","Refresh",!0),this.toggle("power","Robot power","Off: nothing is cleaned",!t.clear&&e.state("power")?.state==="off")]}robot(){let{c:e}=this,t=Wr(e.hass.states,e.found,e.robot,e.now),i=t.filter(a=>a.warn).length,r=e.state("firmwareUpdate"),{installed_version:o,latest_version:n}=r?.attributes??{},l=e.update==="ready";return[t.length?u`<div><p class="verdict ${i?"warn":"ok"}">${_(i?"mdi:alert-outline":"mdi:check-circle-outline")}${i?`${i===1?"One thing":`${i} things`} to look at`:"Everything looks normal"}</p>
+        ${t.map(a=>u`<button class="fact" @click=${()=>this.more(a.role)}><span>${a.label}</span><span>${a.warn?_("mdi:alert-outline"):h}${a.value}</span></button>`)}</div>`:h,r&&S(r.state)?u`<poobot-lu-setting heading="Firmware" detail=${e.update==="running"?"Updating":l?`${o??"This version"} can be updated to ${n??"a newer one"}`:`${o??"It"} is up to date`} error=${e.ops.error("firmwareUpdate")}>
+            ${l||e.update==="running"?u`<poobot-lu-button kind="primary" label="Update" ?loading=${e.update==="running"||e.ops.pending("firmwareUpdate")} ?disabled=${!e.robot.resting} @click=${()=>e.installUpdate()}></poobot-lu-button>`:h}
+          </poobot-lu-setting>`:h,this.toggle("usbPower","USB port","The socket under the top cover, 5 V and up to 1 A"),this.job("restartModule","Restart the Wi-Fi module","About 15 seconds. The robot itself keeps running","Restart",e.robot.resting||e.robot.status==="offline"),e.canReport?u`<poobot-lu-setting heading="Report a problem" detail="Copies a report without private details" error=${e.ops.error("report")}><poobot-lu-button label="Copy" ?loading=${e.ops.pending("report")} @click=${()=>void e.report()}></poobot-lu-button></poobot-lu-setting>`:h]}toggle(e,t,i="",r=!1){let{c:o}=this,n=o.state(e);if(!n)return h;let l=o.ops.shown(e,n.state)==="on";return n.entity_id.startsWith("switch.")?u`<poobot-lu-setting heading=${t} detail=${i} ?busy=${o.ops.pending(e)} error=${o.ops.error(e)}>
+      <poobot-lu-switch label=${t} .checked=${K(l)} ?disabled=${!S(n.state)||r} @lu-change=${a=>o.setSwitch(e,a.detail.value)}></poobot-lu-switch>
+    </poobot-lu-setting>`:u`<poobot-lu-setting heading=${t} detail=${i}><span class="quiet">${l?"On":"Off"}</span></poobot-lu-setting>`}choice(e,t){let{c:i}=this,r=i.state(e);if(!r)return h;let o=(r.attributes.options??[]).map(n=>({value:n,label:n.replace(/^./,l=>l.toUpperCase())}));return u`<poobot-lu-setting stack heading=${t} error=${i.ops.error(e)}>
+      <poobot-lu-choice label=${t} .options=${o} .value=${K(String(i.ops.shown(e,r.state)))} ?busy=${i.ops.pending(e)} ?disabled=${!S(r.state)} @lu-change=${n=>i.setChoice(e,n.detail.value)}></poobot-lu-choice>
+    </poobot-lu-setting>`}slider(e,t,i=""){let{c:r}=this,o=r.state(e);if(!o)return h;if(o.entity_id.startsWith("select."))return this.choice(e,t);let{min:n=0,max:l=100,step:a=1,unit_of_measurement:d=""}=o.attributes,c=x(o.state);return u`<div class="tile">
+      <poobot-lu-slider stack label=${t} unit=${d} min=${n} max=${l} step=${a} .value=${K(r.ops.shown(e,c)??n)} ?disabled=${c===null} @lu-change=${p=>r.setNumber(e,p.detail.value)}></poobot-lu-slider>
+      ${i?u`<span class="quiet">${i}</span>`:h}${this.problem(e)}
+    </div>`}job(e,t,i,r,o){let{c:n}=this,l=n.state(e);if(!l)return h;let a=o&&l.state!=="unavailable";return u`<poobot-lu-setting heading=${t} detail=${a?i:"The robot has to stand still, with nobody near"} error=${n.ops.error(e)}>
+      <poobot-lu-button label=${r} ?loading=${n.ops.pending(e)} ?disabled=${!a} @click=${()=>void n.job(e)}></poobot-lu-button>
+    </poobot-lu-setting>`}more(e){let t=this.c.found.map[e];t&&this.dispatchEvent(new CustomEvent("hass-more-info",{detail:{entityId:t},bubbles:!0,composed:!0}))}};var It=class extends M{get open(){return this.c.page===this.page}sheet(e,t,i,r){return u`<poobot-lu-sheet engine="native" .history=${!1} ?open=${this.open} heading=${e} subheading=${t} @lu-close=${o=>{o.stopPropagation(),this.open&&this.c.close()}}>
+      ${this.open&&this.c.robot?u`<div class="sheet">${i()}</div>`:h}
+      ${this.open&&this.c.robot&&r?u`<div slot="footer" class="footer">${r()}</div>`:h}
+    </poobot-lu-sheet>`}},Nt=class extends It{constructor(){super();this.asked=!1;this._week=null}static{this.properties={...M.properties,_week:{state:!0}}}updated(){this.open?this.asked||(this.asked=!0,this.c.trend(this.level).then(t=>this._week=t,()=>this._week=[])):this.asked=!1}week(t){return this._week?.length===0?h:u`<section><h3>Last 7 days</h3><poobot-trend .points=${this._week} .hass=${this.c.hass} label=${t}></poobot-trend></section>`}},oo=g`
+  .footer { display: flex; flex-direction: column; gap: 10px; }
+  .gauge { display: flex; flex-direction: column; gap: 10px; }
+  .gauge > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .gauge strong { font-size: 34px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+`,Ut=class extends Nt{constructor(){super(...arguments);this.page="drawer";this.level="wasteDrawer"}static{this.styles=[P,oo,g`
+      ol { display: flex; flex-direction: column; gap: 4px; list-style: none; counter-reset: step; }
+      li { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 8px 14px; border-radius: var(--lu-radius-row); background: var(--lu-tile); counter-increment: step; line-height: 1.35; }
+      li::before { content: counter(step); flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--lu-glass-raised); font-weight: 600; }
+    `]}render(){let{c:t}=this,{drawer:i}=t.robot??{},r=t.robot&&At(t.robot)[0],o=r?.note?r.note.replace(/^./,n=>n.toUpperCase()):"";return this.sheet("Waste drawer",o,()=>{let n=[i.top-(i.percent??0)>=5?`Highest pile ${Math.round(i.top)}%`:"",i.cycles===null?"":`${_e(Math.round(i.cycles),"clean")} since it was emptied`].filter(Boolean);return u`
+        <section class="gauge ${i.tone}">
+          <div><strong>${i.percent===null?"Not known":`${Math.round(i.percent)}%`}</strong><span class="quiet">${n.join(", ")}</span></div>
+          <span class="bar"><i style=${`width:${i.percent??0}%`}></i>${r.mark===null?h:u`<b style=${`left:${r.mark}%`}></b>`}</span>
+        </section>
+        <section><h3>Emptying it</h3><ol>
+          <li>Pull the drawer out and change the bag</li>
+          <li>Slide it back in, all the way</li>
+          <li>Press the button below, so the robot knows</li>
+        </ol></section>
+        ${this.week("The drawer's level over the last week")}
+      `},()=>{let{ops:n,robot:l,found:a}=t,d=n.pending("drawer"),c=a.preset==="litterrobot";return u`${this.problem("drawer")}
+        ${l.canReset||d?c?u`<p class="quiet">Through the cloud this may start a clean.</p>`:h:u`<p class="quiet">The robot has to stand still, with nobody near.</p>`}
+        <poobot-lu-button fill kind="primary" icon="mdi:check" label=${d?"Telling the robot":"Done, it is empty"} ?loading=${d} ?disabled=${!l.canReset&&!d} @click=${()=>void t.emptied()}></poobot-lu-button>`})}},Ft=class extends Nt{constructor(){super(...arguments);this.page="litter";this.level="litterLevel"}static{this.styles=[P,oo,g`.tile { padding: 10px 16px; border-radius: var(--lu-radius-row); background: var(--lu-tile); }`]}render(){let{c:t}=this,{litter:i,hopper:r}=t.robot??{},o=i&&i.low?"Low. Fill up to the line inside the globe":"";return this.sheet("Litter",o,()=>{let n=t.state("hopperEnabled"),l=t.state("dispenseTime"),a=x(l?.state),d=r?r.stuck?"Jammed":r.running?"Adding litter":r.empty?"Needs litter":r.percent===null?"Ready":`${Math.round(r.percent)}% full`:"Not connected";return u`
+        <section class="gauge ${i.low?"warn":"ok"}">
+          <div><strong>${i.percent===null?"Not known":`${Math.round(i.percent)}%`}</strong><span class="quiet">in the globe</span></div>
+          <span class="bar"><i style=${`width:${i.percent??0}%`}></i></span>
+        </section>
+        ${n||t.state("hopperStatus")?u`<section>
+              <h3>LitterHopper</h3>
+              <poobot-lu-setting heading="Top up by itself" detail=${d} ?busy=${t.ops.busy("hopperEnabled")} error=${t.ops.error("hopperEnabled")}>
+                ${n?.entity_id.startsWith("switch.")?u`<poobot-lu-switch label="Top up by itself" .checked=${K(t.ops.shown("hopperEnabled",n.state)==="on")} ?disabled=${!t.known("hopperEnabled")} @lu-change=${c=>t.setSwitch("hopperEnabled",c.detail.value)}></poobot-lu-switch>`:h}
+              </poobot-lu-setting>
+              ${l&&a!==null?u`<div class="tile"><poobot-lu-slider stack label="Amount to add by hand" unit="s" min=${Number(l.attributes.min??1)} max=${Number(l.attributes.max??20)} step=${Number(l.attributes.step??1)} .value=${K(t.ops.shown("dispenseTime",a))} @lu-change=${c=>t.setNumber("dispenseTime",c.detail.value)}></poobot-lu-slider></div>`:h}
+            </section>`:h}
+        ${this.week("The litter's level over the last week")}
+      `},t.state("dispenseLitter")?()=>{let n=t.ops.pending("dispense");return u`${this.problem("dispense","dispenseTime")}
+        ${t.robot.canDispense||n?h:u`<p class="quiet">${r?"The robot has to stand still, with nobody near.":"The hopper is not there."}</p>`}
+        <poobot-lu-button fill icon="mdi:tray-arrow-down" label="Add litter now" ?loading=${n} ?disabled=${!t.robot.canDispense&&!n} @click=${()=>t.addLitter()}></poobot-lu-button>`}:void 0)}},ro=864e5,Bt=class extends It{constructor(){super();this.page="visits";this._all=!1}static{this.properties={...M.properties,_all:{state:!0}}}static{this.styles=[P,g`
+      .cat { display: flex; align-items: center; gap: 14px; --face: 48px; }
+      .cat div { min-width: 0; }
+      .cat strong { display: block; font-size: var(--lu-type-title); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+      .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+      .day { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px; height: 104px; font-size: var(--lu-type-caption); color: var(--lu-ink-2); font-variant-numeric: tabular-nums; }
+      .day i { width: 100%; max-width: 34px; min-height: 3px; border-radius: 6px; background: var(--cat); }
+      .day.now { color: var(--lu-ink); font-weight: 600; }
+      .day:not(.now) i { opacity: 0.55; }
+      .list { display: flex; flex-direction: column; }
+      .row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 48px; padding: 6px 4px; border-bottom: 1px solid var(--lu-track-off); }
+      .row:last-of-type { border-bottom: 0; }
+      .row i { width: 12px; height: 12px; border-radius: 50%; background: var(--cat); }
+      .row span { font-variant-numeric: tabular-nums; }
+      .row .quiet { text-align: end; }
+    `]}weightOf(t){if(t.weight===null)return"";let{unit:i}=this.c.robot.visit;return`${(i==="kg"?t.weight/2.20462:t.weight).toFixed(1)} ${i}`}week(t,i){let{c:r}=this,o=new Date(r.now).setHours(0,0,0,0),n=Array.from({length:7},(y,L)=>{let N=new Date(o).setDate(new Date(o).getDate()-6+L);return{from:N,count:t.filter(Se=>Se.at>=N&&Se.at<N+ro).length}}),l=Math.max(4,...n.map(y=>y.count)),a=new Intl.DateTimeFormat(r.hass.locale?.language??r.hass.language,{weekday:"short"}),d=t.map(y=>y.seconds).filter(y=>y!==null).sort((y,L)=>y-L),c=d[Math.floor(d.length/2)],p=i?.weight?r.hass.states[i.weight]:void 0,f=x(p?.state),m=i?r.picture(i):"",v=[f===null?"":`${f.toFixed(1)} ${String(p.attributes.unit_of_measurement??r.robot.visit.unit)}`,c?`usually stays ${ue(c)}`:""].filter(Boolean).join(", ");return u`<section style=${`--cat:${i?.color??"var(--lu-ink-2)"}`}>
+      ${i?u`<div class="cat"><span class="face">${m?u`<img src=${m} alt="">`:_("mdi:cat")}</span><div><strong>${i.name}</strong><span class="quiet">${v}</span></div></div>`:u`<h3>Visits a day</h3>`}
+      <div class="days">${n.map(({from:y,count:L})=>u`<div class="day ${y===o?"now":""}"><span>${L||""}</span><i style=${`height:${L/l*58}px`}></i><span>${a.format(y)}</span></div>`)}</div>
+    </section>`}render(){let{c:t}=this,i=t.diary?.visits??[],r=t.cats,o=i.at(-1);return this.sheet("Visits",o?`Last one ${Ct(o.at,t.now)}`:"",()=>{let n=i.toReversed().slice(0,this._all?100:8),l=t.hass.locale?.language??t.hass.language;return u`
+        ${r.length?r.map(a=>this.week(i.filter(d=>t.catOf(d)?.name===a.name),a)):this.week(i,null)}
+        ${n.length?u`<section><h3>Latest</h3><div class="list">
+              ${n.map(a=>{let d=t.catOf(a),c=t.now-a.at<ro&&new Date(a.at).getDate()===new Date(t.now).getDate();return u`<div class="row" style=${`--cat:${d?.color??"var(--lu-ink-3)"}`}><i></i><span>${c?"":`${new Intl.DateTimeFormat(l,{weekday:"short"}).format(a.at)} `}${he(a.at,t.hass)}${d?`, ${d.name}`:r.length?", not sure who":""}</span><span class="quiet">${[this.weightOf(a),a.seconds?ue(a.seconds):""].filter(Boolean).join(", ")}</span></div>`})}
+            </div>
+            ${i.length>n.length?u`<poobot-lu-button fill label=${`All ${i.length} of this week`} @click=${()=>this._all=!0}></poobot-lu-button>`:h}</section>`:u`<p class="quiet">No visits yet. They appear here as soon as a cat was there.</p>`}
+      `})}};var Ke=7*864e5,Vt=class extends k{constructor(){super();this.look=t=>{let i=t.currentTarget;if(t.type==="pointerdown")i.setPointerCapture(t.pointerId);else if(!i.hasPointerCapture(t.pointerId))return;let{left:r,width:o}=i.getBoundingClientRect();this._at=Date.now()-Ke+Math.max(0,Math.min(1,(t.clientX-r)/o))*Ke};this.points=null,this.label="",this._at=null}static{this.properties={points:{attribute:!1},hass:{attribute:!1},label:{type:String},_at:{state:!0}}}static{this.styles=[P,g`
+      .plot { position: relative; height: 72px; touch-action: pan-y; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+      svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+      .line { fill: none; stroke: var(--lu-ink); stroke-opacity: 0.7; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+      .area { fill: var(--lu-ink); fill-opacity: 0.07; }
+      .grid { stroke: var(--lu-track-off); vector-effect: non-scaling-stroke; }
+      .mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--lu-accent); }
+      .foot { display: flex; justify-content: space-between; gap: 12px; min-height: 22px; margin-top: 6px; color: var(--lu-ink-2); font-size: var(--lu-type-label); line-height: 1.4; font-variant-numeric: tabular-nums; }
+    `]}render(){let i=Date.now()-Ke,r=this.points??[],o=c=>Math.max(0,(c-i)/Ke*700),n=r.map(({at:c,value:p},f)=>`${f?`H${o(c).toFixed(1)}V`:`M${o(c).toFixed(1)} `}${(100-Math.max(0,Math.min(100,p))).toFixed(1)}`).join(""),l=this._at===null?void 0:r.findLast(c=>c.at<=this._at),a=this.hass?.locale?.language??this.hass?.language,d=this._at===null?"":`${new Intl.DateTimeFormat(a,{weekday:"long"}).format(this._at)}, ${he(this._at,this.hass)}`;return u`<div class="plot" role="img" aria-label=${this.label} @pointerdown=${this.look} @pointermove=${this.look} @pointerup=${()=>this._at=null} @pointercancel=${()=>this._at=null}>
+        <svg viewBox="0 0 700 100" preserveAspectRatio="none" aria-hidden="true">
+          <path class="grid" d="M0 0H700M0 50H700M0 100H700" />
+          ${n?at`<path class="area" d=${`${n}H700V100H${o(r[0].at).toFixed(1)}Z`} /><path class="line" d=${`${n}H700`} />`:""}
+        </svg>
+        ${this._at===null?"":u`<span class="mark" style=${`left:${((this._at-i)/Ke*100).toFixed(2)}%`}></span>`}
       </div>
-    </div>
-  </ha-card>
-  <dialog class="pb-dialog" aria-labelledby="pb-dlg-title">
-    <div class="pb-dlg-head">
-      <h3 class="pb-dlg-title" id="pb-dlg-title" tabindex="-1" autofocus></h3>
-      <button class="pb-dlg-close" type="button" aria-label="Close">${icon("close", 20)}</button>
-    </div>
-    <div class="pb-dlg-body"></div>
-  </dialog>`;
-
-const CONFIRM_MS = 4000;
-const PENDING_MS = 4000;
-
-/** Builds the rows of the settings sheet and keeps them in step with the robot while it is open. */
-class SettingsSheet {
-  constructor(card, body) {
-    this._card = card;
-    this._body = body;
-    this._updaters = [];
-  }
-
-  build() {
-    this._updaters = [];
-    this._body.replaceChildren();
-    const has = (...roles) => roles.some((role) => this._card.state(role));
-
-    if (has("waitTime", "autoCycle", "smartDetection", "buttonLock", "odorControl")) {
-      const g = this._group("Cleaning");
-      this._range(g, "waitTime", "Wait after a visit", "Time for the litter to clump before cleaning.");
-      this._toggle(g, "autoCycle", "Clean automatically", "When off, the robot only cleans when you ask it to.");
-      this._toggle(g, "smartDetection", "Ignore false alarms", "Only counts a cat when both the scale and the entrance sensor see one.");
-      this._toggle(g, "odorControl", "Clean sooner after a smelly visit");
-      this._toggle(g, "buttonLock", "Lock the buttons on the robot");
-    }
-    if (has("sleepSchedule", "nightLightMode", "nightLightBrightness", "panelBright")) {
-      const g = this._group("Night and lights");
-      this._toggle(g, "sleepSchedule", "Sleep every night", "Lights off and no automatic cleaning until it wakes up.");
-      this._times(g);
-      this._choice(g, "nightLightMode", "Night light");
-      this._range(g, "nightLightBrightness", "Night light brightness");
-      this._range(g, "panelBright", this._card.state("panelDark") ? "Panel in a bright room" : "Panel brightness");
-      this._range(g, "panelDark", "Panel in a dark room");
-    }
-    if (has("hopperEnabled")) {
-      const g = this._group("LitterHopper");
-      this._toggle(g, "hopperEnabled", "Top up litter automatically");
-      this._info(g, "hopperStatus", "Hopper", () => {
-        const hopper = this._card.view.hopper;
-        if (!hopper) return this._text("hopperStatus");
-        if (hopper.running) return "Adding litter now";
-        if (hopper.empty) return "Needs litter";
-        return hopper.percent === null ? this._text("hopperStatus") : `About ${Math.round(hopper.percent)}% full`;
-      });
-      this._range(g, "dispenseTime", "Amount to add by hand");
-      this._action(g, "dispenseLitter", "Add litter now", "Add litter", {
-        ready: (view) => view.canDispense, why: "Available when the hopper is on and the robot is ready.", confirm: "Add it now?",
-      });
-    }
-    if (has("emptyCycle", "replaceFilter", "tareScale", "refresh", "power")) {
-      const g = this._group("Care");
-      this._action(g, "emptyCycle", "Empty the globe", "Empty", {
-        ready: (view) => view.canClean, confirm: "Dump all litter?", hint: "Turns all litter into the drawer, for a deep clean.",
-      });
-      this._action(g, "replaceFilter", "Change the filter", "Turn globe", {
-        ready: (view) => view.resting, confirm: "Turn it now?", hint: "Turns the globe so you can reach the filter. Press Reset when done.",
-      });
-      this._action(g, "tareScale", "Zero the scale", "Zero", {
-        ready: (view) => view.resting, confirm: "No cat on it?", hint: "Do this if weights look wrong, with nothing on the step.",
-      });
-      this._action(g, "refresh", "Read the robot again", "Refresh");
-      this._toggle(g, "power", "Robot power", "When off, nothing is cleaned until you turn it back on.",
-        (view, on) => !on || view.clear); // it starts with a cycle
-    }
-    this._health();
-    this._more(has);
-    if (!this._body.childElementCount) {
-      const empty = document.createElement("p");
-      empty.className = "pb-hint";
-      empty.textContent = "No controls found. Check which robot this card is set to.";
-      this._body.append(empty);
-    }
-    this.update();
-  }
-
-  update() {
-    for (const run of this._updaters) run();
-  }
-
-  _text(role) {
-    const state = this._card.state(role)?.state;
-    return isKnown(state) ? state : "Not known yet";
-  }
-
-  _group(title, parent = this._body) {
-    const section = document.createElement("section");
-    section.className = "pb-group";
-    const heading = document.createElement("h4");
-    heading.textContent = title;
-    section.append(heading);
-    parent.append(section);
-    return section;
-  }
-
-  _row(group, label, hint = "", stacked = false) {
-    const row = document.createElement("div");
-    row.className = stacked ? "pb-row pb-stacked" : "pb-row";
-    const text = document.createElement("div");
-    text.className = "pb-row-text";
-    const name = document.createElement("span");
-    name.textContent = label;
-    text.append(name);
-    let small = null;
-    if (hint) {
-      small = document.createElement("small");
-      small.textContent = hint;
-      text.append(small);
-    }
-    row.append(text);
-    group.append(row);
-    return { row, text, small };
-  }
-
-  // Shows the wished-for value until the robot confirms it, then follows the robot again. Every change
-  // gets its own number, so the end of an older one cannot undo a newer one.
-  _track(role, apply) {
-    let pendingUntil = 0;
-    let latest = 0;
-    this._updaters.push(() => {
-      const state = this._card.state(role);
-      if (state && Date.now() >= pendingUntil) apply(state);
-    });
-    return {
-      hold: () => {
-        pendingUntil = Date.now() + PENDING_MS;
-        return ++latest;
-      },
-      release: (change) => {
-        if (change !== latest) return;
-        pendingUntil = 0;
-        this.update();
-      },
-    };
-  }
-
-  async _send(track, domain, service, data) {
-    const change = track.hold();
-    if (!(await this._card.call(domain, service, data))) track.release(change);
-    else window.setTimeout(() => track.release(change), PENDING_MS);
-  }
-
-  _toggle(group, role, label, hint = "", ready = () => true) {
-    const state = this._card.state(role);
-    if (!state) return;
-    const id = state.entity_id;
-    if (!id.startsWith("switch.")) {
-      this._info(group, role, label, () => (this._card.state(role)?.state === "on" ? "On" : "Off"));
-      return;
-    }
-    const { row } = this._row(group, label, hint);
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "pb-switch";
-    button.setAttribute("role", "switch");
-    button.setAttribute("aria-label", label);
-    row.append(button);
-    const track = this._track(role, (current) => {
-      const on = current.state === "on";
-      button.setAttribute("aria-checked", String(on));
-      button.disabled = !isKnown(current.state) || !ready(this._card.view, !on);
-    });
-    button.addEventListener("click", () => {
-      const next = button.getAttribute("aria-checked") !== "true";
-      // Asked again: a cat may have come since the button was drawn, also between two quick taps.
-      if (!ready(this._card.view, next)) return;
-      button.setAttribute("aria-checked", String(next));
-      this._send(track, "switch", next ? "turn_on" : "turn_off", { entity_id: id });
-    });
-  }
-
-  _choice(group, role, label) {
-    const state = this._card.state(role);
-    if (!state) return;
-    const id = state.entity_id;
-    const options = state.attributes?.options || [];
-    const { row } = this._row(group, label, "", options.length > 3);
-    const holder = document.createElement("div");
-    holder.className = "pb-choice";
-    holder.setAttribute("role", "radiogroup");
-    holder.setAttribute("aria-label", label);
-    row.append(holder);
-    const buttons = options.map((option) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.setAttribute("role", "radio");
-      button.textContent = String(option).replace(/^./, (c) => c.toUpperCase());
-      holder.append(button);
-      return { button, option };
-    });
-    const show = (value) => buttons.forEach(({ button, option }) => button.setAttribute("aria-checked", String(option === value)));
-    const track = this._track(role, (current) => show(current.state));
-    for (const { button, option } of buttons) {
-      button.addEventListener("click", () => {
-        show(option);
-        this._send(track, "select", "select_option", { entity_id: id, option });
-      });
-    }
-  }
-
-  _range(group, role, label, hint = "") {
-    const state = this._card.state(role);
-    if (!state) return;
-    const id = state.entity_id;
-    if (id.startsWith("select.")) {
-      this._choice(group, role, label);
-      return;
-    }
-    const { min = 0, max = 100, step = 1, unit_of_measurement: unit = "" } = state.attributes || {};
-    const { row, text } = this._row(group, label, hint, true);
-    const value = document.createElement("output");
-    text.firstChild.after(value);
-    const input = document.createElement("input");
-    input.type = "range";
-    input.min = min;
-    input.max = max;
-    input.step = step;
-    input.setAttribute("aria-label", label);
-    row.append(input);
-    const suffix = unit === "%" ? "%" : unit === "s" ? " seconds" : unit ? ` ${unit}` : "";
-    const show = (n) => {
-      value.textContent = n === null ? "--" : `${n}${suffix}`;
-      const span = Number(max) - Number(min);
-      input.style.setProperty("--pb-range", `${n === null || !span ? 0 : ((n - min) / span) * 100}%`);
-    };
-    const track = this._track(role, (current) => {
-      const n = toNumber(current.state);
-      input.disabled = n === null;
-      if (n !== null) input.value = String(n);
-      show(n);
-    });
-    input.addEventListener("input", () => {
-      track.hold();
-      show(Number(input.value));
-    });
-    input.addEventListener("change", () =>
-      this._send(track, id.slice(0, id.indexOf(".")), "set_value", { entity_id: id, value: Number(input.value) })
-    );
-  }
-
-  _times(group) {
-    if (!this._card.state("sleepStart") || !this._card.state("sleepEnd")) return;
-    const { row } = this._row(group, "Hours");
-    const holder = document.createElement("div");
-    holder.className = "pb-times";
-    row.append(holder);
-    for (const [role, label] of [["sleepStart", "Sleep from"], ["sleepEnd", "Wake up at"]]) {
-      const id = this._card.state(role).entity_id;
-      const input = document.createElement("input");
-      input.type = "time";
-      input.setAttribute("aria-label", label);
-      holder.append(input);
-      const track = this._track(role, (current) => {
-        input.disabled = !isKnown(current.state);
-        if (isKnown(current.state)) input.value = String(current.state).slice(0, 5);
-      });
-      input.addEventListener("focus", track.hold);
-      input.addEventListener("change", () => {
-        if (input.value) this._send(track, "time", "set_value", { entity_id: id, time: `${input.value}:00` });
-        else track.release(track.hold());
-      });
-    }
-    this._updaters.push(() => { row.hidden = this._card.state("sleepSchedule")?.state === "off"; });
-  }
-
-  _info(group, role, label, value) {
-    if (!this._card.state(role)) return null;
-    const { row } = this._row(group, label);
-    const output = document.createElement("output");
-    row.append(output);
-    this._updaters.push(() => { output.textContent = value(); });
-    return row;
-  }
-
-  // A button that explains why it is unavailable and asks once before anything that moves litter.
-  // It says "Requested": whether the robot obeyed shows in its status.
-  _action(group, role, label, action, { ready = () => true, why = "Available when the robot is ready.", confirm = "", hint = "" } = {}) {
-    const state = this._card.state(role);
-    if (!state) return;
-    const { row, text, small } = this._row(group, label, hint);
-    const note = small || text.appendChild(document.createElement("small"));
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "pb-small-btn";
-    button.textContent = action;
-    row.append(button);
-    let timer = 0;
-    let armed = false;
-    let busy = false;
-    const rest = () => {
-      armed = busy = false;
-      button.textContent = action;
-      delete button.dataset.armed;
-      this.update();
-    };
-    this._updaters.push(() => {
-      const current = this._card.state(role)?.state;
-      const blocked = current === "unavailable" || !ready(this._card.view);
-      button.disabled = busy || blocked;
-      note.textContent = blocked ? why : hint;
-      note.hidden = !note.textContent;
-    });
-    button.addEventListener("click", async () => {
-      window.clearTimeout(timer);
-      if (confirm && !armed) {
-        armed = true;
-        button.textContent = confirm;
-        button.dataset.armed = "true";
-        timer = window.setTimeout(rest, CONFIRM_MS);
-        return;
-      }
-      busy = true;
-      button.disabled = true;
-      delete button.dataset.armed;
-      const ok = await this._card.press(role);
-      button.textContent = ok ? "Requested" : "Did not work";
-      timer = window.setTimeout(rest, 2500);
-    });
-  }
-
-  _health() {
-    const items = () => describeHealth(this._card.hass.states, this._card.map, Date.now());
-    if (!items().length) return;
-    const group = this._group("Health");
-    const verdict = document.createElement("p");
-    verdict.className = "pb-verdict";
-    const list = document.createElement("div");
-    list.className = "pb-health";
-    group.append(verdict, list);
-    this._updaters.push(() => {
-      const current = items();
-      const problems = current.filter((item) => item.warn).length + this._card.view.alerts.filter((a) => a.tone === "coral").length;
-      verdict.dataset.tone = problems ? "amber" : "ok";
-      verdict.textContent = problems ? `${plural(problems, "thing")} to look at` : "Everything looks normal";
-      while (list.childElementCount > current.length) list.lastElementChild.remove();
-      while (list.childElementCount < current.length) {
-        const row = document.createElement("button");
-        row.type = "button";
-        row.append(document.createElement("span"), document.createElement("strong"));
-        row.addEventListener("click", () => this._card.moreInfo(row.dataset.role));
-        list.append(row);
-      }
-      current.forEach((item, index) => {
-        const row = list.children[index];
-        row.dataset.role = item.role;
-        row.dataset.warn = String(item.warn);
-        row.firstElementChild.textContent = item.label;
-        row.lastElementChild.textContent = item.value;
-      });
-    });
-  }
-
-  _more(has) {
-    const canReport = this._card.hass?.config?.components?.includes("poobots");
-    if (!canReport && !has("usbPower", "panelDimsBelow", "restartModule", "firmwareUpdate")) return;
-    const details = document.createElement("details");
-    details.className = "pb-more";
-    const summary = document.createElement("summary");
-    summary.textContent = "More";
-    details.append(summary);
-    this._body.append(details);
-    this._range(details, "panelDimsBelow", "Dim the panel below this much light");
-    this._range(details, "panelBrightensAbove", "Brighten the panel above this much light");
-    this._toggle(details, "usbPower", "USB port power", "The hidden USB-A socket under the top cover, 5 V and up to 1 A.");
-    this._firmware(details);
-    this._action(details, "restartModule", "Restart the Wi-Fi module", "Restart", {
-      ready: (view) => view.resting || view.status === "offline", confirm: "Restart now?",
-      hint: "Takes about 15 seconds. The robot itself keeps running.",
-    });
-    if (canReport) this._report(details);
-  }
-
-  _firmware(group) {
-    const state = this._card.state("firmwareUpdate");
-    if (!state) return;
-    const { row, small } = this._row(group, "Firmware", " ");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "pb-small-btn";
-    row.append(button);
-    this._updaters.push(() => {
-      const current = this._card.state("firmwareUpdate");
-      const { installed_version: installed, latest_version: latest, in_progress: running } = current?.attributes || {};
-      const available = current?.state === "on";
-      small.textContent = available ? `${installed || "Installed"} can be updated to ${latest || "a new version"}` : `${installed || "Installed version"} is up to date`;
-      button.hidden = !available && !running;
-      button.disabled = Boolean(running) || !this._card.view.resting;
-      button.textContent = running ? "Updating" : "Update";
-    });
-    button.addEventListener("click", () => {
-      button.disabled = true;
-      this._card.call("update", "install", { entity_id: state.entity_id });
-    });
-  }
-
-  _report(group) {
-    const { row } = this._row(group, "Report a problem", "Copies a report with all private details removed.");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "pb-small-btn";
-    button.textContent = "Copy report";
-    row.append(button);
-    button.addEventListener("click", async () => {
-      button.disabled = true;
-      button.textContent = "Collecting";
-      try {
-        const deviceId = this._card.deviceId();
-        const report = await this._card.hass.callWS({
-          type: "poobots/support_report",
-          ...(deviceId ? { device_id: deviceId } : {}),
-        });
-        await copyText(report.markdown);
-        button.textContent = "Copied";
-      } catch (err) {
-        console.warn("Poobot report failed", err);
-        button.textContent = "Did not work";
-      }
-      window.setTimeout(() => {
-        button.disabled = false;
-        button.textContent = "Copy report";
-      }, 2500);
-    });
-  }
-}
-
-// The clipboard API needs HTTPS; many people open Home Assistant over plain HTTP at home.
-async function copyText(text) {
-  if (navigator.clipboard && window.isSecureContext) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.style.cssText = "position:fixed;opacity:0";
-  (document.querySelector("home-assistant")?.shadowRoot || document.body).append(area);
-  area.select();
-  const ok = document.execCommand("copy");
-  area.remove();
-  if (!ok) throw new Error("copy refused");
-}
-
-class PoobotCard extends HTMLElement {
-  constructor() {
-    super();
-    this.attachShadow({ mode: "open" });
-    this._config = {};
-    this._hass = null;
-    this._els = null;
-    this._sheet = null;
-    this._ticker = 0;
-    this._flash = {};
-    this.map = null;
-    this.view = null;
-    this._motion = { phase: 1, angle: 0, paused: false, lastTick: 0, raf: 0, homeSeen: false, dumpSeen: false };
-  }
-
-  static getStubConfig() {
-    return {};
-  }
-
-  static getConfigElement() {
-    return document.createElement("poobot-card-editor");
-  }
-
-  getGridOptions() {
-    return { columns: 12, min_columns: 6, rows: "auto" };
-  }
-
-  getCardSize() {
-    return 5;
-  }
-
-  setConfig(config) {
-    this._config = { ...(config || {}) };
-    this.map = null;
-    if (this._hass) this._render();
-  }
-
-  connectedCallback() {
-    if (this._hass) this._render();
-  }
-
-  disconnectedCallback() {
-    this._stopMotion();
-    window.clearTimeout(this._ticker);
-    this._els?.dialog.close();
-  }
-
-  // Home Assistant hands over a new state object several times a second. Only do work when the
-  // robot itself changed.
-  set hass(hass) {
-    const previous = this._hass;
-    this._hass = hass;
-    if (!previous || previous.entities !== hass.entities || !this.map?.status) this.map = null;
-    if (this.map && previous.themes === hass.themes && this._watched.every((id) => previous.states[id] === hass.states[id])) return;
-    if (this.isConnected) this._render();
-  }
-
-  get hass() {
-    return this._hass;
-  }
-
-  state(role) {
-    const id = this.map?.[role];
-    return id ? this._hass?.states?.[id] : undefined;
-  }
-
-  deviceId() {
-    return this._config.device_id || this._hass?.entities?.[this.map?.status]?.device_id || "";
-  }
-
-  // Home Assistant already shows its own message when a service fails; the card only has to know.
-  async call(domain, service, data) {
-    try {
-      await this._hass.callService(domain, service, data);
-      return true;
-    } catch (err) {
-      console.warn(`Poobot: ${domain}.${service} failed`, err);
-      return false;
-    }
-  }
-
-  press(role) {
-    const id = this.map?.[role];
-    if (!id) return Promise.resolve(false);
-    const [domain, service] = { vacuum: ["vacuum", "start"], switch: ["switch", "turn_on"] }[id.slice(0, id.indexOf("."))] || ["button", "press"];
-    return this.call(domain, service, { entity_id: id });
-  }
-
-  moreInfo(role) {
-    const entityId = this.map?.[role];
-    if (!entityId) return;
-    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
-  }
-
-  _build() {
-    this.shadowRoot.innerHTML = `<style>${STYLES}</style>${CARD_MARKUP}`;
-    const q = (selector) => this.shadowRoot.querySelector(selector);
-    const meter = (key) => {
-      const root = q(`[data-meter="${key}"]`);
-      return { root, value: root.querySelector(".pb-meter-value"), note: root.querySelector(".pb-meter-note"), fill: root.querySelector(".pb-fill") };
-    };
-    this._els = {
-      stage: q(".pb-stage"), outerShell: q(".pb-outer-shell"), baseBody: q(".pb-base-body"),
-      hopperGroup: q(".pb-hopper-group"), hopperBody: q(".pb-hopper-body"), hopperFill: q(".pb-hopper-fill"), hopperLed: q(".pb-hopper-led"),
-      lightBar: q(".pb-light-bar"), nightWash: q(".pb-night-wash"), globeDrum: q(".pb-globe-drum"),
-      litterGroup: q(".pb-litter-group"), litterBed: q(".pb-litter-bed"), litterCrest: q(".pb-litter-crest"), litterSpecks: q(".pb-litter-specks"),
-      drawerFill: q(".pb-drawer-fill"),
-      title: q(".pb-title"), dot: q(".pb-dot"), subtext: q(".pb-subtext"),
-      drawer: meter("drawer"), litter: meter("litter"), hopper: meter("hopper"),
-      chips: q(".pb-chips"), clean: q(".pb-clean"), reset: q(".pb-reset"),
-      footer: q(".pb-footer"), visit: q(".pb-visit"), cycles: q(".pb-cycles"),
-      dialog: q(".pb-dialog"), dialogTitle: q(".pb-dlg-title"),
-    };
-    const e = this._els;
-    e.clean.addEventListener("click", () => this._runButton("clean"));
-    e.reset.addEventListener("click", () => this._runButton("reset"));
-    e.drawer.root.addEventListener("click", () => this.moreInfo("wasteDrawer"));
-    e.litter.root.addEventListener("click", () => this.moreInfo("litterLevel"));
-    e.hopper.root.addEventListener("click", () => this.moreInfo(this.map.hopperLevel ? "hopperLevel" : "hopperStatus"));
-    e.footer.addEventListener("click", () => this.moreInfo(this.map.lastVisit ? "lastVisit" : "totalCycles"));
-    q(".pb-gear").addEventListener("click", () => this._openSettings());
-    q(".pb-dlg-close").addEventListener("click", () => e.dialog.close());
-    e.dialog.addEventListener("click", (event) => {
-      if (event.target === e.dialog) e.dialog.close();
-    });
-    e.dialog.addEventListener("close", () => { this._sheet = null; });
-    this._sheetBody = q(".pb-dlg-body");
-  }
-
-  _openSettings() {
-    if (this._config.settings_hash) {
-      window.history.pushState(null, "", this._config.settings_hash);
-      window.dispatchEvent(new Event("location-changed"));
-      return;
-    }
-    this._els.dialogTitle.textContent = `${this._name()} settings`;
-    this._sheet = new SettingsSheet(this, this._sheetBody);
-    this._sheet.build();
-    this._els.dialog.showModal();
-    this._sheetBody.scrollTop = 0;
-  }
-
-  _name() {
-    return this._config.name || this._hass?.devices?.[this.deviceId()]?.name_by_user || this._hass?.devices?.[this.deviceId()]?.name || "Litter-Robot";
-  }
-
-  async _runButton(key) {
-    const flash = (text, ms, more = {}) => {
-      window.clearTimeout(this._flash[key]?.timer);
-      this._flash[key] = { text, ...more, timer: window.setTimeout(() => { delete this._flash[key]; this._render(); }, ms) };
-      this._render();
-    };
-    const { role, ask, enabled } = describeButtons(this.view, this.map)[key];
-    if (!enabled) return;
-    if (ask && !this._flash[key]?.asking) {
-      flash(ask, CONFIRM_MS, { asking: true });
-      return;
-    }
-    flash("Sending", 10000);
-    flash((await this.press(role)) ? "Requested" : "Did not work", 2500);
-  }
-
-  // Countdowns move every second; "20 min ago" only needs a look now and then.
-  _scheduleTick() {
-    window.clearTimeout(this._ticker);
-    if (!this.isConnected) return;
-    this._ticker = window.setTimeout(() => this._render(), this.view.secondsLeft !== null ? 1000 : 30000);
-  }
-
-  _render() {
-    if (!this._hass) return;
-    if (!this._els) this._build();
-    if (!this.map) {
-      this.map = resolvePoobotEntities(this._hass, this._config);
-      this._watched = Object.keys(this.map).filter((k) => k !== "preset").map((k) => this.map[k]);
-    }
-    const now = Date.now();
-    this.view = describeRobot(this._hass.states, this.map, now);
-    this._renderPicture();
-    this._renderPanel();
-    this._sheet?.update();
-    this._scheduleTick();
-  }
-
-  _renderPicture() {
-    const { _els: e, view } = this;
-    const dark = Boolean(this._hass.themes?.darkMode);
-    this.dataset.theme = dark ? "dark" : "light";
-    for (const part of [e.outerShell, e.baseBody, e.hopperBody]) {
-      part.setAttribute("fill", dark ? "url(#pb-shell-dark)" : "url(#pb-shell-light)");
-      part.setAttribute("stroke", dark ? "rgba(255,255,255,0.16)" : "rgba(15,23,42,0.14)");
-    }
-    e.stage.dataset.state = view.status;
-    e.stage.dataset.tone = view.tone;
-    e.stage.dataset.cat = view.catInside ? "on" : "off";
-    this._syncMotion();
-
-    const mode = String(this.state("nightLightMode")?.state || "").toLowerCase();
-    const brightness = this.state("nightLightBrightness")?.state;
-    const level = toNumber(brightness) ?? { low: 25, medium: 50, high: 100 }[String(brightness).toLowerCase()] ?? 50;
-    e.nightWash.setAttribute("opacity", mode === "off" || view.tone === "muted" ? "0" : String(Math.max(0.15, level / 100).toFixed(2)));
-
-    // Waste in the drawer, with its highest pile in the middle.
-    const [side, top] = [view.drawer.sides, view.drawer.top].map((pct) => (266 - (pct / 100) * 32).toFixed(1));
-    e.drawerFill.setAttribute(
-      "d",
-      view.drawer.percent > 0
-        ? `M80,268 L80,${side} C108,${side} 122,${top} 150,${top} S192,${side} 220,${side} L220,268 Z`
-        : "M80,268 Z"
-    );
-    e.drawerFill.setAttribute("fill", { ok: "url(#pb-drawer-ok)", amber: "url(#pb-drawer-warn)", coral: "url(#pb-drawer-full)" }[this._drawerTone()]);
-
-    const bedY = Math.round(186 - ((view.litter.percent ?? 60) / 100) * 38);
-    e.litterBed.setAttribute("d", `M72,${bedY} Q150,${bedY + 6} 228,${bedY} L228,202 L72,202 Z`);
-    e.litterCrest.setAttribute("d", `M80,${bedY + 1} Q150,${bedY + 7} 220,${bedY + 1}`);
-    e.litterSpecks.setAttribute("transform", `translate(0, ${bedY - 160})`);
-
-    const hopper = view.hopper;
-    e.hopperGroup.setAttribute("opacity", hopper ? "1" : "0");
-    e.stage.dataset.dispensing = hopper?.running ? "on" : "off";
-    const fill = Math.round((86 * (hopper?.empty ? 5 : Math.max(8, hopper?.percent ?? 70))) / 100);
-    e.hopperFill.setAttribute("y", String(174 - fill));
-    e.hopperFill.setAttribute("height", String(fill));
-    e.hopperFill.setAttribute("fill", hopper?.empty ? "url(#pb-drawer-warn)" : "url(#pb-litter-grad)");
-    e.hopperLed.setAttribute("fill", hopper?.running ? "#38bdf8" : hopper?.empty ? "#f59e0b" : "#34d399");
-  }
-
-  _drawerTone() {
-    const { percent, full } = this.view.drawer;
-    return full || percent >= 85 ? "coral" : percent >= 65 ? "amber" : "ok";
-  }
-
-  _renderPanel() {
-    const { _els: e, view } = this;
-    const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
-    set(e.title, this._name());
-    set(e.subtext, view.label);
-    e.dot.dataset.tone = view.tone;
-
-    const meter = (part, percent, note, tone, role) => {
-      set(part.value, percent === null ? "--" : `${Math.round(percent)}%`);
-      set(part.note, note);
-      part.fill.style.width = `${percent ?? 0}%`;
-      part.fill.dataset.tone = tone;
-      part.root.disabled = !this.map[role];
-    };
-    meter(e.drawer, view.drawer.percent, view.drawer.note, this._drawerTone(), "wasteDrawer");
-    meter(e.litter, view.litter.percent, view.litter.low ? "low" : "", view.litter.low ? "amber" : "blue", "litterLevel");
-    const hopper = view.hopper;
-    e.hopper.root.hidden = !hopper || (hopper.percent === null && !hopper.running);
-    if (!e.hopper.root.hidden) {
-      meter(e.hopper, hopper.percent, hopper.running ? "adding litter" : hopper.empty ? "needs litter" : "", hopper.empty ? "amber" : "teal", "hopperStatus");
-    }
-
-    this._renderAlerts();
-
-    const buttons = describeButtons(view, this.map);
-    for (const key of ["clean", "reset"]) {
-      const flash = this._flash[key];
-      set(e[key].lastElementChild, flash?.text || buttons[key].label);
-      this._icon(e[key], buttons[key].icon);
-      e[key].disabled = !buttons[key].enabled || Boolean(flash && !flash.asking);
-    }
-    e.clean.dataset.busy = String(["cleaning", "emptying"].includes(view.status));
-    e.clean.style.setProperty("--pb-progress", `${Math.round((view.progress ?? 0) * 100)}%`);
-    e.reset.dataset.tone = view.drawer.full || view.status === "fault" ? "alert" : "";
-
-    set(e.visit, view.visit);
-    const cycles = toNumber(this.state("totalCycles")?.state);
-    set(e.cycles, cycles === null ? "" : `${cycles.toLocaleString()} cycles`);
-    e.footer.hidden = !view.visit && cycles === null;
-  }
-
-  _icon(button, name) {
-    const path = button.querySelector("path");
-    if (path.getAttribute("d") !== ICONS[name]) path.setAttribute("d", ICONS[name]);
-  }
-
-  // Alerts are updated in place, so a tap is never lost to a redraw.
-  _renderAlerts() {
-    const { chips } = this._els;
-    const { alerts } = this.view;
-    const update = this.state("firmwareUpdate");
-    const shown = update?.attributes?.in_progress ? [...alerts, { text: "Updating firmware", tone: "blue", role: "firmwareUpdate" }]
-      : update?.state === "on" ? [...alerts, { text: "Firmware update ready", tone: "blue", role: "" }] : alerts;
-    while (chips.childElementCount > shown.length) chips.lastElementChild.remove();
-    while (chips.childElementCount < shown.length) {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "pb-chip";
-      chip.addEventListener("click", () => (chip.dataset.role ? this.moreInfo(chip.dataset.role) : this._openSettings()));
-      chips.append(chip);
-    }
-    shown.forEach(({ text, tone, role }, index) => {
-      const chip = chips.children[index];
-      if (chip.textContent !== text) chip.textContent = text;
-      chip.dataset.tone = tone;
-      chip.dataset.role = role;
-    });
-    chips.hidden = !shown.length;
-  }
-
-  // --- Globe movement -----------------------------------------------------------------------------
-
-  _applyAngle(angle) {
-    const { globeDrum, litterGroup } = this._els;
-    const clamped = Math.max(-185, Math.min(45, angle));
-    globeDrum.style.transform = `rotate(${clamped.toFixed(2)}deg)`;
-    // Litter leans with the globe and disappears behind the sifting screen as it turns over.
-    const turned = Math.abs(clamped);
-    litterGroup.style.transform = `rotate(${Math.max(-18, Math.min(18, clamped * 0.28)).toFixed(1)}deg)`;
-    litterGroup.style.opacity = (turned <= 25 ? 1 : Math.max(0.16, 1 - ((turned - 25) / 145) * 0.84)).toFixed(2);
-  }
-
-  _stopMotion() {
-    cancelAnimationFrame(this._motion.raf);
-    this._motion.raf = 0;
-  }
-
-  // Follows the real globe: the reported phase sets the pace, the position magnet corrects drift.
-  _syncMotion() {
-    const { status } = this.view;
-    const { stage, globeDrum, litterGroup } = this._els;
-    const phaseState = this.state("cyclePhase");
-    const reported = toNumber(phaseState?.state);
-    if (reported === null || status === "emptying" || status === "filter") {
-      this._stopMotion();
-      stage.dataset.motion = "css";
-      globeDrum.style.transform = "";
-      litterGroup.style.transform = "";
-      litterGroup.style.opacity = "";
-      return;
-    }
-    stage.dataset.motion = "live";
-    const phase = CYCLE_PHASES[reported] ? reported : 1;
-    const spec = CYCLE_PHASES[phase];
-    const now = Date.now();
-    const m = this._motion;
-    const entered = Date.parse(phaseState.last_changed);
-    const elapsed = Number.isFinite(entered) ? Math.max(0, (now - entered) / 1000) : 0;
-    if (phase !== m.phase || !m.lastTick) {
-      m.phase = phase;
-      m.homeSeen = m.dumpSeen = false;
-      if (phase !== 1) m.angle = spec.start + (spec.end - spec.start) * Math.min(1, elapsed / spec.dur);
-    }
-    const magnet = toNumber(this.state("hallSensor")?.state);
-    if (magnet !== null) {
-      if (phase === 2 && magnet >= 60 && !m.dumpSeen) {
-        m.dumpSeen = true;
-        m.angle = -176;
-      } else if (phase === 4 && magnet <= 32 && m.angle < 5 && !m.homeSeen) {
-        m.homeSeen = true;
-        m.angle = 0;
-      }
-    }
-    const sub = toNumber(this.state("cycleSubStatus")?.state);
-    const current = toNumber(this.state("globeCurrent")?.state);
-    m.paused = phase >= 2 && (sub === 12 || sub === 4 || sub >= 100 || status !== "cleaning" || (current !== null && current < 15 && elapsed > 1.5));
-    m.lastTick = now;
-    this._applyAngle(m.angle);
-
-    const target = spec.end;
-    const moving = !m.paused && Math.abs(m.angle - target) > 0.25;
-    if (!moving || !this.isConnected || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      if (phase === 1 && !m.paused) {
-        m.angle = 0;
-        this._applyAngle(0);
-      }
-      this._stopMotion();
-      return;
-    }
-    if (!m.raf) m.raf = requestAnimationFrame(() => this._turn());
-  }
-
-  _turn() {
-    const m = this._motion;
-    m.raf = 0;
-    const now = Date.now();
-    const dt = Math.min(0.25, Math.max(0, (now - m.lastTick) / 1000));
-    m.lastTick = now;
-    if (m.paused) return;
-    const spec = CYCLE_PHASES[m.phase];
-    const speed = m.phase === 1 ? 45 : Math.abs(spec.end - spec.start) / spec.dur;
-    const step = speed * dt;
-    const gap = spec.end - m.angle;
-    m.angle = Math.abs(gap) <= step ? spec.end : m.angle + Math.sign(gap) * step;
-    this._applyAngle(m.angle);
-    if (m.angle !== spec.end) m.raf = requestAnimationFrame(() => this._turn());
-  }
-}
-
-class PoobotCardEditor extends HTMLElement {
-  setConfig(config) {
-    this._config = { ...(config || {}) };
-    this._render();
-  }
-
-  set hass(hass) {
-    this._hass = hass;
-    this._render();
-  }
-
-  _render() {
-    if (!this._hass) return;
-    if (!this._form) {
-      this._form = document.createElement("ha-form");
-      this._form.computeLabel = (field) => ({ device_id: "Robot", name: "Name", settings_hash: "Open my own pop-up for settings" }[field.name]);
-      this._form.computeHelper = (field) => ({
-        device_id: "Leave empty to find it automatically.",
-        settings_hash: "Optional, for example #my-settings. Leave empty to use the built-in settings.",
-      }[field.name]);
-      this._form.addEventListener("value-changed", (event) => {
-        event.stopPropagation();
-        const config = Object.fromEntries(Object.entries(event.detail.value).filter(([, value]) => value !== "" && value !== undefined));
-        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
-      });
-      this.append(this._form);
-    }
-    const integrations = ["esphome", "poobots", "whiskerless", "litterrobot"];
-    this._form.hass = this._hass;
-    this._form.schema = [
-      { name: "device_id", selector: { device: { filter: integrations.map((integration) => ({ integration })) } } },
-      { name: "name", selector: { text: {} } },
-      { name: "settings_hash", selector: { text: {} } },
-    ];
-    this._form.data = this._config || {};
-  }
-}
-
-if (!customElements.get("poobot-card")) customElements.define("poobot-card", PoobotCard);
-if (!customElements.get("poobot-card-editor")) customElements.define("poobot-card-editor", PoobotCardEditor);
-
-window.customCards = window.customCards || [];
-if (!window.customCards.some((card) => card.type === "poobot-card")) {
-  window.customCards.push({
-    type: "poobot-card",
-    name: "Poobot Litter-Robot 4",
-    description: `Live picture and controls for the Litter-Robot 4 (version ${CARD_VERSION})`,
-    documentationURL: "https://github.com/nphil/poobots",
-    preview: true,
-  });
-}
-
-export { CARD_VERSION, describeButtons, describeHealth, describeRobot, knownEnding, resolvePoobotEntities };
+      <div class="foot">${this._at===null?u`<span>A week ago</span><span>Now</span>`:u`<span>${d}</span><span>${l?`${Math.round(l.value)}%`:"Not known"}</span>`}</div>`}};var no="0.5.0";var Fn={"poobot-picture":Dt,"poobot-day":Et,"poobot-trend":Vt,"poobot-drawer-sheet":Ut,"poobot-litter-sheet":Ft,"poobot-visits-sheet":Bt,"poobot-settings":Ht,"poobot-hub":Mt,"poobot-card-editor":Tt,"poobot-card":St};Jt("poobot",[R,Q,V,j,J,G,X,q]);for(let[s,e]of Object.entries(Fn))customElements.get(s)||customElements.define(s,e);var Ni=window;Ni.customCards??=[];Ni.customCards.some(s=>s.type==="poobot-card")||Ni.customCards.push({type:"poobot-card",name:"Poobot Litter-Robot 4",description:`The robot as it moves, its levels, your cats' visits and every control (version ${no})`,documentationURL:"https://github.com/nphil/poobots",preview:!0});
+/*! Bundled license information:
+
+@lit/reactive-element/css-tag.js:
+  (**
+   * @license
+   * Copyright 2019 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   *)
+
+@lit/reactive-element/reactive-element.js:
+lit-html/lit-html.js:
+lit-element/lit-element.js:
+lit-html/directive.js:
+lit-html/directives/unsafe-html.js:
+  (**
+   * @license
+   * Copyright 2017 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   *)
+
+lit-html/is-server.js:
+  (**
+   * @license
+   * Copyright 2022 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   *)
+
+lit-html/static.js:
+lit-html/directive-helpers.js:
+lit-html/directives/live.js:
+  (**
+   * @license
+   * Copyright 2020 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   *)
+
+lit-html/directives/keyed.js:
+  (**
+   * @license
+   * Copyright 2021 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   *)
+
+lit-html/directives/if-defined.js:
+  (**
+   * @license
+   * Copyright 2018 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   *)
+*/
