@@ -28,7 +28,10 @@ export class PoobotPicture extends LitElement {
     :host([shell="black"][dark]) { --edge: #59626e; }
     svg { display: block; width: 100%; height: 100%; overflow: visible; transition: opacity var(--lu-motion-layer, 220ms) ease; }
     svg[data-asleep] { opacity: 0.55; }
-    svg[data-open] [data-part="ring"] { opacity: 0.4; }
+    [data-part="globe"] { visibility: hidden; }
+    [data-open] [data-part="globe"] { visibility: visible; }
+    [data-part="bonnet"] { transform-origin: 60px 190px; transition: transform 420ms cubic-bezier(0.3, 0, 0.2, 1); }
+    [data-open] [data-part="bonnet"] { transform: rotate(5deg) translateY(-7px); }
     [data-part="cat"] { opacity: 0; transition: opacity 260ms ease; }
     [data-cat] [data-part="cat"] { opacity: 1; }
     [data-part="light"] { transition: stroke 260ms ease; }
@@ -163,7 +166,6 @@ export class PoobotPicture extends LitElement {
     for (const name of ["front", "back", "drum", "sieve"]) this.parts[name]![0]!.setAttribute("transform", turn);
     for (const [name, depth] of [["frontBed", surface.front], ["backBed", surface.back]] as const) {
       const part = this.parts[name]![0]!;
-      part.toggleAttribute("hidden", depth > RADIUS - 0.5);
       part.style.display = depth > RADIUS - 0.5 ? "none" : "";
       part.setAttribute("transform", `translate(${CX} ${CY}) rotate(${lean.toFixed(2)}) translate(0 ${depth.toFixed(2)})`);
     }
@@ -172,7 +174,7 @@ export class PoobotPicture extends LitElement {
       part.style.display = !clump || clump.gone ? "none" : "";
       if (clump) part.setAttribute("transform", `translate(${clump.x.toFixed(1)} ${clump.y.toFixed(1)})`);
     }
-    this.style.setProperty("--fall", `${(CY + surface.front - 48).toFixed(0)}px`);
+    if (this.robot?.hopper?.running) this.style.setProperty("--fall", `${(CY + surface.front - 48).toFixed(0)}px`);
   }
 
   /** A clump lands in the drawer. */

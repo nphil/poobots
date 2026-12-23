@@ -53,16 +53,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Syntax
-        run: |
-          cp www/poobot-card.js "$RUNNER_TEMP/poobot-card.mjs"
-          node --check "$RUNNER_TEMP/poobot-card.mjs"
-      - name: Card tests
-        run: node --test tests/card/card.test.mjs
-      - name: Copies are identical
-        run: |
-          cmp www/poobot-card.js dist/poobot-card.js
-          cmp www/poobot-card.js custom_components/poobots/www/poobot-card.js
+          cache: npm
+          cache-dependency-path: card/package-lock.json
+      - run: npm ci
+        working-directory: card
+      - run: npm run typecheck
+        working-directory: card
+      - run: npm test
+        working-directory: card
+      - name: The built card matches its source, in all three places
+        run: npm run check
+        working-directory: card
 
   firmware:
     runs-on: ubuntu-latest

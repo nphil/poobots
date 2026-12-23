@@ -24,7 +24,7 @@ export class PoobotSettings extends Part {
       .tabs { position: sticky; top: 0; z-index: 1; margin: 0 -4px; padding: 0 4px 12px; background: linear-gradient(var(--lu-sheet) 80%, transparent); }
       .list { display: flex; flex-direction: column; gap: 8px; }
       .tile { display: flex; flex-direction: column; gap: 4px; padding: 10px 16px; border-radius: var(--lu-radius-row); background: var(--lu-tile); }
-      .times { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; padding-bottom: 4px; }
+      .times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9em), 1fr)); gap: 10px; padding-bottom: 4px; }
       .times label { display: grid; gap: 4px; min-width: 0; }
       input[type="time"] { width: 100%; min-height: 48px; min-width: 0; padding: 0 12px; border: 1px solid var(--lu-edge); border-radius: var(--lu-radius-control); background: var(--lu-tile); color: var(--lu-ink); font: inherit; }
       input:focus-visible { outline: 2px solid var(--lu-focus); outline-offset: 2px; }

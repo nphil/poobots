@@ -90,8 +90,10 @@ def test_lovelace_card_assets_byte_identical() -> None:
 
 
 def test_manifest_version_matches_the_card() -> None:
-    card = (REPO_ROOT / "www" / "poobot-card.js").read_text(encoding="utf-8")
-    assert re.search(rf"CARD_VERSION\s*=\s*['\"]{re.escape(VERSION)}['\"]", card)
+    package = json.loads((REPO_ROOT / "card" / "package.json").read_text(encoding="utf-8"))
+    assert package["version"] == VERSION
+    # And the built file is not an older one.
+    assert VERSION in (REPO_ROOT / "www" / "poobot-card.js").read_text(encoding="utf-8")
 
 
 def test_every_error_code_the_flows_can_show_is_translated() -> None:

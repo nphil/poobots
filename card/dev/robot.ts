@@ -171,7 +171,7 @@ export const CAT_STATES = {
 export function pretendWeek(states: Record<string, HassState>, now = Date.now()): Record<string, Array<{ s: string; lu: number }>> {
   const history: Record<string, Array<{ s: string; lu: number }>> = Object.fromEntries(["last_visit", "last_visit_weight", "last_visit_duration", "last_cycle", "last_cycle_result"].map((name) => [s(name), []]));
   const tell = (name: string, value: string, at: number): void => void history[s(name)]!.push({ s: value, lu: at / 1000 });
-  const last = Date.parse(states[s("last_visit")]!.state);
+  const last = Date.parse(states[s("last_visit")]!.state) || now - 4 * 3_600_000;
   const HOURS = [1.2, 3.1, 7.4, 8.1, 13.3, 17.9, 22.6];
   const visits: number[] = [];
   for (let day = 6; day >= 0; day--) for (const [i, hour] of HOURS.entries()) if ((day * 7 + i * 5) % 4) visits.push(now - day * 86_400_000 - (24 - hour) * 3_600_000 + ((day * 37 + i * 11) % 50) * 60_000);

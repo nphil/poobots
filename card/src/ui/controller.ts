@@ -38,7 +38,7 @@ export class Controller {
   /** The sheet that is open. */
   page: Page | null = null;
 
-  readonly ops = new Ops({ changed: () => this.changed(), refused: "The robot did not react. Try again." });
+  readonly ops = new Ops({ changed: () => this.changed(), echoMs: 8_000, refused: "The robot did not react. Try again." });
   private readonly listeners = new Set<() => void>();
   private readonly toaster: (message: string) => void;
   private active = false;

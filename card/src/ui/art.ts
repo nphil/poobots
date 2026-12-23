@@ -53,6 +53,7 @@ export const ART = `
   </g>
   <path d="${RECESS}" fill="none" stroke="var(--seam)" stroke-width="1.100"/>
 
+  <g data-part="globe"><circle cx="160" cy="132" r="110" fill="url(#ring)"/><circle cx="160" cy="132" r="110" fill="#0b1522" opacity=".22"/><circle cx="160" cy="132" r="110" fill="none" stroke="var(--edge)"/></g>
   <g clip-path="url(#opening)">
     <circle cx="160" cy="132" r="91" fill="url(#inside)"/>
     <path d="M160 41A91 91 0 1 0 160.100 41ZM162 50A87 87 0 1 1 161.900 50Z" fill="#000" fill-rule="evenodd" opacity=".35"/>
@@ -89,12 +90,12 @@ export const ART = `
     <g fill="#aeb7c2" opacity=".75"><circle cx="137" cy="50.500" r="1.700"/><circle cx="148.500" cy="48" r="1.700"/><circle cx="160" cy="47" r="1.700"/><circle cx="171.500" cy="48" r="1.700"/><circle cx="183" cy="50.500" r="1.700"/></g>
   </g>
 
-  <g data-part="ring">
+  <g data-part="bonnet">
     <path d="M160 12A120 120 0 1 1 159.900 12ZM160 44A88 88 0 1 0 160.100 44Z" fill="url(#ring)" fill-rule="evenodd"/>
     <path d="M160 12A120 120 0 1 1 159.900 12ZM160 44A88 88 0 1 0 160.100 44Z" fill="url(#shade)" fill-rule="evenodd"/>
     <circle cx="160" cy="132" r="120" fill="none" stroke="var(--edge)"/>
     <circle cx="160" cy="129" r="113" fill="none" stroke="var(--shell-low)" stroke-width="1.100"/>
     <circle cx="160" cy="132" r="88.500" fill="none" stroke="#000" stroke-opacity=".3" stroke-width="1.500"/>
+    <g data-part="light" fill="none" stroke-linecap="round"><path d="${LIGHT_BAR}" stroke="var(--light)" stroke-width="14" opacity=".22"/><path d="${LIGHT_BAR}" stroke="var(--light)" stroke-width="5.500"/></g>
   </g>
-  <g data-part="light" fill="none" stroke-linecap="round"><path d="${LIGHT_BAR}" stroke="var(--light)" stroke-width="14" opacity=".22"/><path d="${LIGHT_BAR}" stroke="var(--light)" stroke-width="5.500"/></g>
 </svg>`;

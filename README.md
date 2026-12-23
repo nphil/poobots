@@ -45,7 +45,7 @@ Local control of the **Whisker Litter-Robot 4** in Home Assistant: no Whisker cl
 type: custom:poobot-card
 ```
 
-It shows the real globe turning, the countdown to the next clean, the drawer and litter levels, the last visit, and warnings only when there is something to do. The gear opens every setting the robot offers. See [docs/card.md](docs/card.md).
+The robot in the picture is yours: its globe turns exactly as the real one does, the litter leans and runs through the sieve, and the clumps drop into the drawer. Below it one line says what the robot is doing, and the one button that makes sense right now. Tap a level to empty the drawer or add litter, drag through the last 24 hours to see who was there, and open the gear for every setting. Tell it your cats' weights and it knows them by name. See [docs/card.md](docs/card.md).
 
 ## Install
 
@@ -65,7 +65,7 @@ Use **Copy report** in the card's settings, or **Configure > Copy a support repo
 | The card says **Offline** | Check the robot has power and Wi-Fi. Turn it off and on with its Power button. Do not hold **Connect**: that erases its Wi-Fi details |
 | **Port 8883 is already in use** | Another MQTT broker listens there. Move it: stock robots cannot use another port |
 | A repair about the dashboard card | Your dashboards are in YAML mode. Follow the repair to add the card yourself |
-| Levels show 0% after pressing **Drawer emptied** | Normal. The robot measures the drawer again during the next cycle |
+| The drawer shows 0% after **Done, it is empty** | Normal. The robot measures the drawer again during the next cycle |
 
 ## Known limits
 

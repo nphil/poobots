@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "lit": "^3.2.1",
-    "lucent-ha": "file:../../../lucent-ha-worktrees/v0.2.0"
+    "lucent-ha": "github:nphil/lucent-ha#v0.2.0"
   },
   "devDependencies": {
     "@mdi/js": "^7.4.47",

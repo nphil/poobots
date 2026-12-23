@@ -111,7 +111,7 @@ export function say(r: Robot, now: number, locale: Locale, who = ""): Said {
     case "calibrating":
       return { headline: "Calibrating", detail: "" };
     case "offline":
-      return { headline: "Offline", detail: visit };
+      return { headline: "Offline", detail: "Check its power and the Wi-Fi" };
     case "other":
       return { headline: r.words, detail: "" };
   }

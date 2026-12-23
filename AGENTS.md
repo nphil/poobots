@@ -17,10 +17,11 @@ Run a `git grep` check before every commit and push. Keep live device configs, s
 | Path | What |
 |---|---|
 | `custom_components/poobots/` | The integration. `hub.py` owns everything; `protocol.py` + `mqtt_server.py` stock firmware over local MQTT; `certs.py` + `acme.py` certificates; `ble_provisioning.py` pairing; `ota_manager.py` wireless upgrade; `support_report.py` redaction. No PyPI requirements |
-| `www/poobot-card.js` | The card. Byte-identical copies in `dist/` and `custom_components/poobots/www/`. See `docs/card.md` |
+| `card/` | The card: TypeScript on Lit and the [`lucent-ha`](https://github.com/nphil/lucent-ha) toolkit. `src/core/` is pure logic with tests, `src/ui/` the screen, `dev/` a pretend robot and the test page. See `docs/card.md` |
+| `www/poobot-card.js` | The built card, committed because it is what people install. Byte-identical copies in `dist/` and `custom_components/poobots/www/`. Never edit it: change `card/` and run `npm run build` there |
 | `esphome/components/poobot_lr4/` | Our firmware component. Decisions live in `poobot_logic.h` (plain C++, tested on a PC) |
 | `esphome/stage2/`, `esphome/stage1/` | Firmware packages, and the backup bootstrap for wireless installs. See `docs/firmware.md` |
-| `tests/` | `pytest`; `tests/card/` for the card; `tests/firmware/` for the firmware's decisions, and `sim/`, a pretend robot that lives through months of cats and trouble with the real component |
+| `tests/` | `pytest`; `tests/firmware/` for the firmware's decisions, and `sim/`, a pretend robot that lives through months of cats and trouble with the real component |
 | `examples/` | One dashboard, cat attribution, alerts |
 | `docs/` | How it works now. `*-re.md` are the reverse-engineering references |
 
@@ -29,7 +30,7 @@ Run a `git grep` check before every commit and push. Keep live device configs, s
 ```bash
 coverage run -m pytest && coverage report          # integration, examples, and the firmware logic (needs g++)
 mypy && ruff check custom_components tests
-node --test tests/card/card.test.mjs
+cd card && npm ci && npm run typecheck && npm test && npm run check   # check: the built card is up to date
 esphome compile tests/firmware/poobot-ci.yaml      # ESPHome 2026.12+
 ```
 
@@ -37,7 +38,7 @@ esphome compile tests/firmware/poobot-ci.yaml      # ESPHome 2026.12+
 
 ## Release
 
-1. Set one version everywhere: `manifest.json`, `CARD_VERSION` in `www/poobot-card.js` (copy the file to its two other places), `poobots_version` and the example `ref:` in `esphome/stage2/poobot-base.yaml`. A test fails when they differ.
+1. Set one version everywhere: `manifest.json`, `card/package.json` (then `npm install --package-lock-only && npm run build` in `card/`), `poobots_version` and the example `ref:` in `esphome/stage2/poobot-base.yaml`. A test fails when they differ.
 2. Commit, tag `vX.Y.Z`, push, `gh release create`. The firmware packages fetch `poobot_lr4` from that tag, so tag before building the images.
 3. Build `poobot-improv.yaml` and Stage 1 Improv, attach the images, `SHA256SUMS.txt` and `poobot-improv-manifest.json`.
 4. Update the integration through the Home Assistant Marketplace and restart Home Assistant.

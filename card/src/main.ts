@@ -8,9 +8,7 @@ import { PoobotPicture } from "./ui/picture.ts";
 import { PoobotSettings } from "./ui/settings.ts";
 import { PoobotDrawerSheet, PoobotLitterSheet, PoobotVisitsSheet } from "./ui/sheets.ts";
 import { PoobotTrend } from "./ui/trend.ts";
-import pkg from "../package.json" with { type: "json" };
-
-export const CARD_VERSION = pkg.version;
+import { version } from "../package.json";
 
 const ELEMENTS: Record<string, CustomElementConstructor> = {
   "poobot-picture": PoobotPicture,
@@ -34,7 +32,7 @@ if (!page.customCards.some((card) => card["type"] === "poobot-card")) {
   page.customCards.push({
     type: "poobot-card",
     name: "Poobot Litter-Robot 4",
-    description: `The robot as it moves, its levels, your cats' visits and every control (version ${CARD_VERSION})`,
+    description: `The robot as it moves, its levels, your cats' visits and every control (version ${version})`,
     documentationURL: "https://github.com/nphil/poobots",
     preview: true,
   });

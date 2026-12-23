@@ -1,5 +1,5 @@
-# A complete dashboard: the card, both cats and the last two days.
-# The cat helpers come from cat_visits.yaml. Change "poobot" to your robot's name.
+# A complete dashboard is one card. It finds the robot by itself; the cats are optional.
+# The two weights come from cat_visits.yaml: the card names a visitor by weight, as that automation does.
 views:
   - title: Litter box
     path: litter-box
@@ -13,35 +13,8 @@ views:
           - type: custom:poobot-card
             grid_options:
               columns: full
-      - type: grid
-        cards:
-          - type: heading
-            heading: Cats
-          - type: tile
-            entity: counter.cat_a_visits_today
-            name: Cat A visits today
-          - type: tile
-            entity: input_number.cat_a_weight
-            name: Cat A weight
-          - type: tile
-            entity: counter.cat_b_visits_today
-            name: Cat B visits today
-          - type: tile
-            entity: input_number.cat_b_weight
-            name: Cat B weight
-      - type: grid
-        column_span: 2
-        cards:
-          - type: heading
-            heading: Last two days
-          - type: history-graph
-            hours_to_show: 48
-            grid_options:
-              columns: full
-            entities:
-              - entity: sensor.poobot_waste_drawer_level
-                name: Waste drawer
-              - entity: sensor.poobot_litter_level
-                name: Litter
-              - entity: sensor.poobot_last_visit_weight
-                name: Visitor weight
+            cats:
+              - name: Cat A
+                weight: input_number.cat_a_weight
+              - name: Cat B
+                weight: input_number.cat_b_weight
