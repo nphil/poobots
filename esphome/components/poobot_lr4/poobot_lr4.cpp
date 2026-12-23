@@ -60,10 +60,10 @@ static constexpr uint8_t ALL_ANSWERS = 0xFF;
 
 static constexpr uint8_t SLOW_REGISTERS[] = {
     REG_SCALE_READY,  REG_PINCH,          REG_USB_POWER,     REG_USB_FAULT,      REG_CYCLES_SINCE_FULL,
-    REG_ZONE_RIGHT,   REG_ZONE_CENTER,    REG_ZONE_LEFT,     REG_LASER_DIRTY,    REG_MOTOR_RETRACT_FAULT,
-    REG_CYCLE_PHASE,  REG_CYCLE_SUB_STATUS, REG_SUPPLY_VOLTAGE, REG_AMBIENT_LIGHT, REG_BONNET_RAW,
-    REG_HALL,         REG_GLOBE_CURRENT,  REG_HOPPER_CURRENT, REG_DRAWER_RAW,    REG_LIVE_WEIGHT,
-    REG_CURTAIN_LEFT, REG_CURTAIN_CENTER, REG_CURTAIN_RIGHT, REG_DRAWER_CYCLES,
+    REG_HIGHEST_PILE, REG_LASER_DIRTY,    REG_MOTOR_RETRACT_FAULT, REG_CYCLE_PHASE, REG_CYCLE_SUB_STATUS,
+    REG_SUPPLY_VOLTAGE, REG_AMBIENT_LIGHT, REG_BONNET_RAW,   REG_HALL,           REG_GLOBE_CURRENT,
+    REG_HOPPER_CURRENT, REG_DRAWER_RAW,   REG_LIVE_WEIGHT,   REG_CURTAIN_LEFT,   REG_CURTAIN_CENTER,
+    REG_CURTAIN_RIGHT, REG_DRAWER_CYCLES,
 };
 static constexpr uint8_t MOTION_REGISTERS[] = {REG_CYCLE_PHASE,   REG_CYCLE_SUB_STATUS, REG_HALL,
                                                REG_GLOBE_CURRENT, REG_HOPPER_CURRENT,   REG_LIVE_WEIGHT};
@@ -271,11 +271,13 @@ void PoobotLr4::on_register_(uint8_t reg, uint16_t value) {
         this->cycles_.on_pause();
       break;
     case litter_robot4::REG_KEYPAD:
-      this->attend_(now);
       if (value == litter_robot4::CMD_KEYPAD_RESET) {
+        this->on_reset_(now);
         this->visits_.clear_presence(now);
         this->last_reset_ = now;
         this->was_reset_ = true;
+      } else {
+        this->attend_(now);
       }
       break;
     case REG_CAT_WEIGHT:
@@ -319,6 +321,13 @@ void PoobotLr4::on_register_(uint8_t reg, uint16_t value) {
     case REG_DRAWER_FULL:
       this->drawer_.on_full(value != 0);
       this->publish_drawer_();
+      break;
+    case REG_CYCLES_SINCE_FULL:
+      if (!this->sure_since_full_.agree(value)) {
+        this->read_(reg);
+      } else if (this->drawer_.on_cycles_since_full(value, now)) {
+        this->on_reset_(now);
+      }
       break;
     case litter_robot4::REG_CLEAN_CYCLE_DELAY:
       if (value >= 3 && value <= 60) {
@@ -414,7 +423,9 @@ void PoobotLr4::on_robot_status_(uint16_t status) {
   const bool cancelled = this->robot_status_ == ROBOT_CAT_DETECTED && status == ROBOT_READY;
   if (status == ROBOT_CAT_DETECTED) {
     this->visits_.on_robot_report();
-  } else if (cancelled || is_attended(status)) {
+  } else if (cancelled) {
+    this->on_reset_(now);
+  } else if (is_attended(status)) {
     this->attend_(now);
   }
   this->robot_status_ = status;
@@ -428,6 +439,18 @@ void PoobotLr4::attend_(uint32_t now) {
   this->unsaved_ |= this->overdue_.hands_off();
   this->attended_known_ = true;
   this->attended_at_ = now;
+}
+
+// Reset means "leave it alone". But after the drawer was emptied it means "go on", also when it is pressed
+// again to zero the scale. Then the wait starts over for the visits that a robot with a full drawer ignored.
+void PoobotLr4::on_reset_(uint32_t now) {
+  if (!this->drawer_.just_emptied(now)) {
+    this->attend_(now);
+    return;
+  }
+  this->attended_known_ = false;
+  this->overdue_.hold(now);
+  this->unsaved_ = true;
 }
 
 void PoobotLr4::on_hopper_(uint16_t value) {
@@ -756,7 +779,7 @@ void PoobotLr4::track_cleaning_(uint32_t now) {
 // The box was used, and the robot, which would say "Cat detected" until it cleans, says Ready. It forgets a
 // cat that comes in while the globe is on its way back (seen live, a visit of three minutes), one that
 // came while Auto Cycle was off, and everything in a power cut. So start one cycle after the usual wait,
-// with the same checks as every command.
+// with the same checks as every command. But when it stopped because its drawer is full, it is right.
 void PoobotLr4::clean_forgotten_(uint32_t now) {
   if (this->command_ == Command::NONE && now - this->clean_tried_ >= CLEAN_RETRY_MS && this->should_clean_(now)) {
     this->clean_tried_ = now;
@@ -768,7 +791,8 @@ void PoobotLr4::clean_forgotten_(uint32_t now) {
 // Asked again right before the globe starts, because a lot can happen while the mainboard answers.
 bool PoobotLr4::should_clean_(uint32_t now) const {
   return this->overdue_.may_clean(now, this->cycle_delay_min_ * 60000UL) && this->automatic_() && this->delay_known_ &&
-         this->sleeping_known_ && !this->sleeping_ && this->idle_(now) && !this->visits_.assumed_clear();
+         this->sleeping_known_ && !this->sleeping_ && this->drawer_.has_room() && this->idle_(now) &&
+         !this->visits_.assumed_clear();
 }
 
 // The mainboard clock drives the sleep schedule. It is set as soon as the time is known, once a day,

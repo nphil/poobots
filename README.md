@@ -31,7 +31,7 @@ Local control of the **Whisker Litter-Robot 4** in Home Assistant: no Whisker cl
 - **Real visits.** One visit per cat with time, length and weight, even if the cat steps out and back in, weighs exactly the same twice, or comes while Home Assistant is down. A cat that only peeks in, or fresh litter, is no visit.
 - **Tried out on a pretend robot.** Every change lives through months of simulated cats, power cuts, outages and lost messages before it reaches a real one.
 - **An honest hopper.** Reads the robot's own fill gauge and says when the LitterHopper needs litter, without flapping on every noisy reading.
-- **Drawer forecast.** Cycles and days until full, and the shape of the pile from all three lasers.
+- **Drawer forecast.** Cycles and days until full, and the highest pile, which is what the robot goes by.
 - **Cycle health.** Length, result and motor effort of every clean cycle, so wear shows before it fails.
 - **Hidden hardware.** The USB-A port under the top cover, manual litter dispensing, scale zeroing, separate panel brightness for bright and dark rooms, live scale and globe position.
 - **Safe commands.** Anything that moves litter or zeroes the scale is refused unless the robot is ready and no cat is near.

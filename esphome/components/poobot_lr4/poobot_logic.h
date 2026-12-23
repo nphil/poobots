@@ -36,9 +36,7 @@ enum Reg : uint8_t {
   REG_DRAWER_FULL = 0x44,
   REG_CYCLES_SINCE_FULL = 0x45,
   REG_LITTER_DISTANCE = 0x47,
-  REG_ZONE_RIGHT = 0x48,
-  REG_ZONE_CENTER = 0x49,
-  REG_ZONE_LEFT = 0x4A,
+  REG_HIGHEST_PILE = 0x49,
   REG_LASER_DIRTY = 0x4C,
   REG_MOTOR_RETRACT_FAULT = 0x4D,
   REG_CYCLE_PHASE = 0x4E,
@@ -91,9 +89,7 @@ inline constexpr ReadingSpec READINGS[] = {
     {REG_PINCH, 1.0f, 0, 255, 0.0f},
     {REG_DRAWER_CYCLES, 1.0f, 0, 5000, 0.0f},
     {REG_CYCLES_SINCE_FULL, 1.0f, 0, 255, 0.0f},
-    {REG_ZONE_RIGHT, 1.0f, 0, 400, 0.0f},
-    {REG_ZONE_CENTER, 1.0f, 0, 400, 0.0f},
-    {REG_ZONE_LEFT, 1.0f, 0, 400, 0.0f},
+    {REG_HIGHEST_PILE, 100.0f / 140.0f, 0, 255, 0.0f},  // millimetres; above 140 the drawer counts as full
     {REG_MOTOR_RETRACT_FAULT, 1.0f, 0, 255, 0.0f},
     {REG_CYCLE_PHASE, 1.0f, 0, 31, 0.0f},
     {REG_CYCLE_SUB_STATUS, 1.0f, 0, 255, 0.0f},
@@ -930,10 +926,15 @@ struct DrawerMemory {
   uint16_t last_cycles;
 } __attribute__((packed));
 
-// Estimates how many cycles, and days, are left before the robot reports a full drawer.
-class DrawerEstimator {
+// Knows whether the robot still cleans, and estimates how many cycles, and days, are left before it reports
+// a full drawer. It does that when the highest of three piles passes 140 mm. The level is their average.
+class WasteDrawer {
  public:
-  static constexpr float FULL_PCT = 85.0f;  // the mainboard latches "full" after three readings near here
+  static constexpr float FULL_PCT = 82.0f;  // seen at 74 and at 90, because one lump can end it any time
+  // The robot cleans twice more after the cycle that found the drawer full. From then on it ignores every
+  // cat and says Ready, until someone presses Reset.
+  static constexpr uint16_t STOPS_AT = 3;
+  static constexpr uint32_t EMPTYING_MS = 5UL * 60UL * 1000UL;
   static constexpr uint16_t MIN_CYCLES = 5;
   static constexpr uint32_t MIN_RATE_SECONDS = 24UL * 3600UL;
 
@@ -961,6 +962,20 @@ class DrawerEstimator {
   void on_level(float percent) { this->level_ = percent; }
   void on_full(bool full) { this->full_ = full; }
 
+  // Returns true when the drawer was emptied, or somebody at least said so with Reset.
+  bool on_cycles_since_full(uint16_t cycles, uint32_t now) {
+    const bool emptied = this->since_full_known_ && this->since_full_ > 0 && cycles == 0;
+    this->just_emptied_ = emptied || this->just_emptied(now);
+    if (emptied)
+      this->emptied_at_ = now;
+    this->since_full_ = cycles;
+    this->since_full_known_ = true;
+    return emptied;
+  }
+  bool just_emptied(uint32_t now) const { return this->just_emptied_ && now - this->emptied_at_ < EMPTYING_MS; }
+  // Until the robot has told, it may have stopped.
+  bool has_room() const { return this->since_full_known_ && this->since_full_ < STOPS_AT; }
+
   float cycles_left() const {
     if (this->full_)
       return 0.0f;
@@ -984,9 +999,10 @@ class DrawerEstimator {
 
  protected:
   DrawerMemory memory_{};
-  uint16_t cycles_{0};
+  uint16_t cycles_{0}, since_full_{0};
+  uint32_t emptied_at_{0};
   float level_{NAN};
-  bool full_{false};
+  bool full_{false}, since_full_known_{false}, just_emptied_{false};
 };
 
 // ---------------------------------------------------------------------------

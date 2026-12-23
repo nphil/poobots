@@ -40,7 +40,7 @@ automation:
             - what: waste_drawer_full
               entity: binary_sensor.poobot_waste_drawer_full
               healthy: "off"
-              message: The waste drawer is full. Cleaning stops after three more cycles.
+              message: The waste drawer is full. Empty it before the robot has cleaned twice more, then it stops.
             - what: hopper_empty
               entity: binary_sensor.poobot_hopper_empty
               healthy: "off"

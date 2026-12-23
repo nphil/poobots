@@ -185,7 +185,7 @@ Disassembly of `ESP 1.4.4` `.rodata` uncovered two complete factory diagnostic r
 | `0x3A` | `BONNET_REMOVED` | Bonnet switch state (`0`=seated, `1`=removed) | Yes (`bonnet`) |
 | `0x3B` | `NIGHT_LIGHT_STATE` | Globe night-light LED state | Yes (`night_light`) |
 | `0x42` | `DFINumberOfCycles` | Waste drawer cycle count since reset (verified live) | **No** |
-| `0x45` | `DFIFullCounter` | Cycles since drawer full (`3` = lockout, verified live) | **No** |
+| `0x45` | `DFIFullCounter` | Cycles since drawer full (from `3` on the robot ignores cats until Reset) | **No** |
 | `0x4D` | `GLOBE_MOTOR_RETRACT_FAULT_STATUS` | Globe motor retract fault status (`0` = clear, verified live) | **No** |
 | `0x50` | `SYSTEM_POWER_SENSOR` | Mainboard DC supply rail in decivolts (e.g., `147` = `14.7 V`, verified live) | **No** |
 | `0x51` | `AMBIENT_SENSOR` | Ambient light sensor (`0`–`100`, direct read without debug mode, verified live) | **No** (debug `0x84` only) |

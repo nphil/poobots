@@ -9,7 +9,7 @@
 #   packages:
 #     poobots:
 #       url: https://github.com/nphil/poobots
-#       ref: v0.4.0
+#       ref: v0.4.1
 #       files:
 #         - esphome/stage2/poobot-base.yaml
 #         - esphome/stage2/poobot-ble-proxy.yaml   # optional Bluetooth proxy
@@ -31,7 +31,7 @@
 substitutions:
   name: poobot
   friendly_name: Poobot
-  poobots_version: "0.4.0"
+  poobots_version: "0.4.1"
   # Where the poobot_lr4 component comes from; a local checkout overrides this with a folder.
   poobots_components: github://nphil/poobots@v${poobots_version}
 
@@ -266,12 +266,8 @@ sensor:
       name: "Drawer Cycles Until Full"
     drawer_days_left:
       name: "Days Until Drawer Full"
-    drawer_zone_left:
-      name: "Drawer Zone Left"
-    drawer_zone_center:
-      name: "Drawer Zone Center"
-    drawer_zone_right:
-      name: "Drawer Zone Right"
+    drawer_highest_pile:
+      name: "Drawer Highest Pile"
     drawer_cycles:
       name: "Waste Drawer Cycles"
     cycles_since_full:

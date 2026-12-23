@@ -170,7 +170,7 @@ async def test_a_problem_older_than_the_automation(hass: HomeAssistant, clock: P
     await _load(hass, "alerts.yaml")
     hass.bus.async_fire("automation_reloaded")
     await clock(60)
-    assert sent == ["The waste drawer is full. Cleaning stops after three more cycles."]
+    assert sent == ["The waste drawer is full. Empty it before the robot has cleaned twice more, then it stops."]
     hass.bus.async_fire("automation_reloaded")
     await clock(60)
     assert len(sent) == 1
@@ -211,7 +211,7 @@ async def test_alerts_tell_everything_once(hass: HomeAssistant, clock: Pass) -> 
     # It began while Home Assistant was away.
     await reconnect()
     await report(waste_drawer_full="on")
-    assert sent == ["The waste drawer is full. Cleaning stops after three more cycles."]
+    assert sent == ["The waste drawer is full. Empty it before the robot has cleaned twice more, then it stops."]
     await reconnect()
     await report()
     assert len(sent) == 1

@@ -97,6 +97,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   void check_link_(uint32_t now);
   void ask_everything_();
   void attend_(uint32_t now);
+  void on_reset_(uint32_t now);
   void run_command_(uint32_t now);
   void edit_sleep_(uint32_t now);
   void poll_(uint32_t now);
@@ -139,7 +140,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   CycleTracker cycles_;
   OverdueWatch overdue_;
   HopperMonitor hopper_;
-  DrawerEstimator drawer_;
+  WasteDrawer drawer_;
   SleepPlan sleep_plan_;
   ESPPreferenceObject visit_pref_, queue_pref_, cleaning_pref_, hopper_pref_, drawer_pref_;
   VisitRecord last_visit_record_{0, 0, NAN, false};
@@ -153,7 +154,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   bool has_pending_cycle_{false}, emptied_known_{false}, attended_known_{false}, was_reset_{false}, was_running_{false},
       unsaved_{false};
 
-  Twice sure_count_, sure_sleeping_;
+  Twice sure_count_, sure_sleeping_, sure_since_full_;
   uint16_t robot_status_{0}, clean_count_{UNKNOWN}, hopper_word_{UNKNOWN}, cycle_delay_min_{7},
       panel_brightness_{UNKNOWN}, dim_thresholds_{UNKNOWN};
   uint8_t phase_{0}, sub_status_{0};

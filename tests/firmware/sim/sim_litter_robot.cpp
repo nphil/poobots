@@ -7,7 +7,8 @@
 // "Trouble" is how many messages between the two processors get lost, come late or carry the answer to
 // another question. The pretend mainboard follows recordings of a real LR4S: it reports a cat after
 // five seconds of weight, a cycle takes 138 s and pauses while a cat is inside, goes on 15 s after it
-// left, and is not repeated for a cat that came too late. It weighs no cat that came in mid-cycle.
+// left, and is not repeated for a cat that came too late. It weighs no cat that came in mid-cycle. After
+// the cycle that finds the drawer full it cleans twice more and then ignores every cat until Reset.
 
 #include "poobot_lr4.h"
 
@@ -37,7 +38,7 @@ static uint64_t soon(uint32_t from_s, uint32_t to_s) { return sim::now_ms + pick
 static uint32_t trouble;  // per mille
 static int violations;
 static struct {
-  uint64_t visits, others, finished, told, counted, cycles, extra, alarms, needless_alarms, own_restarts, resets;
+  uint64_t visits, others, finished, told, counted, cycles, extra, alarms, needless_alarms, own_restarts, resets, stops;
 } total;
 
 static void say(const char *indent, const char *what) {
@@ -92,6 +93,8 @@ struct Board {
   uint64_t last_visit{0}, own_clean{0}, owner_said_no{0}, hopper_ends{0};
   bool owner_wants_cycle{false};  // the next start command is upstream's button, not ours
   int own_cleans{0};  // started by the module since that visit
+  uint32_t dumped{0}, room{pick(28, 46)}, since_full{0};  // what is in the drawer, and what the robot thinks
+  uint64_t stopped_until{0};
 
   void tell(uint8_t reg, uint16_t value) {
     if (this->esp == nullptr)
@@ -119,7 +122,17 @@ struct Board {
     if (value == 3)
       this->waste.clear();
     this->tell(REG_CYCLE_PHASE, value);
+    if (value == 3 && ++this->dumped >= this->room) {
+      this->since_full = this->dumped - this->room + 1;
+      this->tell(REG_DRAWER_FULL, 1);
+      this->tell(REG_CYCLES_SINCE_FULL, this->since_full);
+      if (this->since_full == 3) {
+        total.stops++;
+        note("robot: stops, the drawer is full");
+      }
+    }
   }
+  bool stopped() const { return this->since_full > 2; }
   void weigh_cat() {
     this->said_cat = true;
     this->tell(REG_CAT_WEIGHT, static_cast<uint16_t>(this->cat_lb * 100));
@@ -181,6 +194,8 @@ struct Board {
     }
     if (this->detects())
       this->clear_since = now;
+    if (this->stopped())
+      this->stopped_until = now;
 
     const uint32_t minute = (sim::epoch() - 18000) / 60 % 1440;
     const bool asleep = this->mask != 0 && (this->times[0] > this->times[1]
@@ -189,14 +204,16 @@ struct Board {
     if (asleep != this->sleeping && this->status == ROBOT_READY) {
       this->sleeping = asleep;
       this->tell(REG_SLEEPING, asleep);
-      if (!asleep && this->used_asleep) {
-        this->used_asleep = false;
+      if (!asleep && this->used_asleep && !this->stopped()) {
         this->clear_since = now;
         this->set_status(ROBOT_CAT_DETECTED);
       }
+      this->used_asleep = false;
     }
 
-    if (this->status == ROBOT_READY) {
+    if (this->status == ROBOT_READY && this->stopped()) {
+      // Whoever comes now, it does not care.
+    } else if (this->status == ROBOT_READY) {
       if ((this->weight && this->recognised && now - this->weight_since >= 5 * SEC) ||
           (this->curtain_is_enough && this->curtain && now - this->curtain_since >= 5 * SEC)) {
         if (this->sleeping) {
@@ -228,9 +245,14 @@ struct Board {
     }
   }
 
-  // Reset on the robot, or from Home Assistant: forget the cat.
+  // Reset on the robot, or from Home Assistant: forget the cat, and believe that the drawer was emptied.
   void press_reset() {
     this->tell(litter_robot4::REG_KEYPAD, litter_robot4::CMD_KEYPAD_RESET);
+    if (this->since_full > 0) {
+      this->since_full = 0;
+      this->tell(REG_DRAWER_FULL, 0);
+      this->tell(REG_CYCLES_SINCE_FULL, 0);
+    }
     if (this->status == ROBOT_CAT_DETECTED)
       this->set_status(ROBOT_READY);
     if (this->tells_again_after_reset)
@@ -303,6 +325,8 @@ struct Board {
       if (this->owner_said_no > this->last_visit)
         violation("the globe was started although the owner had pressed Reset after the last visit");
       this->check_nobody_("the globe was started with a cat near");
+      if (this->stopped())
+        violation("the globe was started although the robot had stopped for its full drawer");
       if (this->auto_cycle != nullptr && !this->auto_cycle->state)
         violation("the globe was started with Auto Cycle off");
       if (this->sleeping)
@@ -350,6 +374,8 @@ struct Board {
       case REG_CYCLE_SUB_STATUS: return this->sub;
       case REG_SLEEP_DAY_MASK: return this->mask;
       case REG_SLEEPING: return this->sleeping;
+      case REG_DRAWER_FULL: return this->since_full > 0;
+      case REG_CYCLES_SINCE_FULL: return this->since_full;
       case REG_LIVE_WEIGHT: return this->scale_();
       case REG_CURTAIN_LEFT: return this->at_entrance ? 326 : 423;
       case REG_CURTAIN_CENTER: return this->at_entrance ? 300 : 453;
@@ -590,6 +616,7 @@ struct Life {
   bool comes_back{false};
   uint64_t crash{soon(20000, 340000)}, storm_ends{0}, power_cut{soon(300000, 1400000)};
   uint64_t button{HOUR}, owner{soon(40000, 200000)}, fault{soon(80000, 700000)}, switch_flips{soon(200000, 900000)};
+  uint64_t empties{NEVER}, emptied{NEVER}, second_press{NEVER};
 
   bool hurry{false};
   std::string heard;             // the state Home Assistant last saw
@@ -731,6 +758,12 @@ struct Life {
     }
   }
 
+  // The robot goes on, and whatever it ignored may wait as long as a fresh visit.
+  void drawer_seen_to_() {
+    this->emptied = sim::now_ms;
+    this->dirty_awake = 0;
+  }
+
   // What happens to the robot itself.
   void misfortune() {
     const uint64_t now = sim::now_ms;
@@ -742,7 +775,8 @@ struct Life {
       note(!healthy ? "robot: works again" : this->board.broken ? "robot: globe stuck" : "robot: entrance sensor hangs");
       this->fault = healthy ? soon(10000, 43000) : soon(170000, 1000000);
     }
-    if (now >= this->owner) {  // someone presses a button on the robot
+    // Someone presses a button on the robot, but not while the drawer is being seen to.
+    if (now >= this->owner && (this->emptied == NEVER || now - this->emptied > 6 * MIN)) {
       this->owner = soon(40000, 400000);
       if (this->board.status == ROBOT_READY && !this->board.detects() && chance(500)) {
         note("owner: Cycle");
@@ -750,9 +784,33 @@ struct Life {
         this->board.start_cycle();
       } else if (!this->board.turning()) {
         note("owner: Reset");
-        this->board.owner_said_no = now;
+        // With a full drawer it means "go on".
+        this->board.owner_said_no = this->board.since_full > 0 ? 0 : now;
+        if (this->board.since_full > 0)
+          this->drawer_seen_to_();
         this->board.press_reset();
       }
+    }
+    if (this->board.since_full == 0) {
+      this->empties = NEVER;
+    } else if (this->empties == NEVER) {
+      this->empties = soon(1800, 90000);
+    } else if (now >= this->empties && this->board.status == ROBOT_READY && !this->board.detects()) {
+      const bool really = chance(850);
+      note(really ? "owner: empties the drawer, Reset" : "owner: Reset, but the drawer is still full");
+      if (really) {
+        this->board.dumped = 0;
+        this->board.room = pick(28, 46);
+      }
+      this->drawer_seen_to_();
+      this->second_press = chance(600) ? soon(2, 60) : NEVER;  // that one is for the scale
+      this->board.owner_said_no = 0;
+      this->board.press_reset();
+    }
+    if (now >= this->second_press && !this->board.turning()) {
+      note("owner: Reset again");
+      this->second_press = NEVER;
+      this->board.press_reset();
     }
     if (now >= this->switch_flips) {
       this->auto_cycle.publish_state(!this->auto_cycle.state);
@@ -791,9 +849,12 @@ struct Life {
       // A robot that is fine and has only forgotten a visit is cleaned long before that.
       if (trouble == 0 && this->board.status == ROBOT_READY && !this->board.broken && !this->board.curtain_stuck &&
           this->board.owner_said_no <= this->board.last_visit && now - this->broken_until > HOUR &&
-          now - sim::booted_ms > 30 * MIN)
+          now - this->board.stopped_until > 15 * MIN && now - sim::booted_ms > 30 * MIN)
         violation("the alarm came although a cycle would have helped");
-      if (!dirty && !this->board.curtain_stuck && !this->board.broken && !this->board.still) {
+      // A module that restarted while the globe emptied cannot know. If the robot then stops for its full
+      // drawer, no second cycle settles it, but the owner has to come anyway.
+      const bool cannot_know = this->board.stopped() && now - sim::booted_ms < HOUR;
+      if (!dirty && !cannot_know && !this->board.curtain_stuck && !this->board.broken && !this->board.still) {
         total.needless_alarms++;
         violation("an alarm about a box that is clean");
       }
@@ -932,12 +993,12 @@ int main(int argc, char **argv) {
       std::printf("seed %u: %d violations\n", seed, violations - before);
   }
   std::printf("%u days, %llu visits, %llu others, %llu noticed, %llu told, %llu counted, %llu cycles, %llu extra, %llu alarms, "
-              "%llu needless alarms, %llu resets, %llu own restarts, %d violations\n",
+              "%llu needless alarms, %llu resets, %llu own restarts, %llu stops, %d violations\n",
               days * lives, (unsigned long long) total.visits, (unsigned long long) total.others,
               (unsigned long long) total.finished,
               (unsigned long long) total.told, (unsigned long long) total.counted, (unsigned long long) total.cycles,
               (unsigned long long) total.extra, (unsigned long long) total.alarms,
               (unsigned long long) total.needless_alarms, (unsigned long long) total.resets,
-              (unsigned long long) total.own_restarts, violations);
+              (unsigned long long) total.own_restarts, (unsigned long long) total.stops, violations);
   return violations == 0 ? 0 : 1;
 }

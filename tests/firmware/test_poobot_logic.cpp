@@ -635,7 +635,7 @@ static void hopper() {
 
 static void drawer() {
   const uint32_t day = 86400, t0 = 1797000000;
-  DrawerEstimator drawer;
+  WasteDrawer drawer;
   CHECK(!drawer.on_cycles(47, 0));  // time not known yet
   CHECK(drawer.on_cycles(47, t0));
   // Reset pressed without emptying: zero for a moment, then the old count returns.
@@ -651,15 +651,32 @@ static void drawer() {
   for (uint16_t c = 2; c <= 29; c++)
     drawer.on_cycles(c, t0 + day + c * 3600);
   drawer.on_level(60);
-  CHECK(drawer.cycles_left() == 12);
-  // 29 cycles in 4 days is 7.25 a day, so 12 cycles are 1.7 days.
-  CHECK(std::fabs(drawer.days_left(t0 + 5 * day + 60) - 1.7f) < 0.01f);
+  CHECK(drawer.cycles_left() == 11);
+  // 29 cycles in 4 days is 7.25 a day, so 11 cycles are 1.5 days.
+  CHECK(std::fabs(drawer.days_left(t0 + 5 * day + 60) - 1.5f) < 0.01f);
   CHECK(std::isnan(drawer.days_left(t0 + day + 3600)));  // under a day of history
   drawer.on_level(95);
   CHECK(drawer.cycles_left() == 0);
   drawer.on_level(60);
   drawer.on_full(true);
   CHECK(drawer.cycles_left() == 0 && drawer.days_left(t0 + 5 * day) == 0);
+
+  // Whether the robot still cleans. After a restart nobody knows until it has told.
+  CHECK(!drawer.has_room());
+  CHECK(!drawer.on_cycles_since_full(1, 10) && drawer.has_room());
+  CHECK(!drawer.on_cycles_since_full(2, 20) && drawer.has_room());
+  CHECK(!drawer.on_cycles_since_full(3, 30) && !drawer.has_room());
+  CHECK(!drawer.just_emptied(40));
+  CHECK(drawer.on_cycles_since_full(0, 50) && drawer.has_room());
+  // Reset is pressed again for the scale, and the robot goes on telling that there is room.
+  CHECK(!drawer.on_cycles_since_full(0, 30000) && drawer.just_emptied(60000));
+  CHECK(!drawer.just_emptied(50 + WasteDrawer::EMPTYING_MS));
+  CHECK(!drawer.on_cycles_since_full(0, 400000) && !drawer.just_emptied(50));  // the clock starts over some day
+  // Reset without emptying it: the next cycle finds it full again, and the robot stops again.
+  CHECK(!drawer.on_cycles_since_full(4, 500000) && !drawer.has_room());
+  // The first thing heard after a restart is no news.
+  WasteDrawer restarted;
+  CHECK(!restarted.on_cycles_since_full(0, 10) && restarted.has_room() && !restarted.just_emptied(20));
 }
 
 static bool safe_with(void (*change)(Surroundings &)) {
