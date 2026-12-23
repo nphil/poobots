@@ -8,19 +8,22 @@ Protocol reference and proven provisioning sequence attributed to
 ``SisyphusMD/whiskerless`` (MIT License). All Home Assistant and ``bleak``
 imports are performed lazily so the protobuf wire codec, message builders,
 parsers, and chunking helpers can be imported and unit-tested without Home
-Assistant or Bluetooth libraries installed.
+Assistant or Bluetooth libraries installed. Every failure of a scan or a
+provisioning run is raised as :class:`LR4BleProvisionError` with a reason code.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import IntEnum
 import inspect
 import ipaddress
 import logging
-from typing import TYPE_CHECKING, Any
+import re
+from typing import TYPE_CHECKING
 
 from .const import (
     LR4_ACTIVITY_TOPIC_FMT,
@@ -33,6 +36,9 @@ from .const import (
 
 if TYPE_CHECKING:
     from bleak import BleakClient
+    from bleak.backends.characteristic import BleakGATTCharacteristic
+    from bleak.backends.device import BLEDevice
+    from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,9 +56,6 @@ EP_PROTO_VER = "proto-ver"
 EP_MQTT = "mqtt-config"
 EP_WHISKER = "whisker-config"
 
-# Never log payloads for credential-carrying endpoints.
-_SECRET_ENDPOINTS: frozenset[str] = frozenset({EP_PROV_CONFIG, EP_MQTT})
-
 # --- Provisioning timing constants -------------------------------------------
 WIFI_POLL_INTERVAL_S = 1.5
 WIFI_SETTLE_S = 1.0
@@ -60,6 +63,17 @@ WIFI_LEASE_WAIT_S = 12.0
 SCAN_POLL_INTERVAL_S = 0.5
 DEFAULT_SCAN_TIMEOUT_S = 30.0
 DEFAULT_WIFI_TIMEOUT_S = 30.0
+GATT_TIMEOUT_S = 20.0
+DISCONNECT_TIMEOUT_S = 10.0
+# Far more access points than one radio reports; bounds a corrupt count.
+MAX_SCAN_RESULTS = 100
+
+# Field numbers of the response arms that carry a ``prov-config`` status.
+_RESP_SET_CONFIG = 13
+_RESP_APPLY_CONFIG = 15
+
+# Robot serials are "LR4", a letter, then digits; model codes carry a hyphen.
+_SERIAL_RE = re.compile(r"LR4[A-Z0-9]{5,29}")
 
 # RFC 1918 private LAN ranges valid for a robot DHCP lease.
 _LAN_NETWORKS = (
@@ -68,7 +82,7 @@ _LAN_NETWORKS = (
     ipaddress.IPv4Network("192.168.0.0/16"),
 )
 
-ProgressCallback = Callable[[str], None | Awaitable[None]]
+ProgressCallback = Callable[[str], Awaitable[None] | None]
 
 # --- Machine-readable failure reasons & plain-English recovery advice --------
 REASON_NOT_FOUND = "not_found"
@@ -79,6 +93,13 @@ REASON_WIFI_NOT_FOUND = "wifi_not_found"
 REASON_WIFI_TIMEOUT = "wifi_timeout"
 REASON_CERT_WRITE_FAILED = "cert_write_failed"
 REASON_APPLY_FAILED = "apply_failed"
+REASON_APPLY_UNCONFIRMED = "apply_unconfirmed"
+REASON_CONNECTION_LOST = "connection_lost"
+REASON_INVALID_INPUT = "invalid_input"
+REASON_INVALID_SERIAL = "invalid_serial"
+REASON_SCAN_FAILED = "wifi_scan_failed"
+REASON_WIFI_CONFIG_REJECTED = "wifi_config_rejected"
+REASON_WIFI_FAILED = "wifi_failed"
 
 RECOVERY_ADVICE: dict[str, str] = {
     REASON_NOT_FOUND: (
@@ -113,6 +134,34 @@ RECOVERY_ADVICE: dict[str, str] = {
     REASON_APPLY_FAILED: (
         "The robot rejected committing the MQTT configuration. Verify the "
         "broker hostname and certificates, then retry."
+    ),
+    REASON_APPLY_UNCONFIRMED: (
+        "The link dropped while the robot was saving the broker settings, so "
+        "they may or may not be saved. Power-cycle the robot; if it does not "
+        "connect, put it back into pairing mode and provision it again."
+    ),
+    REASON_CONNECTION_LOST: (
+        "The Bluetooth link to the robot dropped. The broker settings were not "
+        "committed. Move a Bluetooth proxy closer, put the robot back into "
+        "pairing mode and retry."
+    ),
+    REASON_INVALID_INPUT: "Correct the value and try again. Nothing was sent to the robot.",
+    REASON_INVALID_SERIAL: (
+        "Enter the serial number from the QR label on the back of your "
+        "Litter-Robot 4 (LR4 followed by a letter and digits), not the "
+        "hyphenated model code."
+    ),
+    REASON_SCAN_FAILED: (
+        "Put the robot back into pairing mode and scan again, or type the "
+        "network name yourself."
+    ),
+    REASON_WIFI_CONFIG_REJECTED: (
+        "Put the robot back into pairing mode and retry. Your robot's MQTT "
+        "broker settings were NOT modified."
+    ),
+    REASON_WIFI_FAILED: (
+        "Check the 2.4 GHz network settings and signal, then try again. Your "
+        "robot's MQTT broker settings were NOT modified."
     ),
 }
 
@@ -186,50 +235,40 @@ def _read_varint(data: bytes, pos: int) -> tuple[int, int]:
         if not (byte & 0x80):
             return result, pos
         shift += 7
-        if shift > 70:
+        if shift >= 70:
             raise ValueError("varint exceeds 64-bit wire limit")
     raise ValueError("truncated varint in protobuf payload")
 
 
 def iter_fields(data: bytes) -> Iterator[tuple[int, int, int | bytes]]:
-    """Yield ``(field_number, wire_type, value)`` pairs from a proto3 buffer."""
+    """Yield ``(field_number, wire_type, value)`` pairs from a proto3 buffer.
+
+    Raises ValueError on truncated or malformed input: a cut-off response must
+    never read as "no status field", which proto3 means as success.
+    """
     pos = 0
     end = len(data)
     while pos < end:
-        try:
-            key, pos = _read_varint(data, pos)
-        except ValueError:
-            break
+        key, pos = _read_varint(data, pos)
         field_number = key >> 3
         wire_type = key & 0x07
         if field_number == 0:
-            break
+            raise ValueError("protobuf field number 0")
         if wire_type == WIRE_VARINT:
-            try:
-                value, pos = _read_varint(data, pos)
-            except ValueError:
-                break
+            value, pos = _read_varint(data, pos)
             yield field_number, wire_type, value
-        elif wire_type == WIRE_LEN:
-            try:
-                length, pos = _read_varint(data, pos)
-            except ValueError:
-                break
-            if pos + length > end:
-                break
-            chunk = data[pos : pos + length]
-            pos += length
-            yield field_number, wire_type, chunk
-        elif wire_type == 5:  # fixed32
-            if pos + 4 > end:
-                break
-            pos += 4
-        elif wire_type == 1:  # fixed64
-            if pos + 8 > end:
-                break
-            pos += 8
+            continue
+        if wire_type == WIRE_LEN:
+            length, pos = _read_varint(data, pos)
+        elif wire_type in (1, 5):  # fixed64 / fixed32, unused by these endpoints
+            length = 8 if wire_type == 1 else 4
         else:
-            break
+            raise ValueError(f"unsupported protobuf wire type {wire_type}")
+        if pos + length > end:
+            raise ValueError("truncated protobuf field")
+        if wire_type == WIRE_LEN:
+            yield field_number, wire_type, data[pos : pos + length]
+        pos += length
 
 
 def read_fields(data: bytes) -> dict[int, list[int | bytes]]:
@@ -293,7 +332,7 @@ class WifiNetwork:
 
     @property
     def bars(self) -> int:
-        """Signal strength mapped to 1–4 bars."""
+        """Signal strength mapped to 1-4 bars."""
         for threshold, bars in ((-60, 4), (-70, 3), (-80, 2)):
             if self.rssi >= threshold:
                 return bars
@@ -328,7 +367,7 @@ class DiscoveredLR4:
     address: str
     name: str
     rssi: int | None
-    ble_device: Any = None
+    ble_device: BLEDevice | None = None
     source: str | None = None
 
 
@@ -507,73 +546,92 @@ def chunk_pem_writes(
 # --- Response parsers --------------------------------------------------------
 
 
-def parse_status(response: bytes) -> int:
-    """Extract top-level protocomm ``status`` (field 2); absent means 0 (OK)."""
-    if not response:
+def _first_int(fields: dict[int, list[int | bytes]], number: int) -> int | None:
+    values = fields.get(number)
+    return values[0] if values and isinstance(values[0], int) else None
+
+
+def _sub_message(data: bytes, number: int) -> dict[int, list[int | bytes]] | None:
+    """Decode the length-delimited field ``number`` of ``data``, if present."""
+    values = read_fields(data).get(number)
+    if not values or not isinstance(values[0], bytes):
+        return None
+    return read_fields(values[0])
+
+
+def parse_status(response: bytes, arm: int | None = None) -> int:
+    """Return the protocomm ``status`` of a response; absent means 0 (OK).
+
+    Reads the top-level status (field 2) and, when ``arm`` is given, the status
+    (field 1) inside that response arm. Raises ValueError if unreadable.
+    """
+    fields = read_fields(response)
+    status = fields.get(2)
+    if status:
+        if not isinstance(status[0], int):
+            raise ValueError("protocomm status is not a number")
+        if status[0] != 0:
+            return status[0]
+    if arm is None:
         return 0
-    values = read_fields(response).get(2)
-    return int(values[0]) if values and isinstance(values[0], int) else 0
+    return _first_int(_sub_message(response, arm) or {}, 1) or 0
 
 
 def parse_wifi_status(response: bytes) -> WifiStatus | None:
     """Decode a ``prov-config`` ``RespGetStatus`` (oneof arm 11)."""
-    if not response:
-        return None
-    arm = read_fields(response).get(11)
-    if not arm or not isinstance(arm[0], bytes):
-        return None
-    fields = read_fields(arm[0])
+    try:
+        fields = _sub_message(response, 11)
+        if fields is None:
+            return None
 
-    connected = fields.get(11)
-    if connected and isinstance(connected[0], bytes):
-        ip_values = read_fields(connected[0]).get(1)
-        ip4 = None
-        if ip_values and isinstance(ip_values[0], bytes):
-            ip4 = ip_values[0].decode("utf-8", "replace") or None
-        return WifiStatus(WifiStationState.CONNECTED, ip4=ip4)
+        connected = fields.get(11)
+        if connected and isinstance(connected[0], bytes):
+            ip_values = read_fields(connected[0]).get(1)
+            ip4 = None
+            if ip_values and isinstance(ip_values[0], bytes):
+                ip4 = ip_values[0].decode("utf-8", "replace") or None
+            return WifiStatus(WifiStationState.CONNECTED, ip4=ip4)
+    except ValueError:
+        return None
 
-    fail = fields.get(10)
-    if fail and isinstance(fail[0], int):
+    fail = _first_int(fields, 10)
+    if fail is not None:
         try:
-            reason: WifiConnectFailedReason | None = WifiConnectFailedReason(fail[0])
+            reason: WifiConnectFailedReason | None = WifiConnectFailedReason(fail)
         except ValueError:
             reason = None
         return WifiStatus(WifiStationState.CONNECTION_FAILED, fail_reason=reason)
 
-    sta = fields.get(2)
-    if sta and isinstance(sta[0], int) and sta[0] in (1, 2, 3):
-        return WifiStatus(WifiStationState(sta[0]))
+    sta = _first_int(fields, 2)
+    if sta in (1, 2, 3):
+        return WifiStatus(WifiStationState(sta))
     return None
 
 
 def parse_wifi_scan_status(response: bytes) -> tuple[bool, int] | None:
     """Decode ``RespScanStatus`` (arm 13) into ``(scan_finished, result_count)``."""
-    if not response:
+    try:
+        fields = _sub_message(response, 13)
+    except ValueError:
         return None
-    arm = read_fields(response).get(13)
-    if not arm or not isinstance(arm[0], bytes):
+    if fields is None:
         return None
-    fields = read_fields(arm[0])
-    finished = fields.get(1)
-    count = fields.get(2)
-    return (
-        bool(finished[0]) if finished and isinstance(finished[0], int) else False,
-        int(count[0]) if count and isinstance(count[0], int) else 0,
-    )
+    return bool(_first_int(fields, 1)), _first_int(fields, 2) or 0
 
 
 def parse_wifi_scan_results(response: bytes) -> list[WifiNetwork]:
     """Decode one ``RespScanResult`` page (arm 15) into :class:`WifiNetwork` entries."""
-    if not response:
-        return []
-    arm = read_fields(response).get(15)
-    if not arm or not isinstance(arm[0], bytes):
+    try:
+        arm = _sub_message(response, 15)
+        entries = [
+            read_fields(entry)
+            for entry in (arm or {}).get(1, [])
+            if isinstance(entry, bytes)
+        ]
+    except ValueError:
         return []
     found: list[WifiNetwork] = []
-    for entry in read_fields(arm[0]).get(1, []):
-        if not isinstance(entry, bytes):
-            continue
-        fields = read_fields(entry)
+    for fields in entries:
         raw_ssid = fields.get(1)
         if not raw_ssid or not isinstance(raw_ssid[0], bytes):
             continue
@@ -583,18 +641,15 @@ def parse_wifi_scan_results(response: bytes) -> list[WifiNetwork]:
             continue
         if not ssid:
             continue
-        channel = fields.get(2)
-        rssi = fields.get(3)
-        auth = fields.get(5)
-        raw_rssi = int(rssi[0]) if rssi and isinstance(rssi[0], int) else 0
-        if raw_rssi >= 1 << 63:
-            raw_rssi -= 1 << 64
+        rssi = _first_int(fields, 3) or 0
+        if rssi >= 1 << 63:
+            rssi -= 1 << 64
         found.append(
             WifiNetwork(
                 ssid=ssid,
-                channel=int(channel[0]) if channel and isinstance(channel[0], int) else 0,
-                rssi=raw_rssi,
-                secured=bool(auth[0]) if auth and isinstance(auth[0], int) else False,
+                channel=_first_int(fields, 2) or 0,
+                rssi=rssi,
+                secured=bool(_first_int(fields, 5)),
             )
         )
     return found
@@ -602,12 +657,10 @@ def parse_wifi_scan_results(response: bytes) -> list[WifiNetwork]:
 
 def parse_device_mac(response: bytes) -> str | None:
     """Extract and format the 6-byte device MAC from ``DEVICE_ID_RESPONSE``."""
-    if not response:
+    try:
+        inner = (_sub_message(response, 11) or {}).get(1)
+    except ValueError:
         return None
-    arm = read_fields(response).get(11)
-    if not arm or not isinstance(arm[0], bytes):
-        return None
-    inner = read_fields(arm[0]).get(1)
     if not inner or not isinstance(inner[0], bytes):
         return None
     raw = inner[0]
@@ -623,19 +676,15 @@ def parse_device_mac(response: bytes) -> str | None:
 
 
 def normalize_lr4_serial(value: str) -> str:
-    """Validate and normalize a Litter-Robot 4 serial number."""
-    serial = (value or "").strip().upper()
-    if not serial.startswith("LR4"):
+    """Validate and normalize a Litter-Robot 4 serial number.
+
+    The serial is not repeated in the error text, which ends up in logs.
+    """
+    serial = value.strip().upper()
+    if not _SERIAL_RE.fullmatch(serial) or sum(c.isdigit() for c in serial) < 4:
         raise LR4BleProvisionError(
-            REASON_APPLY_FAILED,
-            f"Serial {serial!r} is not a Litter-Robot 4 serial (expected prefix 'LR4').",
-            "Enter the serial from the QR label on the back of your Litter-Robot 4 (e.g. LR4SXXXXXX).",
-        )
-    if "-" in serial or len(serial) < 8 or sum(c.isdigit() for c in serial) < 4:
-        raise LR4BleProvisionError(
-            REASON_APPLY_FAILED,
-            f"Serial {serial!r} looks like a model number instead of a robot serial.",
-            "Use the serial number (LR4 followed by a letter and digits), not the hyphenated model code.",
+            REASON_INVALID_SERIAL,
+            "That is not a Litter-Robot 4 serial number.",
         )
     return serial
 
@@ -666,10 +715,10 @@ async def _emit_progress(progress_cb: ProgressCallback | None, message: str) -> 
 # =============================================================================
 
 
-async def async_discover_lr4(hass: Any) -> list[DiscoveredLR4]:
+async def async_discover_lr4(hass: HomeAssistant) -> list[DiscoveredLR4]:
     """Discover connectable Litter-Robot 4 units via Home Assistant Bluetooth."""
     try:
-        from homeassistant.components import bluetooth  # noqa: PLC0415
+        from homeassistant.components import bluetooth
     except ImportError as exc:
         raise LR4BleProvisionError(
             REASON_NOT_FOUND,
@@ -680,26 +729,27 @@ async def async_discover_lr4(hass: Any) -> list[DiscoveredLR4]:
     by_address: dict[str, DiscoveredLR4] = {}
 
     for info in bluetooth.async_discovered_service_info(hass, connectable=True):
-        service_uuids = [u.lower() for u in (getattr(info, "service_uuids", None) or ())]
-        name = (getattr(info, "name", None) or "").strip()
-        adv = getattr(info, "advertisement", None)
-        local_name = (getattr(adv, "local_name", None) or "").strip() if adv is not None else ""
-        if target_uuid not in service_uuids and name != LR4_ADVERTISER_NAME and local_name != LR4_ADVERTISER_NAME:
+        name = (info.name or "").strip()
+        local_name = (info.advertisement.local_name or "").strip()
+        if (
+            target_uuid not in (u.lower() for u in info.service_uuids)
+            and LR4_ADVERTISER_NAME not in (name, local_name)
+        ):
             continue
 
-        address = str(getattr(info, "address", "")).upper()
-        if not address:
-            continue
-        rssi = getattr(info, "rssi", None)
+        address = info.address.upper()
         candidate = DiscoveredLR4(
             address=address,
             name=local_name or name or LR4_ADVERTISER_NAME,
-            rssi=rssi,
-            ble_device=getattr(info, "device", None),
-            source=getattr(info, "source", None),
+            rssi=info.rssi,
+            ble_device=info.device,
+            source=info.source,
         )
         existing = by_address.get(address)
-        if existing is None or (rssi is not None and (existing.rssi is None or rssi > existing.rssi)):
+        if existing is None or (
+            info.rssi is not None
+            and (existing.rssi is None or info.rssi > existing.rssi)
+        ):
             by_address[address] = candidate
 
     return sorted(
@@ -709,12 +759,23 @@ async def async_discover_lr4(hass: Any) -> list[DiscoveredLR4]:
     )
 
 
+def _link_errors() -> tuple[type[Exception], ...]:
+    """Exceptions Bleak backends raise when a GATT operation or the link fails."""
+    from bleak.exc import BleakError
+
+    return (BleakError, TimeoutError, OSError, EOFError)
+
+
 class _ProtocommGattClient:
     """Thin Protocomm write-then-read client over a connected ``BleakClient``."""
 
     def __init__(self, client: BleakClient) -> None:
         self._client = client
-        self._endpoints: dict[str, Any] = {}
+        self.endpoints: dict[str, BleakGATTCharacteristic] = {}
+
+    @property
+    def is_connected(self) -> bool:
+        return self._client.is_connected
 
     def assert_lr4_service(self) -> None:
         """Verify the LR4 Protocomm GATT service UUID is present before any write."""
@@ -726,9 +787,9 @@ class _ProtocommGattClient:
                 f"Connected device does not advertise the LR4 provisioning service ({LR4_PROV_SERVICE_UUID}).",
             )
 
-    async def discover_endpoints(self) -> dict[str, Any]:
+    async def discover_endpoints(self) -> None:
         """Resolve Protocomm endpoint names via GATT ``0x2901`` User Description."""
-        found: dict[str, Any] = {}
+        found: dict[str, BleakGATTCharacteristic] = {}
         for service in self._client.services:
             for char in service.characteristics:
                 desc = next(
@@ -738,76 +799,51 @@ class _ProtocommGattClient:
                 if desc is None:
                     continue
                 try:
-                    raw = await self._client.read_gatt_descriptor(desc.handle)
-                except Exception as exc:  # noqa: BLE001
-                    _LOGGER.debug("Skipping unreadable 0x2901 descriptor on %s: %s", char.uuid, exc)
+                    async with asyncio.timeout(GATT_TIMEOUT_S):
+                        raw = await self._client.read_gatt_descriptor(desc.handle)
+                except _link_errors() as exc:
+                    if not self.is_connected:
+                        raise
+                    _LOGGER.debug(
+                        "Skipping unreadable 0x2901 descriptor on %s: %s", char.uuid, exc
+                    )
                     continue
                 name = bytes(raw).split(b"\x00", 1)[0].decode("utf-8", "replace").strip()
                 if name:
                     found[name] = char
-        self._endpoints = found
-        return found
+        self.endpoints = found
 
     async def request(self, endpoint: str, payload: bytes) -> bytes:
-        """Write a request frame and read back the response on the same characteristic."""
-        char = self._endpoints.get(endpoint)
+        """Write a request frame and read back the response on the same characteristic.
+
+        Payloads are never logged: they carry Wi-Fi names, passwords, keys and serials.
+        """
+        char = self.endpoints.get(endpoint)
         if char is None:
             raise LR4BleProvisionError(
                 REASON_MISSING_ENDPOINTS,
                 f"Required Protocomm endpoint {endpoint!r} was not found on the robot.",
             )
-        redact = endpoint in _SECRET_ENDPOINTS
-        _LOGGER.debug(
-            "BLE -> %s (%d B) %s",
-            endpoint,
-            len(payload),
-            "<redacted>" if redact else payload.hex(),
-        )
-        await self._client.write_gatt_char(char, payload, response=True)
-        response = bytes(await self._client.read_gatt_char(char))
-        _LOGGER.debug(
-            "BLE <- %s (%d B) %s",
-            endpoint,
-            len(response),
-            "<redacted>" if redact else response.hex(),
-        )
+        _LOGGER.debug("BLE -> %s (%d B)", endpoint, len(payload))
+        async with asyncio.timeout(GATT_TIMEOUT_S):
+            await self._client.write_gatt_char(char, payload, response=True)
+            response = bytes(await self._client.read_gatt_char(char))
+        _LOGGER.debug("BLE <- %s (%d B)", endpoint, len(response))
         return response
 
 
-async def _async_connect_ble(ble_device: Any) -> Any:
-    """Connect to a ``BLEDevice`` via ``bleak_retry_connector`` (or raw ``BleakClient``)."""
+async def _async_connect_ble(ble_device: BLEDevice | None) -> BleakClient:
+    """Connect to a ``BLEDevice`` via ``bleak_retry_connector``."""
     if ble_device is None:
         raise LR4BleProvisionError(
             REASON_NOT_FOUND,
             "No Bluetooth device handle was provided for the Litter-Robot 4.",
         )
 
-    # Support test doubles that already implement BleakClient's GATT interface.
-    if hasattr(ble_device, "write_gatt_char") and hasattr(ble_device, "read_gatt_char"):
-        return ble_device
+    from bleak import BleakClient
+    from bleak_retry_connector import establish_connection
 
-    try:
-        from bleak import BleakClient  # noqa: PLC0415
-    except ImportError as exc:
-        raise LR4BleProvisionError(
-            REASON_CONNECT_FAILED,
-            "Python 'bleak' library is not installed.",
-        ) from exc
-
-    device_name = getattr(ble_device, "name", None) or LR4_ADVERTISER_NAME
-    try:
-        from bleak_retry_connector import establish_connection  # noqa: PLC0415
-    except ImportError:
-        client = BleakClient(ble_device)
-        try:
-            await client.connect()
-        except Exception as exc:  # noqa: BLE001
-            raise LR4BleProvisionError(
-                REASON_CONNECT_FAILED,
-                f"Could not connect to {device_name} over Bluetooth: {exc}",
-            ) from exc
-        return client
-
+    device_name = ble_device.name or LR4_ADVERTISER_NAME
     try:
         return await establish_connection(
             BleakClient,
@@ -815,25 +851,49 @@ async def _async_connect_ble(ble_device: Any) -> Any:
             device_name,
             max_attempts=3,
         )
-    except Exception as exc:  # noqa: BLE001
+    except _link_errors() as exc:
         raise LR4BleProvisionError(
             REASON_CONNECT_FAILED,
             f"Could not establish Bluetooth connection to {device_name}: {exc}",
         ) from exc
 
 
-async def _async_disconnect_ble(client: Any) -> None:
-    if client is None:
-        return
-    disconnect = getattr(client, "disconnect", None)
-    if disconnect is None:
-        return
+_DISCONNECTS: set[asyncio.Task[None]] = set()
+
+
+async def _async_close(client: BleakClient) -> None:
     try:
-        is_connected = getattr(client, "is_connected", True)
-        if is_connected:
-            await disconnect()
-    except Exception as exc:  # noqa: BLE001
+        async with asyncio.timeout(DISCONNECT_TIMEOUT_S):
+            await client.disconnect()
+    except _link_errors() as exc:
         _LOGGER.debug("Ignoring BLE disconnect error: %s", exc)
+
+
+async def _async_disconnect_ble(client: BleakClient) -> None:
+    """Release the adapter or proxy slot, even while the caller is being cancelled.
+
+    Called even when the client says it is not connected: backends free their
+    connection slot in ``disconnect``.
+    """
+    task = asyncio.create_task(_async_close(client))
+    _DISCONNECTS.add(task)
+    task.add_done_callback(_DISCONNECTS.discard)
+    await asyncio.shield(task)
+
+
+@asynccontextmanager
+async def _async_lr4_session(
+    ble_device: BLEDevice | None,
+) -> AsyncIterator[_ProtocommGattClient]:
+    """Connect to a verified LR4 and always disconnect afterwards."""
+    client = await _async_connect_ble(ble_device)
+    try:
+        transport = _ProtocommGattClient(client)
+        transport.assert_lr4_service()
+        await transport.discover_endpoints()
+        yield transport
+    finally:
+        await _async_disconnect_ble(client)
 
 
 # =============================================================================
@@ -841,71 +901,104 @@ async def _async_disconnect_ble(client: Any) -> None:
 # =============================================================================
 
 
+async def _async_scan(transport: _ProtocommGattClient) -> list[WifiNetwork]:
+    started = await transport.request(EP_PROV_SCAN, wifi_scan_start())
+    if parse_status(started) != 0:
+        raise LR4BleProvisionError(
+            REASON_SCAN_FAILED, "The Litter-Robot 4 refused to start a Wi-Fi scan."
+        )
+    while True:
+        status = parse_wifi_scan_status(
+            await transport.request(EP_PROV_SCAN, wifi_scan_status())
+        )
+        if status and status[0]:
+            break
+        await asyncio.sleep(SCAN_POLL_INTERVAL_S)
+
+    count = min(status[1], MAX_SCAN_RESULTS)
+    best_by_ssid: dict[str, WifiNetwork] = {}
+    for start in range(0, count, LR4_SCAN_MAX_PAGE):
+        page_size = min(LR4_SCAN_MAX_PAGE, count - start)
+        page_raw = await transport.request(
+            EP_PROV_SCAN,
+            wifi_scan_result(start, page_size),
+        )
+        for net in parse_wifi_scan_results(page_raw):
+            existing = best_by_ssid.get(net.ssid)
+            if existing is None or net.rssi > existing.rssi:
+                best_by_ssid[net.ssid] = net
+
+    return sorted(best_by_ssid.values(), key=lambda net: net.rssi, reverse=True)
+
+
 async def async_scan_robot_wifi(
-    ble_device: Any,
+    ble_device: BLEDevice | None,
     *,
-    timeout: float = DEFAULT_SCAN_TIMEOUT_S,
+    timeout: float = DEFAULT_SCAN_TIMEOUT_S,  # noqa: ASYNC109 - public API
 ) -> list[WifiNetwork]:
     """Ask the Litter-Robot 4 to scan visible 2.4 GHz Wi-Fi networks.
 
     Page reads are strictly clamped to ``min(LR4_SCAN_MAX_PAGE, remaining)`` so
     the stock LR4 firmware never drops the BLE connection on a short final page.
     """
-    client = await _async_connect_ble(ble_device)
     try:
-        transport = _ProtocommGattClient(client)
-        transport.assert_lr4_service()
-        endpoints = await transport.discover_endpoints()
-        if EP_PROV_SCAN not in endpoints:
-            raise LR4BleProvisionError(
-                REASON_MISSING_ENDPOINTS,
-                "Robot did not expose the 'prov-scan' Wi-Fi scan endpoint.",
-            )
+        async with _async_lr4_session(ble_device) as transport:
+            if EP_PROV_SCAN not in transport.endpoints:
+                raise LR4BleProvisionError(
+                    REASON_MISSING_ENDPOINTS,
+                    "Robot did not expose the 'prov-scan' Wi-Fi scan endpoint.",
+                )
+            try:
+                async with asyncio.timeout(timeout):
+                    return await _async_scan(transport)
+            except TimeoutError as exc:
+                raise LR4BleProvisionError(
+                    REASON_SCAN_FAILED,
+                    "The Litter-Robot 4 did not complete its Wi-Fi scan in time.",
+                ) from exc
+            except ValueError as exc:
+                raise LR4BleProvisionError(
+                    REASON_SCAN_FAILED,
+                    "The Litter-Robot 4 sent an unreadable Wi-Fi scan response.",
+                ) from exc
+    except _link_errors() as exc:
+        raise LR4BleProvisionError(
+            REASON_CONNECTION_LOST,
+            f"Bluetooth failed during the Wi-Fi scan: {exc!r}",
+        ) from exc
 
-        count = 0
+
+async def _async_join_wifi(
+    transport: _ProtocommGattClient, ssid: str, password: str
+) -> None:
+    """Hand the robot its Wi-Fi credentials and make sure it accepted them."""
+    for payload, arm, label in (
+        (wifi_set_config(ssid, password), _RESP_SET_CONFIG, "credentials"),
+        (wifi_apply_config(), _RESP_APPLY_CONFIG, "connect request"),
+    ):
+        response = await transport.request(EP_PROV_CONFIG, payload)
         try:
-            async with asyncio.timeout(timeout):
-                await transport.request(EP_PROV_SCAN, wifi_scan_start())
-                while True:
-                    status = parse_wifi_scan_status(
-                        await transport.request(EP_PROV_SCAN, wifi_scan_status())
-                    )
-                    if status and status[0]:
-                        count = status[1]
-                        break
-                    await asyncio.sleep(SCAN_POLL_INTERVAL_S)
-        except TimeoutError as exc:
+            status = parse_status(response, arm)
+        except ValueError as exc:
             raise LR4BleProvisionError(
-                REASON_WIFI_TIMEOUT,
-                "The Litter-Robot 4 did not complete its Wi-Fi scan in time.",
+                REASON_WIFI_CONFIG_REJECTED,
+                f"The robot's answer to the Wi-Fi {label} was unreadable.",
             ) from exc
-
-        best_by_ssid: dict[str, WifiNetwork] = {}
-        for start in range(0, count, LR4_SCAN_MAX_PAGE):
-            page_size = min(LR4_SCAN_MAX_PAGE, count - start)
-            page_raw = await transport.request(
-                EP_PROV_SCAN,
-                wifi_scan_result(start, page_size),
+        if status != 0:
+            raise LR4BleProvisionError(
+                REASON_WIFI_CONFIG_REJECTED,
+                f"The robot rejected the Wi-Fi {label} with status {status}.",
             )
-            for net in parse_wifi_scan_results(page_raw):
-                existing = best_by_ssid.get(net.ssid)
-                if existing is None or net.rssi > existing.rssi:
-                    best_by_ssid[net.ssid] = net
-
-        return sorted(best_by_ssid.values(), key=lambda net: net.rssi, reverse=True)
-    finally:
-        await _async_disconnect_ble(client)
 
 
 async def _async_verify_wifi_join(
     transport: _ProtocommGattClient,
-    wifi_ssid: str,
-    timeout: float,
+    wait_s: float,
     progress_cb: ProgressCallback | None,
 ) -> str | None:
     """Poll ``prov-config`` GetStatus until CONNECTED or explicit join failure."""
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
+    deadline = loop.time() + wait_s
     last_status: WifiStatus | None = None
     associated_at: float | None = None
 
@@ -913,7 +1006,9 @@ async def _async_verify_wifi_join(
         await asyncio.sleep(WIFI_POLL_INTERVAL_S)
         try:
             raw = await transport.request(EP_PROV_CONFIG, wifi_get_status())
-        except Exception as exc:  # noqa: BLE001
+        except _link_errors() as exc:
+            if not transport.is_connected:
+                raise
             _LOGGER.debug("Transient Wi-Fi GetStatus read error: %s", exc)
             continue
 
@@ -934,7 +1029,7 @@ async def _async_verify_wifi_join(
                     "The configured 2.4 GHz network was not found by the robot.",
                 )
             raise LR4BleProvisionError(
-                REASON_WIFI_AUTH_FAILED,
+                REASON_WIFI_FAILED,
                 "Wi-Fi connection failed for the configured 2.4 GHz network.",
             )
 
@@ -959,7 +1054,7 @@ async def _async_verify_wifi_join(
 
     raise LR4BleProvisionError(
         REASON_WIFI_TIMEOUT,
-        f"Timed out after {timeout:.0f}s waiting for the robot to join the configured 2.4 GHz network.",
+        f"Timed out after {wait_s:.0f}s waiting for the robot to join the configured 2.4 GHz network.",
     )
 
 
@@ -968,9 +1063,17 @@ async def _async_mqtt_write(
     payload: bytes,
     reason: str,
     label: str,
+    *,
+    unreadable_reason: str | None = None,
 ) -> None:
     response = await transport.request(EP_MQTT, payload)
-    status = parse_status(response)
+    try:
+        status = parse_status(response)
+    except ValueError as exc:
+        raise LR4BleProvisionError(
+            unreadable_reason or reason,
+            f"Robot sent an unreadable answer to {label}.",
+        ) from exc
     if status != 0:
         raise LR4BleProvisionError(
             reason,
@@ -985,11 +1088,6 @@ async def _async_write_pem(
     label: str,
 ) -> int:
     chunks = chunk_pem_writes(cert_type, pem_text, chunk_size=LR4_CERT_CHUNK_BYTES)
-    if not chunks:
-        raise LR4BleProvisionError(
-            REASON_CERT_WRITE_FAILED,
-            f"Cannot write empty PEM payload for {label}.",
-        )
     for chunk in chunks:
         await _async_mqtt_write(
             transport,
@@ -1000,8 +1098,39 @@ async def _async_write_pem(
     return chunks[0].total_size
 
 
+def _check_inputs(
+    ssid: str,
+    password: str,
+    host: str,
+    ca_cert_pem: str,
+    client_cert_pem: str | None,
+    client_key_pem: str | None,
+) -> None:
+    """Reject unusable values before anything is sent to the robot."""
+    problem = None
+    # Spaces are legal in an SSID, so only an all-blank name counts as missing.
+    if not ssid.strip():
+        problem = "A Wi-Fi network name is required."
+    elif len(ssid.encode("utf-8")) > 32:
+        problem = "A Wi-Fi network name is at most 32 bytes."
+    elif len(password.encode("utf-8")) > 64:
+        problem = "A Wi-Fi password is at most 64 bytes."
+    elif not host:
+        problem = "A broker hostname is required."
+    elif "BEGIN CERTIFICATE" not in ca_cert_pem:
+        problem = "The CA certificate is not a PEM certificate."
+    elif bool(client_cert_pem) != bool(client_key_pem):
+        problem = "Client certificate and client private key must both be provided together."
+    elif client_cert_pem and "BEGIN CERTIFICATE" not in client_cert_pem:
+        problem = "The client certificate is not a PEM certificate."
+    elif client_key_pem and "PRIVATE KEY" not in client_key_pem:
+        problem = "The client key is not a PEM private key."
+    if problem:
+        raise LR4BleProvisionError(REASON_INVALID_INPUT, problem)
+
+
 async def async_provision_lr4(
-    ble_device: Any,
+    ble_device: BLEDevice | None,
     serial: str,
     wifi_ssid: str,
     wifi_password: str,
@@ -1027,164 +1156,140 @@ async def async_provision_lr4(
     8. Trigger ``whisker_reboot()``.
     """
     normalized_serial = normalize_lr4_serial(serial)
-    clean_ssid = (wifi_ssid or "").strip()
-    clean_host = (broker_host or "").strip()
-
-    if not clean_ssid:
-        raise LR4BleProvisionError(
-            REASON_WIFI_NOT_FOUND,
-            "Wi-Fi SSID is required for Litter-Robot 4 provisioning.",
-        )
-    if not clean_host:
-        raise LR4BleProvisionError(
-            REASON_APPLY_FAILED,
-            "Broker hostname is required for Litter-Robot 4 provisioning.",
-        )
-    if "BEGIN CERTIFICATE" not in (ca_cert_pem or ""):
-        raise LR4BleProvisionError(
-            REASON_CERT_WRITE_FAILED,
-            "CA certificate does not look like a valid PEM certificate.",
-        )
-    if bool(client_cert_pem) != bool(client_key_pem):
-        raise LR4BleProvisionError(
-            REASON_CERT_WRITE_FAILED,
-            "Client certificate and client private key must both be provided together.",
-        )
-    if client_cert_pem and "BEGIN CERTIFICATE" not in client_cert_pem:
-        raise LR4BleProvisionError(
-            REASON_CERT_WRITE_FAILED,
-            "Client certificate does not look like a valid PEM certificate.",
-        )
-    if client_key_pem and "PRIVATE KEY" not in client_key_pem:
-        raise LR4BleProvisionError(
-            REASON_CERT_WRITE_FAILED,
-            "Client key does not look like a valid PEM private key.",
-        )
+    clean_host = broker_host.strip()
+    _check_inputs(
+        wifi_ssid,
+        wifi_password,
+        clean_host,
+        ca_cert_pem,
+        client_cert_pem,
+        client_key_pem,
+    )
 
     result = ProvisionResult(success=False, serial=normalized_serial)
+    committing = False
 
     async def _step(msg: str) -> None:
         result.steps.append(msg)
-        _LOGGER.info("LR4 BLE provision [%s]: %s", normalized_serial, msg)
+        _LOGGER.debug("LR4 BLE provision: %s", msg)
         await _emit_progress(progress_cb, msg)
 
-    client = await _async_connect_ble(ble_device)
     try:
-        transport = _ProtocommGattClient(client)
-        transport.assert_lr4_service()
-
-        # 1. Resolve GATT characteristics via 0x2901 User Description descriptors.
-        endpoints = await transport.discover_endpoints()
-        missing = [
-            ep for ep in (EP_WHISKER, EP_PROV_CONFIG, EP_MQTT) if ep not in endpoints
-        ]
-        if missing:
-            raise LR4BleProvisionError(
-                REASON_MISSING_ENDPOINTS,
-                f"Missing required LR4 Protocomm endpoints: {', '.join(missing)}.",
+        async with _async_lr4_session(ble_device) as transport:
+            # 1. Endpoints were resolved from their 0x2901 User Descriptions.
+            missing = [
+                ep
+                for ep in (EP_WHISKER, EP_PROV_CONFIG, EP_MQTT)
+                if ep not in transport.endpoints
+            ]
+            if missing:
+                raise LR4BleProvisionError(
+                    REASON_MISSING_ENDPOINTS,
+                    f"Missing required LR4 Protocomm endpoints: {', '.join(missing)}.",
+                )
+            await _step(
+                f"Resolved BLE endpoints: {', '.join(sorted(transport.endpoints))}"
             )
-        await _step(f"Resolved BLE endpoints: {', '.join(sorted(endpoints))}")
 
-        # 2. Read 6-byte device MAC.
-        mac_resp = await transport.request(EP_WHISKER, whisker_device_id_request())
-        result.device_mac = parse_device_mac(mac_resp)
-        await _step(f"Verified robot MAC: {result.device_mac or 'unknown'}")
-
-        # 3. Set device serial (MQTT client-id) before Wi-Fi finalize.
-        set_id_resp = await transport.request(
-            EP_WHISKER,
-            whisker_device_id_set(normalized_serial),
-        )
-        set_id_status = parse_status(set_id_resp)
-        if set_id_status != 0:
-            _LOGGER.warning("DEVICE_ID_SET returned non-zero status=%s", set_id_status)
-        await _step(f"Configured device serial {normalized_serial}")
-
-        # 4. Configure Wi-Fi and verify STA join before touching MQTT config.
-        await transport.request(
-            EP_PROV_CONFIG,
-            wifi_set_config(clean_ssid, wifi_password or ""),
-        )
-        await transport.request(EP_PROV_CONFIG, wifi_apply_config())
-        await _step("Connecting robot to 2.4 GHz Wi-Fi...")
-        result.wifi_ip = await _async_verify_wifi_join(
-            transport,
-            clean_ssid,
-            timeout=wifi_timeout,
-            progress_cb=progress_cb,
-        )
-
-        # 5. Stage MQTT host and command/activity endpoints.
-        cloud_topic = LR4_CMD_TOPIC_FMT.format(serial=normalized_serial)
-        device_topic = LR4_ACTIVITY_TOPIC_FMT.format(serial=normalized_serial)
-
-        await _async_mqtt_write(
-            transport,
-            mqtt_endpoint_write(EndpointType.HOST, clean_host),
-            REASON_APPLY_FAILED,
-            "ENDPOINT_HOST",
-        )
-        await _async_mqtt_write(
-            transport,
-            mqtt_endpoint_write(EndpointType.CLOUD_ENDPOINT, cloud_topic),
-            REASON_APPLY_FAILED,
-            "ENDPOINT_CLOUD",
-        )
-        await _async_mqtt_write(
-            transport,
-            mqtt_endpoint_write(EndpointType.DEVICE_ENDPOINT, device_topic),
-            REASON_APPLY_FAILED,
-            "ENDPOINT_DEVICE",
-        )
-        await _step(f"Staged MQTT broker host {clean_host}")
-
-        # 6. Write CA root cert (and optional client cert + key) in 100-byte chunks.
-        ca_bytes = await _async_write_pem(
-            transport,
-            CertificateType.CERT_AWS_ROOT_CERT,
-            ca_cert_pem,
-            "CERT_AWS_ROOT_CERT",
-        )
-        await _step(f"Staged root CA certificate ({ca_bytes} bytes)")
-
-        if client_cert_pem and client_key_pem:
-            cert_bytes = await _async_write_pem(
-                transport,
-                CertificateType.CERT_DEVICE_CERT,
-                client_cert_pem,
-                "CERT_DEVICE_CERT",
+            # 2. Read 6-byte device MAC.
+            mac_resp = await transport.request(
+                EP_WHISKER, whisker_device_id_request()
             )
-            await _step(f"Staged device certificate ({cert_bytes} bytes)")
+            result.device_mac = parse_device_mac(mac_resp)
+            await _step(f"Verified robot MAC: {result.device_mac or 'unknown'}")
 
-            key_bytes = await _async_write_pem(
-                transport,
-                CertificateType.CERT_DEVICE_KEY,
-                client_key_pem,
-                "CERT_DEVICE_KEY",
+            # 3. Set device serial (MQTT client-id) before Wi-Fi finalize.
+            set_id_resp = await transport.request(
+                EP_WHISKER,
+                whisker_device_id_set(normalized_serial),
             )
-            await _step(f"Staged device private key ({key_bytes} bytes)")
-
-        # 7. Commit MQTT configuration to NVS.
-        await _async_mqtt_write(
-            transport,
-            mqtt_apply_config(),
-            REASON_APPLY_FAILED,
-            "APPLY_CONFIG",
-        )
-        await _step("Committed MQTT configuration to robot NVS")
-
-        # 8. Reboot robot so it connects to the local Poobots TLS broker.
-        if reboot:
             try:
-                await transport.request(EP_WHISKER, whisker_reboot())
-            except Exception as exc:  # noqa: BLE001 — BLE disconnect on reboot is expected
-                _LOGGER.debug("Expected BLE link drop during reboot: %s", exc)
-            await _step("Rebooting robot to connect to local MQTT hub")
+                set_id_status: int | str = parse_status(set_id_resp)
+            except ValueError:
+                set_id_status = "unreadable"
+            if set_id_status != 0:
+                _LOGGER.warning(
+                    "DEVICE_ID_SET returned non-zero status=%s", set_id_status
+                )
+            await _step(f"Configured device serial {normalized_serial}")
 
-        result.success = True
-        result.message = (
-            f"Provisioned {normalized_serial}; waiting for local MQTT connection to {clean_host}."
-        )
-        return result
-    finally:
-        await _async_disconnect_ble(client)
+            # 4. Configure Wi-Fi and verify STA join before touching MQTT config.
+            await _async_join_wifi(transport, wifi_ssid, wifi_password)
+            await _step("Connecting robot to 2.4 GHz Wi-Fi...")
+            result.wifi_ip = await _async_verify_wifi_join(
+                transport,
+                wait_s=wifi_timeout,
+                progress_cb=progress_cb,
+            )
+
+            # 5. Stage MQTT host and command/activity endpoints.
+            cloud_topic = LR4_CMD_TOPIC_FMT.format(serial=normalized_serial)
+            device_topic = LR4_ACTIVITY_TOPIC_FMT.format(serial=normalized_serial)
+            for endpoint_type, value, label in (
+                (EndpointType.HOST, clean_host, "ENDPOINT_HOST"),
+                (EndpointType.CLOUD_ENDPOINT, cloud_topic, "ENDPOINT_CLOUD"),
+                (EndpointType.DEVICE_ENDPOINT, device_topic, "ENDPOINT_DEVICE"),
+            ):
+                await _async_mqtt_write(
+                    transport,
+                    mqtt_endpoint_write(endpoint_type, value),
+                    REASON_APPLY_FAILED,
+                    label,
+                )
+            await _step(f"Staged MQTT broker host {clean_host}")
+
+            # 6. Write CA root cert (and optional client cert + key) in 100-byte chunks.
+            ca_bytes = await _async_write_pem(
+                transport,
+                CertificateType.CERT_AWS_ROOT_CERT,
+                ca_cert_pem,
+                "CERT_AWS_ROOT_CERT",
+            )
+            await _step(f"Staged root CA certificate ({ca_bytes} bytes)")
+
+            if client_cert_pem and client_key_pem:
+                cert_bytes = await _async_write_pem(
+                    transport,
+                    CertificateType.CERT_DEVICE_CERT,
+                    client_cert_pem,
+                    "CERT_DEVICE_CERT",
+                )
+                await _step(f"Staged device certificate ({cert_bytes} bytes)")
+
+                key_bytes = await _async_write_pem(
+                    transport,
+                    CertificateType.CERT_DEVICE_KEY,
+                    client_key_pem,
+                    "CERT_DEVICE_KEY",
+                )
+                await _step(f"Staged device private key ({key_bytes} bytes)")
+
+            # 7. Commit MQTT configuration to NVS.
+            committing = True
+            await _async_mqtt_write(
+                transport,
+                mqtt_apply_config(),
+                REASON_APPLY_FAILED,
+                "APPLY_CONFIG",
+                unreadable_reason=REASON_APPLY_UNCONFIRMED,
+            )
+            await _step("Committed MQTT configuration to robot NVS")
+
+            # 8. Reboot robot so it connects to the local Poobots TLS broker.
+            if reboot:
+                try:
+                    await transport.request(EP_WHISKER, whisker_reboot())
+                except _link_errors() as exc:
+                    _LOGGER.debug("Expected BLE link drop during reboot: %s", exc)
+                await _step("Rebooting robot to connect to local MQTT hub")
+    except _link_errors() as exc:
+        reason = REASON_APPLY_UNCONFIRMED if committing else REASON_CONNECTION_LOST
+        raise LR4BleProvisionError(
+            reason, f"Bluetooth failed during provisioning: {exc!r}"
+        ) from exc
+
+    result.success = True
+    result.message = (
+        f"Provisioned {normalized_serial}; waiting for local MQTT connection to {clean_host}."
+    )
+    return result

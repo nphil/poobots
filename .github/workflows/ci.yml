@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hacs/action@main
+        with:
+          category: integration
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - name: Install
+        run: >-
+          uv venv && uv pip install "pytest-homeassistant==2026.12.2" pytest-cov mypy ruff
+          bleak bleak-retry-connector cryptography pyyaml
+          aiousbwatcher==1.1.2 bluetooth-adapters==2.4.0 bluetooth-auto-recovery==1.6.4
+          bluetooth-data-tools==1.29.24 dbus-fast==5.2.0 habluetooth==7.2.1 serialx==1.15.1
+          home-assistant-frontend==20261125.5 zeroconf==0.154.0 ifaddr aiohasupervisor
+      - name: Ruff
+        run: uv run --no-project ruff check custom_components tests
+      - name: Mypy
+        run: uv run --no-project mypy
+      - name: Tests
+        run: |
+          uv run --no-project coverage run -m pytest
+          uv run --no-project coverage report
+
+  card:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax
+        run: |
+          cp www/poobot-card.js "$RUNNER_TEMP/poobot-card.mjs"
+          node --check "$RUNNER_TEMP/poobot-card.mjs"
+      - name: Card tests
+        run: node --test tests/card/card.test.mjs
+      - name: Copies are identical
+        run: |
+          cmp www/poobot-card.js dist/poobot-card.js
+          cmp www/poobot-card.js custom_components/poobots/www/poobot-card.js
+
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Compile
+        run: uvx --from esphome==2026.12.1 esphome compile tests/firmware/poobot-ci.yaml

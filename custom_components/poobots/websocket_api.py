@@ -2,45 +2,48 @@
 
 from __future__ import annotations
 
-import logging
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
-from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http import KEY_HASS, KEY_HASS_USER, HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
+from .hub import PoobotsHub
 from .ota_manager import (
     OtaSafetyAbortError,
     RobotCheckpoint,
-    evaluate_ota_preflight,
     generate_stage2_yaml,
     verify_backup_gate,
 )
+from .support_report import async_esphome_device_facts
 
-_LOGGER = logging.getLogger(__name__)
-_REGISTERED_KEY = f"{DOMAIN}_ws_registered"
-
-
-def _iter_hubs(hass: HomeAssistant) -> list[Any]:
-    hubs: list[Any] = []
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        hub = getattr(entry, "runtime_data", None)
-        if hub is not None:
-            hubs.append(hub)
-    return hubs
+if TYPE_CHECKING:  # Home Assistant 2026.12 types its schemas with probatio,
+    import probatio as vol  # which serves `voluptuous` at runtime.
+else:
+    import voluptuous as vol
 
 
-def _find_hub(hass: HomeAssistant, entry_id: str | None = None) -> Any | None:
-    if entry_id:
-        entry = hass.config_entries.async_get_entry(entry_id)
-        return getattr(entry, "runtime_data", None) if entry is not None else None
-    hubs = _iter_hubs(hass)
-    return hubs[0] if hubs else None
+def _loaded_hubs(hass: HomeAssistant) -> list[PoobotsHub]:
+    return [entry.runtime_data for entry in hass.config_entries.async_loaded_entries(DOMAIN)]
+
+
+def _require_hub(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> PoobotsHub | None:
+    """The requested (or only) loaded hub; sends the error when there is none."""
+    entry_id = msg.get("entry_id")
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        if not entry_id or entry.entry_id == entry_id:
+            hub: PoobotsHub = entry.runtime_data
+            return hub
+    connection.send_error(msg["id"], "not_loaded", "Poobots integration is not loaded.")
+    return None
 
 
 class PoobotsBackupDownloadView(HomeAssistantView):
@@ -51,7 +54,7 @@ class PoobotsBackupDownloadView(HomeAssistantView):
     requires_auth = True
 
     async def get(self, request: web.Request, serial: str) -> web.StreamResponse:
-        user = request.get("hass_user")
+        user = request.get(KEY_HASS_USER)
         if user is None or not user.is_admin:
             return web.Response(status=403, text="Admin privileges required.")
 
@@ -59,8 +62,8 @@ class PoobotsBackupDownloadView(HomeAssistantView):
         if not clean_serial or clean_serial != serial:
             return web.Response(status=400, text="Invalid serial parameter.")
 
-        hass: HomeAssistant = request.app["hass"]
-        for hub in _iter_hubs(hass):
+        hass = request.app[KEY_HASS]
+        for hub in _loaded_hubs(hass):
             cp = hub.checkpoints.peek(clean_serial)
             if cp is None:
                 continue
@@ -96,12 +99,10 @@ async def ws_status(
     msg: dict[str, Any],
 ) -> None:
     """Return Poobots hub health, cert status, connected robots, and checkpoints."""
-    hub = _find_hub(hass, msg.get("entry_id"))
-    if hub is None:
-        connection.send_error(msg["id"], "not_loaded", "Poobots integration is not configured.")
+    if (hub := _require_hub(hass, connection, msg)) is None:
         return
 
-    cert = hub.cert_store.get_status()
+    cert = hub.certificate_summary()
     robots: list[dict[str, Any]] = []
     for serial, dev in hub.broker.devices.items():
         cp = hub.checkpoints.peek(serial)
@@ -136,13 +137,7 @@ async def ws_status(
             "broker_host": hub.broker_host,
             "mqtt_port": hub.broker.port,
             "ota_https_port": hub.ota_https_port,
-            "cert": {
-                "mode": cert.mode,
-                "valid": cert.valid,
-                "days_remaining": cert.days_remaining,
-                "needs_renewal": cert.needs_renewal,
-                "error": cert.error,
-            },
+            "cert": {key: value for key, value in cert.items() if key != "hostname"},
             "robots": robots,
         },
     )
@@ -153,6 +148,7 @@ async def ws_status(
         vol.Required("type"): f"{DOMAIN}/support_report",
         vol.Optional("entry_id"): str,
         vol.Optional("note", default=""): str,
+        vol.Optional("device_id"): str,
     }
 )
 @callback
@@ -162,12 +158,18 @@ def ws_support_report(
     msg: dict[str, Any],
 ) -> None:
     """Build a privacy-redacted Markdown report ready to paste into a GitHub issue."""
-    hub = _find_hub(hass, msg.get("entry_id"))
-    if hub is None:
-        connection.send_error(msg["id"], "not_loaded", "Poobots integration is not configured.")
+    if (hub := _require_hub(hass, connection, msg)) is None:
         return
-    report = hub.build_support_report(extra_note=str(msg.get("note", "")))
-    connection.send_result(msg["id"], report)
+    device = None
+    if device_id := msg.get("device_id"):
+        try:
+            device = async_esphome_device_facts(hass, device_id)
+        except LookupError:
+            connection.send_error(msg["id"], "unknown_device", "That device does not exist.")
+            return
+    connection.send_result(
+        msg["id"], hub.build_support_report(extra_note=msg["note"], device=device)
+    )
 
 
 @websocket_api.websocket_command(
@@ -185,27 +187,14 @@ def ws_ota_preflight(
     msg: dict[str, Any],
 ) -> None:
     """Evaluate all Option B anti-brick preflight guards for one robot."""
-    hub = _find_hub(hass, msg.get("entry_id"))
-    if hub is None:
-        connection.send_error(msg["id"], "not_loaded", "Poobots integration is not configured.")
+    if (hub := _require_hub(hass, connection, msg)) is None:
         return
 
-    serial = str(msg["serial"]).strip().upper()
-    dev = hub.broker.devices.get(serial)
-    if dev is None:
-        connection.send_error(msg["id"], "unknown_robot", f"Robot {serial!r} is not known to the hub.")
+    serial = msg["serial"].strip().upper()
+    res = hub.ota_preflight(serial)
+    if res is None:
+        connection.send_error(msg["id"], "unknown_robot", "That robot is not known to the hub.")
         return
-
-    res = evaluate_ota_preflight(
-        serial=serial,
-        esp_version=dev.state.esp_version,
-        mainboard_version=dev.state.mainboard_version,
-        status=dev.state.status,
-        cat_detected=bool(dev.state.cat_detected),
-        bonnet_removed=bool(dev.state.bonnet_removed),
-        fault="motor_fault" if dev.state.motor_fault else None,
-        connected=dev.connected,
-    )
     connection.send_result(
         msg["id"],
         {
@@ -224,7 +213,6 @@ def ws_ota_preflight(
         vol.Optional("name", default="poobot"): str,
         vol.Optional("friendly_name", default="Poobot"): str,
         vol.Optional("enable_ble_proxy", default=False): bool,
-        vol.Optional("enable_stm32_controls", default=True): bool,
         vol.Optional("entry_id"): str,
     }
 )
@@ -236,9 +224,7 @@ async def ws_stage2_yaml(
     msg: dict[str, Any],
 ) -> None:
     """Generate personalized Stage 2 ESPHome YAML (only after verified 8 MiB backup!)."""
-    hub = _find_hub(hass, msg.get("entry_id"))
-    if hub is None:
-        connection.send_error(msg["id"], "not_loaded", "Poobots integration is not configured.")
+    if (hub := _require_hub(hass, connection, msg)) is None:
         return
 
     serial = str(msg["serial"]).strip().upper()
@@ -260,7 +246,6 @@ async def ws_stage2_yaml(
         name=str(msg["name"]),
         friendly_name=str(msg["friendly_name"]),
         enable_ble_proxy=bool(msg["enable_ble_proxy"]),
-        enable_stm32_controls=bool(msg["enable_stm32_controls"]),
     )
     connection.send_result(
         msg["id"],
@@ -272,12 +257,9 @@ async def ws_stage2_yaml(
     )
 
 
+@callback
 def async_register(hass: HomeAssistant) -> None:
-    """Register Poobots WebSocket commands and authenticated HTTP views once."""
-    if hass.data.get(_REGISTERED_KEY):
-        return
-    hass.data[_REGISTERED_KEY] = True
-
+    """Register the WebSocket commands and the backup download view (once, at setup)."""
     websocket_api.async_register_command(hass, ws_status)
     websocket_api.async_register_command(hass, ws_support_report)
     websocket_api.async_register_command(hass, ws_ota_preflight)

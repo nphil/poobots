@@ -2,161 +2,541 @@
   "config": {
     "step": {
       "user": {
-        "title": "Poobots Hub Setup",
-        "description": "Stock Litter-Robot 4 firmware trusts Amazon Root CA 1 for both local MQTT and wireless OTA. Choose how Home Assistant should obtain your certificate.",
+        "title": "Poobots setup",
+        "description": "Stock Litter-Robot 4 firmware trusts Amazon Root CA 1 for local MQTT and wireless updates. Choose how Home Assistant should obtain your certificate.",
         "data": {
-          "cert_mode": "Certificate & domain mode",
-          "mqtt_port": "Local mTLS MQTT port (stock LR4 uses 8883)",
-          "ota_https_port": "Temporary local HTTPS port for Option B wireless OTA"
+          "cert_mode": "Certificate and domain mode",
+          "mqtt_port": "Local MQTT port",
+          "ota_https_port": "Temporary HTTPS port for wireless flashing"
+        },
+        "data_description": {
+          "cert_mode": "How Home Assistant obtains the Amazon Root CA 1 certificate the stock robot trusts.",
+          "mqtt_port": "Stock Litter-Robot 4 firmware connects to port 8883.",
+          "ota_https_port": "Only open while a wireless flash is running."
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Poobots",
+        "description": "Change how the certificate is obtained or which ports are used. Robots already paired keep the broker address they were given; pair them again if it changes.",
+        "data": {
+          "cert_mode": "Certificate and domain mode",
+          "mqtt_port": "Local MQTT port",
+          "ota_https_port": "Temporary HTTPS port for wireless flashing"
+        },
+        "data_description": {
+          "cert_mode": "How Home Assistant obtains the Amazon Root CA 1 certificate the stock robot trusts.",
+          "mqtt_port": "Stock Litter-Robot 4 firmware connects to port 8883.",
+          "ota_https_port": "Only open while a wireless flash is running."
         }
       },
       "relay": {
-        "title": "Quick Setup (Stateless Certificate Relay)",
-        "description": "Request a free automatic Amazon Root CA 1 certificate. Your private key is generated and kept strictly inside Home Assistant.",
+        "title": "Quick setup (certificate relay)",
+        "description": "Requests a free Amazon Root CA 1 certificate. The private key is generated and stays inside Home Assistant.",
         "data": {
           "relay_url": "Certificate relay URL"
+        },
+        "data_description": {
+          "relay_url": "Keep the default unless you run your own relay."
         }
       },
       "aws_acme": {
-        "title": "Your Own Domain (AWS ACM Public ACME)",
-        "description": "Enter your broker hostname and one-time AWS Certificate Manager ACME External Account Binding (EAB) credentials.",
+        "title": "Your own domain (AWS ACM public ACME)",
+        "description": "Enter your broker hostname and the one-time AWS External Account Binding credentials.",
         "data": {
-          "broker_host": "Broker hostname (e.g. poobots.example.com)",
-          "acme_directory": "AWS ACME directory URL",
-          "eab_kid": "EAB Key ID",
-          "eab_hmac": "EAB HMAC Key (one-time, not stored)"
+          "broker_host": "Broker hostname",
+          "acme_directory": "ACME directory URL",
+          "eab_kid": "EAB key ID",
+          "eab_hmac": "EAB HMAC key"
+        },
+        "data_description": {
+          "broker_host": "A name in your own domain that will point to Home Assistant.",
+          "acme_directory": "Shown by AWS Certificate Manager for your ACME endpoint.",
+          "eab_kid": "Shown once by AWS together with the HMAC key.",
+          "eab_hmac": "Used once and not stored."
         }
       },
       "manual": {
-        "title": "Your Own Domain (Bring Your Own Certificate)",
-        "description": "Paste your Amazon Root CA 1 fullchain PEM and matching RSA-2048 private key.",
+        "title": "Bring your own certificate",
+        "description": "Paste an Amazon Root CA 1 full chain and its RSA-2048 private key.",
         "data": {
           "broker_host": "Broker hostname",
-          "cert_pem": "Certificate fullchain (PEM)",
+          "cert_pem": "Certificate full chain (PEM)",
           "key_pem": "Private key (PEM)"
+        },
+        "data_description": {
+          "broker_host": "The hostname the certificate was issued for.",
+          "cert_pem": "Server certificate followed by the intermediates.",
+          "key_pem": "Stored privately in Home Assistant."
         }
       },
       "dns_check": {
-        "title": "Verify Local DNS Record",
-        "description": "Add one local DNS A record on your router pointing `{hostname}` to your Home Assistant LAN IP.\n\nCurrent DNS status: **{dns_status}**",
+        "title": "Check the local DNS record",
+        "description": "Add a DNS record on your router pointing `{hostname}` to the Home Assistant LAN address.\n\nCurrent answer: **{dns_status}**",
         "data": {
-          "skip_dns_check": "Continue without DNS check (IoT VLAN / split DNS)"
+          "skip_dns_check": "Continue without the DNS check"
+        },
+        "data_description": {
+          "skip_dns_check": "For IoT VLANs or split DNS where Home Assistant cannot resolve the name itself."
         }
       }
     },
     "error": {
       "cert_error": "Could not obtain or validate an Amazon Root CA 1 certificate.",
-      "invalid_chain": "Certificate does not chain to Amazon Root CA 1 or does not match the hostname.",
-      "dns_not_resolved": "Hostname does not resolve yet. Add the router DNS record and submit again, or tick Continue without DNS."
+      "acme_auth_failed": "AWS rejected the ACME account credentials. Check the EAB key ID and key.",
+      "acme_domain_pending": "AWS has not validated this domain yet.",
+      "acme_error": "The ACME server returned an error. See the logs.",
+      "acme_order_failed": "The certificate order failed. See the logs.",
+      "acme_timeout": "The ACME server did not answer in time.",
+      "acme_unreachable": "Could not reach the ACME server.",
+      "cert_expired": "The certificate has expired.",
+      "cert_hostname_mismatch": "The certificate does not cover this hostname.",
+      "cert_not_amazon_root": "The chain does not end at Amazon Root CA 1.",
+      "cert_not_newer": "The new certificate is not newer than the current one.",
+      "cert_not_yet_valid": "The certificate is not valid yet.",
+      "device_ca_corrupt": "The stored robot certificate authority is damaged. See the logs.",
+      "invalid_cert_pem": "The certificate is not valid PEM.",
+      "invalid_key_pem": "The private key is not a valid PEM RSA key.",
+      "key_mismatch": "The private key does not belong to the certificate.",
+      "relay_error": "The certificate relay returned an error. See the logs.",
+      "relay_hostname_changed": "The relay offered a different hostname than your robots were set up with.",
+      "relay_rate_limited": "The certificate relay is rate limiting requests. Try again later.",
+      "relay_unreachable": "Could not reach the certificate relay.",
+      "dns_not_resolved": "The hostname does not resolve yet. Add the DNS record and submit again, or continue without the check.",
+      "acme_rate_limited": "The certificate service is limiting requests. Try again later.",
+      "acme_account_invalid": "The certificate account was rejected. Check the EAB key ID and HMAC key."
     },
     "abort": {
-      "single_instance_allowed": "Poobots Hub is already configured. Open Configure to pair robots, upgrade to ESPHome, or export a support report.",
-      "already_configured_use_options": "Poobots Hub is already set up. Open Poobots -> Configure -> Pair a Litter-Robot 4 to add this unit."
+      "already_configured": "Poobots is already set up. Open its Configure button to pair robots or create a support report.",
+      "single_instance_allowed": "Poobots is already set up.",
+      "reconfigure_successful": "Poobots was reconfigured."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Poobots Control & Onboarding Wizard",
+        "title": "Poobots",
         "menu_options": {
-          "pair_robot": "Pair a Litter-Robot 4 over Bluetooth (Option A — Local Stock)",
-          "upgrade_esphome": "Wireless ESPHome Upgrade (Option B — Zero Disassembly)",
-          "support_report": "Copy Support Report for GitHub (Redacted Logs)",
-          "cert_status": "Certificate Status & Renewal"
+          "pair_robot": "Pair a Litter-Robot 4 over Bluetooth",
+          "upgrade_esphome": "Upgrade to ESPHome wirelessly",
+          "support_report": "Copy a support report for GitHub",
+          "cert_status": "Certificate status and renewal"
         }
       },
       "pair_robot": {
-        "title": "Step 1 — Discover Litter-Robot 4",
-        "description": "Hold the **Connect** button on your Litter-Robot 4 for 3 seconds until the light blinks yellow, then pick it below (works through your existing ESPHome Bluetooth Proxies).",
+        "title": "Find your Litter-Robot 4",
+        "description": "Hold the **Connect** button on the robot for 3 seconds until the light blinks yellow, then pick it below. ESPHome Bluetooth proxies work.",
         "data": {
-          "ble_address": "Discovered Litter-Robot 4",
-          "scan_wifi": "Ask robot to scan nearby 2.4 GHz Wi-Fi networks",
-          "rescan": "Rescan Bluetooth"
+          "ble_address": "Discovered robot",
+          "scan_wifi": "Let the robot list nearby 2.4 GHz networks",
+          "rescan": "Search again"
+        },
+        "data_description": {
+          "ble_address": "Only robots in pairing mode are listed.",
+          "scan_wifi": "Fills the network list on the next step.",
+          "rescan": "Submit with this on to search again."
         }
       },
       "pair_credentials": {
-        "title": "Step 2 — Wi-Fi & Local Broker Provisioning",
-        "description": "Poobots will mint a unique 25-year mTLS client certificate and configure the robot to connect to `{broker_host}`.\n\nLast error: {last_error}",
+        "title": "Wi-Fi and broker setup",
+        "description": "Poobots creates a client certificate for this robot and points it at `{broker_host}`.\n\nLast error: {last_error}",
         "data": {
-          "serial": "Robot serial number (printed on back, e.g. LR4S...)",
-          "wifi_ssid": "2.4 GHz Wi-Fi network (SSID)",
+          "serial": "Robot serial number",
+          "wifi_ssid": "2.4 GHz network name",
           "wifi_password": "Wi-Fi password"
+        },
+        "data_description": {
+          "serial": "Printed on the robot; starts with LR4.",
+          "wifi_ssid": "The robot cannot use 5 GHz networks.",
+          "wifi_password": "Sent to the robot over Bluetooth and not stored."
         }
       },
       "upgrade_esphome": {
-        "title": "Option B — Anti-Brick Preflight Check",
-        "description": "Before wireless flashing is unlocked, Poobots checks that your unit is a verified `LR4S` running `ESP 1.4.4`, completely idle (`Ready`), with no cat inside, bonnet seated, and no faults.\n\n{blockers}\n\nUnsupported revision? Export a redacted report and open an issue at {issues_url}.",
+        "title": "Wireless upgrade: safety check",
+        "description": "Flashing is only unlocked for an `LR4S` running `ESP 1.4.4` that is idle, with no cat inside, the bonnet seated and no faults.\n\n{blockers}\n\nUnsupported revision? Create a support report and open an issue at {issues_url}.",
         "data": {
-          "serial": "Litter-Robot 4",
-          "resume_backup": "Resume Stage 1 backup checkpoint (already flashed Stage 1)"
+          "serial": "Robot",
+          "resume_backup": "Resume at the backup step"
+        },
+        "data_description": {
+          "serial": "The robot to upgrade.",
+          "resume_backup": "Use when Stage 1 is already running on the robot."
         }
       },
       "ota_stage1": {
-        "title": "Step B2 — Flash Verified Stage 1 Bootstrap ({serial})",
-        "description": "Provide the open-source Stage 1 bootstrap binary and its pinned SHA-256 checksum. Stock firmware stays untouched in the inactive OTA slot.\n\nLast error: {last_error}",
+        "title": "Flash the Stage 1 bootstrap ({serial})",
+        "description": "Provide the Stage 1 binary and its SHA-256 checksum. The stock firmware stays in the other slot.\n\nLast error: {last_error}",
         "data": {
-          "stage1_bin_path": "Path to poobot-stage1.bin on Home Assistant",
-          "stage1_sha256": "Expected SHA-256 hex checksum"
+          "stage1_bin_path": "Path to the Stage 1 binary",
+          "stage1_sha256": "Expected SHA-256"
+        },
+        "data_description": {
+          "stage1_bin_path": "A file on the Home Assistant system.",
+          "stage1_sha256": "64 hexadecimal characters published with the release."
         }
       },
       "ota_backup": {
-        "title": "Step B3 — Mandatory Double-Verified 8 MiB Stock Backup ({serial})",
-        "description": "Poobots audits flash size (8 MiB) & OTA partition slots (auto-reverting to stock on any mismatch) and performs two full 8 MiB reads to guarantee a bit-exact stock backup before Stage 2 is unlocked.\n\nLast error: {last_error}",
+        "title": "Back up the stock firmware ({serial})",
+        "description": "Poobots checks the flash size and partitions (returning to stock on any mismatch) and reads all 8 MiB twice before Stage 2 is unlocked.\n\nLast error: {last_error}",
         "data": {
           "stage1_host": "Stage 1 IP address or hostname",
-          "stage1_port": "Stage 1 backup HTTP port",
+          "stage1_port": "Stage 1 HTTP port",
           "stage1_token": "Stage 1 backup token"
+        },
+        "data_description": {
+          "stage1_host": "Shown by your router once Stage 1 joins Wi-Fi.",
+          "stage1_port": "Keep the default unless you changed it.",
+          "stage1_token": "The token built into your Stage 1 image."
         }
       },
       "ota_stage2": {
-        "title": "Step B4 — Verified Backup Ready & Stage 2 Handoff ({serial})",
-        "description": "8 MiB stock backup verified!\n- **SHA-256:** `{backup_sha256}`\n- **Download backup:** `{backup_url}`\n\nChoose Stage 2 ESPHome YAML generation (or revert safely back to stock ESP 1.4.4).\n\n```yaml\n{generated_yaml}\n```",
+        "title": "Backup verified ({serial})",
+        "description": "- **SHA-256:** `{backup_sha256}`\n- **Download:** `{backup_url}`\n\nCreate the Stage 2 ESPHome configuration, or return to stock.\n\n```yaml\n{generated_yaml}\n```",
         "data": {
           "stage2_action": "Action",
-          "device_name": "ESPHome device slug",
+          "device_name": "ESPHome device name",
           "friendly_name": "Friendly name",
-          "enable_stm32_controls": "Include full STM32H563 sensors & controls (USB, Tare, Hopper, Cycle Phase)",
-          "enable_ble_proxy": "Enable Active 3-Slot Bluetooth Proxy (drops web_server for 100 KB+ free heap)"
+          "enable_ble_proxy": "Enable the Bluetooth proxy"
+        },
+        "data_description": {
+          "stage2_action": "Returning to stock restores the original firmware slot.",
+          "device_name": "Lowercase name used by ESPHome.",
+          "friendly_name": "Name shown in Home Assistant.",
+          "enable_ble_proxy": "Turns off the device web page to free memory."
         }
       },
       "support_report": {
-        "title": "Copy Support Report for GitHub",
-        "description": "All serial numbers, MACs, LAN IPs, Wi-Fi names/passwords, private keys, and personal hostnames have been removed ({entries} log lines included). Nothing is sent automatically — copy the text below and paste it into a new issue at {issue_url}.",
+        "title": "Support report",
+        "description": "Serial numbers, MAC and IP addresses, Wi-Fi details, keys and private hostnames are removed ({entries} log lines included). Nothing is sent: copy the text into a new issue at {issue_url}.",
         "data": {
-          "note": "Optional short description of what happened",
-          "report_text": "Redacted Markdown report (select all & copy)",
-          "done": "Close after saving"
+          "note": "What happened (optional)",
+          "report_text": "Report (select all and copy)",
+          "done": "Close"
+        },
+        "data_description": {
+          "note": "Submit with Close off to add this to the report.",
+          "report_text": "Redacted Markdown.",
+          "done": "Turn off to rebuild the report with your note."
         }
       },
       "cert_status": {
-        "title": "Amazon Root CA 1 Certificate Status",
+        "title": "Server certificate",
         "description": "- **Hostname:** `{hostname}`\n- **Mode:** `{mode}`\n- **Status:** {valid}\n- **Days remaining:** {days}",
         "data": {
-          "renew_now": "Renew certificate now"
+          "renew_now": "Renew now"
+        },
+        "data_description": {
+          "renew_now": "Requests a new certificate and applies it to the broker."
         }
       }
     },
     "error": {
-      "no_lr4_found": "No Litter-Robot 4 seen in pairing mode. Hold Connect for 3 seconds (blinking yellow) and tap Rescan.",
-      "no_robot_selected": "Select a discovered robot first.",
-      "device_disappeared": "Robot left Bluetooth range. Hold Connect again and rescan.",
-      "wifi_auth_failed": "Wi-Fi password rejected by the access point. Check your 2.4 GHz password and retry.",
-      "wifi_not_found": "Robot could not find that 2.4 GHz Wi-Fi SSID.",
-      "wifi_timeout": "Robot did not finish joining Wi-Fi in time.",
-      "provision_failed": "Bluetooth provisioning failed. Open Copy Support Report for GitHub for redacted logs.",
-      "robot_not_connected": "Robot is not currently connected to the local MQTT broker.",
-      "preflight_blocked": "Safety preflight blocked wireless OTA — see blockers above.",
-      "ota_safety_abort": "Safety check aborted OTA before flashing — see details above.",
-      "ota_timeout": "Timed out waiting for robot to download Stage 1 over HTTPS.",
-      "ota_failed": "Stage 1 OTA failed. Open Copy Support Report for GitHub for details.",
-      "backup_safety_abort": "Flash/partition safety check failed (auto-reverted to stock if mismatched). Stage 2 remains locked.",
-      "backup_failed": "Could not complete double-verified 8 MiB stock backup.",
-      "boot_stock_failed": "Could not reach Stage 1 /boot-stock endpoint.",
-      "cert_renew_failed": "Certificate renewal failed. Check logs or export a support report."
+      "cert_error": "Could not obtain or validate an Amazon Root CA 1 certificate.",
+      "acme_auth_failed": "AWS rejected the ACME account credentials. Check the EAB key ID and key.",
+      "acme_domain_pending": "AWS has not validated this domain yet.",
+      "acme_error": "The ACME server returned an error. See the logs.",
+      "acme_order_failed": "The certificate order failed. See the logs.",
+      "acme_timeout": "The ACME server did not answer in time.",
+      "acme_unreachable": "Could not reach the ACME server.",
+      "cert_expired": "The certificate has expired.",
+      "cert_hostname_mismatch": "The certificate does not cover this hostname.",
+      "cert_not_amazon_root": "The chain does not end at Amazon Root CA 1.",
+      "cert_not_newer": "The new certificate is not newer than the current one.",
+      "cert_not_yet_valid": "The certificate is not valid yet.",
+      "device_ca_corrupt": "The stored robot certificate authority is damaged. See the logs.",
+      "invalid_cert_pem": "The certificate is not valid PEM.",
+      "invalid_key_pem": "The private key is not a valid PEM RSA key.",
+      "key_mismatch": "The private key does not belong to the certificate.",
+      "relay_error": "The certificate relay returned an error. See the logs.",
+      "relay_hostname_changed": "The relay offered a different hostname than your robots were set up with.",
+      "relay_rate_limited": "The certificate relay is rate limiting requests. Try again later.",
+      "relay_unreachable": "Could not reach the certificate relay.",
+      "not_found": "The robot was not found over Bluetooth.",
+      "connect_failed": "Could not connect to the robot over Bluetooth.",
+      "missing_endpoints": "The robot did not offer the expected setup services. Put it in pairing mode again.",
+      "wifi_auth_failed": "The Wi-Fi password was rejected.",
+      "wifi_not_found": "The robot could not find that 2.4 GHz network.",
+      "wifi_timeout": "The robot did not join Wi-Fi in time.",
+      "cert_write_failed": "Writing the certificates to the robot failed.",
+      "apply_failed": "The robot refused the new settings.",
+      "apply_unconfirmed": "The settings were sent but the robot did not confirm them.",
+      "connection_lost": "The Bluetooth connection dropped. Try again closer to the proxy.",
+      "invalid_input": "One of the values is not accepted by the robot.",
+      "invalid_serial": "That is not a Litter-Robot 4 serial number.",
+      "wifi_scan_failed": "The robot could not scan for Wi-Fi networks.",
+      "wifi_config_rejected": "The robot rejected the Wi-Fi settings.",
+      "wifi_failed": "The robot could not join Wi-Fi.",
+      "provision_failed": "Bluetooth setup failed. Create a support report for the details.",
+      "no_lr4_found": "No Litter-Robot 4 is in pairing mode. Hold Connect for 3 seconds and search again.",
+      "no_robot_selected": "Select a robot first.",
+      "device_disappeared": "The robot is out of Bluetooth range. Hold Connect again and search again.",
+      "bluetooth_unavailable": "Bluetooth search failed. Check that a Bluetooth adapter or proxy is working.",
+      "robot_not_connected": "The robot is not connected to the local broker.",
+      "preflight_blocked": "The safety check blocked the upgrade. See the reasons above.",
+      "ota_safety_abort": "A safety check stopped the flash. See the last error above.",
+      "ota_failed": "The Stage 1 flash failed. Create a support report for details.",
+      "ota_in_progress": "A wireless flash is already running.",
+      "backup_safety_abort": "A flash or partition check failed. Stage 2 stays locked.",
+      "backup_failed": "Could not complete the verified 8 MiB backup.",
+      "boot_stock_failed": "Could not return the robot to stock firmware.",
+      "cert_renew_failed": "Certificate renewal failed. See the logs.",
+      "acme_rate_limited": "The certificate service is limiting requests. Try again later.",
+      "acme_account_invalid": "The certificate account was rejected. Check the EAB key ID and HMAC key."
     },
     "abort": {
-      "hub_not_loaded": "Poobots Hub is not loaded.",
-      "no_paired_robots": "Pair a Litter-Robot 4 over Bluetooth first before upgrading to ESPHome."
+      "hub_not_loaded": "Poobots is not loaded.",
+      "no_paired_robots": "Pair a Litter-Robot 4 over Bluetooth first.",
+      "certificate_not_ready": "The server certificate is not usable yet. Fix it under Certificate status first."
+    }
+  },
+  "selector": {
+    "cert_mode": {
+      "options": {
+        "relay": "Quick setup: automatic certificate from the Poobots relay (recommended)",
+        "aws_acme": "Your own domain: free AWS ACM public ACME",
+        "manual": "Your own domain: bring your own certificate",
+        "esphome_only": "ESPHome only: dashboard card and support reports (no local broker)"
+      }
+    },
+    "stage2_action": {
+      "options": {
+        "yaml": "Create the ESPHome configuration",
+        "return_to_stock": "Return to the stock firmware"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "ready": "Ready",
+          "clean_cycle": "Clean cycle",
+          "empty_cycle": "Empty cycle",
+          "cat_detected": "Cat detected",
+          "cat_sensor_timing": "Waiting after cat",
+          "drawer_exposed": "Drawer exposed",
+          "bonnet_removed": "Bonnet removed",
+          "changing_filter": "Changing filter",
+          "power_up_cycle": "Power-up cycle",
+          "calibrating": "Calibrating",
+          "powering_up": "Powering up",
+          "powering_down": "Powering down",
+          "off": "Off"
+        }
+      },
+      "waste_drawer_level": {
+        "name": "Waste drawer level"
+      },
+      "litter_level": {
+        "name": "Litter level"
+      },
+      "last_cat_weight": {
+        "name": "Last cat weight"
+      },
+      "clean_cycles": {
+        "name": "Clean cycles"
+      },
+      "wifi_signal": {
+        "name": "Wi-Fi signal"
+      },
+      "hopper_level": {
+        "name": "Hopper level"
+      },
+      "hopper_status": {
+        "name": "Hopper status",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled",
+          "dispensing": "Dispensing",
+          "not_connected": "Not connected",
+          "motor_fault": "Motor fault",
+          "empty": "Empty"
+        }
+      },
+      "esp_firmware": {
+        "name": "ESP firmware"
+      },
+      "mainboard_firmware": {
+        "name": "Mainboard firmware"
+      }
+    },
+    "binary_sensor": {
+      "waste_drawer_full": {
+        "name": "Waste drawer full"
+      },
+      "cat_detected": {
+        "name": "Cat detected"
+      },
+      "bonnet_removed": {
+        "name": "Bonnet removed"
+      },
+      "globe_motor_fault": {
+        "name": "Globe motor fault"
+      },
+      "sleep_mode_active": {
+        "name": "Sleeping"
+      },
+      "laser_dirty": {
+        "name": "Laser dirty"
+      },
+      "hopper_connected": {
+        "name": "Hopper connected"
+      },
+      "hopper_empty": {
+        "name": "Hopper empty"
+      }
+    },
+    "button": {
+      "clean_cycle": {
+        "name": "Clean cycle"
+      },
+      "reset": {
+        "name": "Reset"
+      },
+      "empty_cycle": {
+        "name": "Empty cycle"
+      },
+      "refresh_telemetry": {
+        "name": "Refresh telemetry"
+      }
+    },
+    "switch": {
+      "control_lock": {
+        "name": "Control lock"
+      },
+      "sleep_mode": {
+        "name": "Sleep mode"
+      },
+      "litter_hopper": {
+        "name": "LitterHopper"
+      },
+      "usb_port_power": {
+        "name": "USB port power"
+      }
+    },
+    "select": {
+      "night_light_mode": {
+        "name": "Night light mode",
+        "state": {
+          "off": "Off",
+          "on": "On",
+          "auto": "Auto"
+        }
+      }
+    },
+    "number": {
+      "night_light_brightness": {
+        "name": "Night light brightness"
+      },
+      "panel_brightness": {
+        "name": "Panel brightness (dark room)"
+      },
+      "panel_brightness_bright_room": {
+        "name": "Panel brightness (bright room)"
+      },
+      "clean_cycle_wait_time": {
+        "name": "Clean cycle wait time"
+      }
+    }
+  },
+  "exceptions": {
+    "broker_start_failed": {
+      "message": "Could not start the local MQTT broker on port {port}: {error}"
+    },
+    "not_loaded": {
+      "message": "Poobots is not loaded."
+    },
+    "no_stock_robots": {
+      "message": "There is no local broker in ESPHome-only mode; use the ESPHome device instead."
+    },
+    "unknown_robot": {
+      "message": "That robot is not known to Poobots."
+    },
+    "no_robots": {
+      "message": "No robot has connected yet."
+    },
+    "robot_offline": {
+      "message": "Robot not connected: {robots}."
+    },
+    "certificate_not_used": {
+      "message": "No certificate is used in ESPHome-only mode."
+    },
+    "manual_certificate": {
+      "message": "This certificate was added by hand; install a new one with Reconfigure."
+    },
+    "renewal_failed": {
+      "message": "Certificate renewal failed: {error}"
+    },
+    "unknown_device": {
+      "message": "That device does not exist."
+    },
+    "command_not_allowed": {
+      "message": "That command is blocked for safety."
+    },
+    "control_locked": {
+      "message": "The control lock is on, so the robot would ignore this. Turn it off first."
+    },
+    "panel_brightness_unknown": {
+      "message": "The robot has not reported its panel brightness yet. Refresh telemetry and try again."
+    },
+    "device_ca_corrupt": {
+      "message": "The stored robot certificate authority is damaged. See Repairs."
+    }
+  },
+  "issues": {
+    "card_yaml_mode": {
+      "title": "Add the Poobot card to your dashboard resources",
+      "description": "Your dashboard resources are managed in YAML, so Poobots cannot add the card itself. Add `{url}` as a JavaScript module resource, then restart Home Assistant."
+    },
+    "card_registration_failed": {
+      "title": "The Poobot card could not be registered",
+      "description": "Add `{url}` as a JavaScript module under Settings, Dashboards, Resources, or check the logs and restart Home Assistant."
+    },
+    "certificate_invalid": {
+      "title": "The Poobots server certificate cannot be used",
+      "description": "The local MQTT broker cannot serve robots: {error}. Use Reconfigure on the Poobots integration to install a certificate."
+    },
+    "certificate_expiring": {
+      "title": "The Poobots certificate expires soon",
+      "description": "{days} days remain. Certificates added by hand are not renewed automatically; install a new one with Reconfigure."
+    },
+    "certificate_renewal_failed": {
+      "title": "Automatic certificate renewal failed",
+      "description": "{days} days remain. Poobots tries again every 12 hours; check the logs and your internet connection."
+    },
+    "device_ca_corrupt": {
+      "title": "The robot certificate authority is damaged",
+      "description": "Poobots did not start, and will not create a new authority because paired robots would stop connecting. Restore `.storage/poobots.certs` and `.storage/poobots.certs_identity` from a Home Assistant backup, then reload Poobots."
+    }
+  },
+  "services": {
+    "refresh_state": {
+      "name": "Refresh telemetry",
+      "description": "Ask paired robots for their current state and versions.",
+      "fields": {
+        "serial": {
+          "name": "Serial",
+          "description": "One robot; leave empty for all."
+        }
+      }
+    },
+    "renew_certificate": {
+      "name": "Renew certificate",
+      "description": "Renew the server certificate now and apply it to the local broker."
+    },
+    "generate_support_report": {
+      "name": "Generate support report",
+      "description": "Build a redacted report to paste into a GitHub issue.",
+      "fields": {
+        "note": {
+          "name": "Note",
+          "description": "What happened."
+        },
+        "device_id": {
+          "name": "ESPHome device",
+          "description": "Include the diagnostics of this ESPHome device."
+        }
+      }
     }
   }
 }

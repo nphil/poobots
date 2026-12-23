@@ -1,140 +1,180 @@
-"""Number entities for Poobots (Option A local MQTT)."""
+"""Number entities for Poobots (stock-firmware path)."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
-from homeassistant.components.number import NumberEntity, NumberEntityDescription, NumberMode
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory, PERCENTAGE, UnitOfTime
+from homeassistant.components.number import (
+    NumberDeviceClass,
+    NumberEntity,
+    NumberEntityDescription,
+    NumberMode,
+)
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
+    CLEAN_CYCLE_WAIT_MAX,
+    CLEAN_CYCLE_WAIT_MIN,
+    DOMAIN,
     MACRO_REQUEST_STATE,
     REG_CLEAN_CYCLE_WAIT,
     REG_NIGHT_LIGHT_BRIGHTNESS,
     REG_PANEL_BRIGHTNESS,
 )
-from .entity import (
-    PoobotsEntity,
-    async_setup_device_platform,
-    encode_write_command,
-    get_device_value,
-)
+from .entity import PoobotsEntity, async_setup_device_platform
+from .hub import PoobotsConfigEntry, PoobotsHub
+from .protocol import RobotState, build_register_read, build_register_write
 
-if TYPE_CHECKING:
-    from .hub import PoobotsHub
-
-VALID_CLEAN_WAIT_MINUTES: tuple[int, ...] = (3, 7, 15, 25, 30)
+PARALLEL_UPDATES = 1
 
 
 @dataclass(frozen=True, kw_only=True)
 class PoobotsNumberDescription(NumberEntityDescription):
-    """Describes a Poobots writable numeric register."""
+    """Describes a writable numeric setting."""
 
+    value_fn: Callable[[RobotState], int | None]
     register: int
-    value_keys: tuple[str, ...]
-    allowed_values: tuple[int, ...] | None = None
-    mode: NumberMode = NumberMode.SLIDER
+
+
+@dataclass(frozen=True, kw_only=True)
+class PoobotsPanelDescription(PoobotsNumberDescription):
+    """One half of the panel brightness register (bright room / dark room)."""
+
+    bright_room: bool
+
+
+def _percent(key: str, value_fn: Callable[[RobotState], int | None], register: int) -> PoobotsNumberDescription:
+    return PoobotsNumberDescription(
+        key=key,
+        entity_category=EntityCategory.CONFIG,
+        native_min_value=0,
+        native_max_value=100,
+        native_step=1,
+        native_unit_of_measurement=PERCENTAGE,
+        mode=NumberMode.SLIDER,
+        value_fn=value_fn,
+        register=register,
+    )
 
 
 NUMBERS: tuple[PoobotsNumberDescription, ...] = (
-    PoobotsNumberDescription(
-        key="night_light_brightness",
-        name="Night Light Brightness",
-        icon="mdi:brightness-6",
-        entity_category=EntityCategory.CONFIG,
-        native_min_value=0,
-        native_max_value=100,
-        native_step=1,
-        native_unit_of_measurement=PERCENTAGE,
-        register=REG_NIGHT_LIGHT_BRIGHTNESS,
-        value_keys=("night_light_brightness", "nightLightBrightness"),
-        mode=NumberMode.SLIDER,
-    ),
-    PoobotsNumberDescription(
+    _percent("night_light_brightness", lambda s: s.night_light_brightness, REG_NIGHT_LIGHT_BRIGHTNESS),
+    # "panel_brightness" keeps its original meaning: the dim level used in a dark room.
+    PoobotsPanelDescription(
         key="panel_brightness",
-        name="Panel Brightness",
-        icon="mdi:brightness-5",
         entity_category=EntityCategory.CONFIG,
         native_min_value=0,
         native_max_value=100,
         native_step=1,
         native_unit_of_measurement=PERCENTAGE,
+        value_fn=lambda s: s.panel_brightness_dark,
         register=REG_PANEL_BRIGHTNESS,
-        value_keys=("panel_brightness", "panelBrightness", "panel_brightness_high"),
-        mode=NumberMode.SLIDER,
+        bright_room=False,
+    ),
+    PoobotsPanelDescription(
+        key="panel_brightness_bright_room",
+        entity_category=EntityCategory.CONFIG,
+        native_min_value=0,
+        native_max_value=100,
+        native_step=1,
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=lambda s: s.panel_brightness_bright,
+        register=REG_PANEL_BRIGHTNESS,
+        bright_room=True,
     ),
     PoobotsNumberDescription(
         key="clean_cycle_wait_time",
-        name="Clean Cycle Wait Time",
-        icon="mdi:timer-outline",
         entity_category=EntityCategory.CONFIG,
-        native_min_value=3,
-        native_max_value=30,
+        device_class=NumberDeviceClass.DURATION,
+        native_min_value=CLEAN_CYCLE_WAIT_MIN,
+        native_max_value=CLEAN_CYCLE_WAIT_MAX,
         native_step=1,
         native_unit_of_measurement=UnitOfTime.MINUTES,
-        register=REG_CLEAN_CYCLE_WAIT,
-        value_keys=(
-            "wait_time",
-            "clean_cycle_wait_time",
-            "clean_cycle_wait",
-            "cleanCycleWaitTimeMinutes",
-        ),
-        allowed_values=VALID_CLEAN_WAIT_MINUTES,
         mode=NumberMode.BOX,
+        value_fn=lambda s: s.wait_time,
+        register=REG_CLEAN_CYCLE_WAIT,
     ),
 )
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: PoobotsConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Poobots number entities from a config entry."""
+    """Set up Poobots numbers."""
     async_setup_device_platform(
         entry,
         async_add_entities,
-        lambda hub, serial: [PoobotsNumber(hub, serial, desc) for desc in NUMBERS],
+        lambda hub, serial: [
+            PoobotsPanelNumber(hub, serial, desc)
+            if isinstance(desc, PoobotsPanelDescription)
+            else PoobotsNumber(hub, serial, desc)
+            for desc in NUMBERS
+        ],
     )
 
 
 class PoobotsNumber(PoobotsEntity, NumberEntity):
-    """Representation of a Poobots writable numeric setting."""
+    """A Poobots writable numeric setting."""
 
     entity_description: PoobotsNumberDescription
 
     def __init__(
-        self,
-        hub: PoobotsHub,
-        serial: str,
-        description: PoobotsNumberDescription,
+        self, hub: PoobotsHub, serial: str, description: PoobotsNumberDescription
     ) -> None:
         super().__init__(hub, serial, description.key)
         self.entity_description = description
-        self._attr_mode = description.mode
 
     @property
-    def native_value(self) -> float | None:
-        val = get_device_value(self.device, *self.entity_description.value_keys)
-        if val is None:
-            return None
-        try:
-            return float(val)
-        except (TypeError, ValueError):
-            return None
+    def native_value(self) -> int | None:
+        state = self._state
+        return None if state is None else self.entity_description.value_fn(state)
+
+    def _current_value(self) -> object:
+        return self.native_value
 
     async def async_set_native_value(self, value: float) -> None:
-        target = int(round(value))
-        allowed = self.entity_description.allowed_values
-        if allowed:
-            target = min(allowed, key=lambda candidate: abs(candidate - target))
-        else:
-            min_v = int(self.entity_description.native_min_value or 0)
-            max_v = int(self.entity_description.native_max_value or 100)
-            target = max(min_v, min(max_v, target))
-        cmd = encode_write_command(self.entity_description.register, target)
-        await self._async_send_commands([cmd, MACRO_REQUEST_STATE])
+        # Home Assistant has already enforced the min/max of this entity.
+        register = self.entity_description.register
+        await self._async_send(
+            (build_register_write(register, round(value)), MACRO_REQUEST_STATE)
+        )
+
+
+class PoobotsPanelNumber(PoobotsNumber):
+    """Panel brightness: one register holds both halves, so both must be written."""
+
+    entity_description: PoobotsPanelDescription
+
+    async def async_set_native_value(self, value: float) -> None:
+        state = self._state
+        bright_room = self.entity_description.bright_room
+        other = None
+        if state is not None:
+            other = state.panel_brightness_dark if bright_room else state.panel_brightness_bright
+        if state is None or other is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="panel_brightness_unknown"
+            )
+        level = round(value)
+        previous = (state.panel_brightness_bright, state.panel_brightness_dark)
+        bright, dark = (level, other) if bright_room else (other, level)
+        # Set before sending: a second change must build on this one.
+        state.panel_brightness_bright, state.panel_brightness_dark = bright, dark
+        try:
+            await self._async_send(
+                (
+                    build_register_write(REG_PANEL_BRIGHTNESS, bright << 8 | dark),
+                    MACRO_REQUEST_STATE,
+                    build_register_read(REG_PANEL_BRIGHTNESS),
+                )
+            )
+        except HomeAssistantError:
+            state.panel_brightness_bright, state.panel_brightness_dark = previous
+            raise
+        self.async_write_ha_state()

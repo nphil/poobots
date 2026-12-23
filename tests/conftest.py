@@ -11,10 +11,26 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+# Roots of the synthetic chains below; broker validation trusts them during tests.
+FAKE_AMAZON_ROOTS: list[x509.Certificate] = []
+
+
+@pytest.fixture(autouse=True)
+def _trust_fake_amazon_roots(monkeypatch: pytest.MonkeyPatch) -> None:
+    from custom_components.poobots import acme
+
+    # Pytest loads this file as `conftest`, tests import it as `tests.conftest`:
+    # read the list the chain generator really appends to.
+    from tests.conftest import FAKE_AMAZON_ROOTS as roots
+
+    real_anchors = acme._trust_anchors
+    monkeypatch.setattr(acme, "_trust_anchors", lambda: real_anchors() + roots)
 
 
 class InMemoryHAStore:
@@ -110,6 +126,7 @@ def generate_test_amazon_chain(
         .add_extension(x509.BasicConstraints(ca=True, path_length=1), critical=True)
         .sign(ca_key, hashes.SHA256())
     )
+    FAKE_AMAZON_ROOTS.append(ca_cert)
 
     leaf_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     leaf_subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hostname)])
@@ -142,3 +159,8 @@ def generate_test_amazon_chain(
         encryption_algorithm=serialization.NoEncryption(),
     ).decode("ascii")
     return leaf_pem + ca_pem, key_pem, ca_pem
+
+
+@pytest.fixture(autouse=True)
+def _allow_loopback(socket_enabled: None) -> None:
+    """The broker and fake servers need real loopback sockets."""

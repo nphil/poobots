@@ -308,6 +308,16 @@ class _FakeLR4GattClient:
         self.disconnected = True
 
 
+@pytest.fixture(autouse=True)
+def _connect_to_fake(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tests pass a fake GATT client where a BLEDevice would go."""
+
+    async def connect(ble_device: _FakeLR4GattClient) -> _FakeLR4GattClient:
+        return ble_device
+
+    monkeypatch.setattr(bp, "_async_connect_ble", connect)
+
+
 @pytest.mark.asyncio
 async def test_async_scan_robot_wifi_page_clamping_10_networks() -> None:
     """10 visible APs are read in strictly clamped pages of 4, 4, 2."""

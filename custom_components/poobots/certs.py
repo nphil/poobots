@@ -1,7 +1,9 @@
 """Certificate & Local Device CA manager for Poobots (Litter-Robot 4).
 
 Stores all private keys and certificates securely in Home Assistant's `.storage/`
-directory (`STORAGE_CERTS_KEY`), never in config entry JSON and never logged. Manages:
+directory (`STORAGE_CERTS_KEY`), never in config entry JSON and never logged. The values
+paired robots depend on forever (Device CA and relay identity key) are kept in a second
+file as well, so a damaged main file never makes them be generated anew. Manages:
 1. Local 25-year "Poobots Local Device CA" (for strict local mTLS with each LR4).
 2. Per-robot RSA-2048 client certificate (`CN=<serial>`) + PEM private key minting.
 3. Server TLS certificate (Amazon Root CA 1 chain) via:
@@ -18,29 +20,33 @@ directory (`STORAGE_CERTS_KEY`), never in config entry JSON and never logged. Ma
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 import logging
 import os
 from pathlib import Path
 import re
 import ssl
 import tempfile
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import aiohttp
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from .acme import (
+    AMAZON_ROOT_CA_1_PEM,
     AwsAcmeClient,
     CertProvisionError,
     IssuedCertResult,
     dump_private_key_pem,
     generate_account_key,
     load_private_key_pem,
+    normalize_hostname,
     request_relay_certificate,
     validate_lr4_chain,
 )
@@ -54,9 +60,16 @@ from .const import (
     STORAGE_VERSION,
 )
 
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
 _LOGGER = logging.getLogger(__name__)
 STORAGE_KEY = STORAGE_CERTS_KEY
+IDENTITY_STORAGE_KEY = f"{STORAGE_CERTS_KEY}_identity"
+_CA_FIELDS = ("device_ca_cert_pem", "device_ca_key_pem")
+_PERMANENT_FIELDS = (*_CA_FIELDS, "identity_key_pem")
 _SERIAL_RE = re.compile(r"^[A-Za-z0-9_-]{3,64}$")
+_NOT_INSTALLED = "No broker certificate installed yet"
 
 
 @dataclass(frozen=True)
@@ -75,7 +88,7 @@ class CertStatus:
 def _generate_local_device_ca() -> tuple[str, str]:
     """Generate a 25-year RSA-2048 local CA for authenticating LR4 units over mTLS."""
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     subject = x509.Name(
         [
             x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Poobots Local"),
@@ -117,6 +130,70 @@ def _generate_local_device_ca() -> tuple[str, str]:
     )
 
 
+def _load_rsa_key(pem: str, what: str) -> rsa.RSAPrivateKey:
+    try:
+        key = load_private_key_pem(pem)
+    except (ValueError, TypeError, UnsupportedAlgorithm) as err:
+        raise CertProvisionError(f"Stored {what} is unreadable") from err
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise CertProvisionError(f"Stored {what} is not an RSA key")
+    return key
+
+
+def _check_device_ca(cert_pem: str, key_pem: str) -> None:
+    """Refuse a Device CA whose certificate and key do not belong together."""
+    damaged = CertProvisionError(
+        "The stored Local Device CA is damaged. Restore .storage/"
+        f"{STORAGE_CERTS_KEY} from a backup: paired robots depend on it.",
+        error_code="device_ca_corrupt",
+    )
+    try:
+        cert = x509.load_pem_x509_certificate(cert_pem.encode("ascii"))
+        key = _load_rsa_key(key_pem, "Local Device CA key")
+    except (ValueError, CertProvisionError) as err:
+        raise damaged from err
+    if cert.public_key() != key.public_key():
+        raise damaged
+
+
+@dataclass(frozen=True)
+class _CheckedCert:
+    """Outcome of validating the stored server certificate (expiry judged later)."""
+
+    not_after: datetime | None = None
+    error: str | None = None
+
+
+def _check_server_cert(data: Mapping[str, str]) -> _CheckedCert:
+    host = data.get("broker_host", "")
+    cert_pem = data.get("server_cert_pem", "")
+    key_pem = data.get("server_key_pem", "")
+    if not host or not cert_pem or not key_pem:
+        return _CheckedCert(error=_NOT_INSTALLED)
+    try:
+        _, not_after = validate_lr4_chain(
+            cert_pem, key_pem, host, check_validity_period=False
+        )
+    except CertProvisionError as err:
+        return _CheckedCert(error=str(err))
+    return _CheckedCert(not_after=not_after)
+
+
+def _record(stored: object) -> dict[str, str]:
+    """Keep the string fields of a loaded storage document."""
+    if not isinstance(stored, dict):
+        return {}
+    return {k: v for k, v in stored.items() if isinstance(v, str) and v}
+
+
+class _DocumentStore(Protocol):
+    """The part of Home Assistant's `Store` this module uses."""
+
+    async def async_load(self) -> Any: ...
+
+    async def async_save(self, data: dict[str, Any]) -> None: ...
+
+
 def mint_robot_client_credentials(
     ca_cert_pem: str, ca_key_pem: str, serial: str
 ) -> tuple[str, str]:
@@ -126,10 +203,10 @@ def mint_robot_client_credentials(
         raise ValueError(f"Invalid robot serial: {serial!r}")
 
     ca_cert = x509.load_pem_x509_certificate(ca_cert_pem.encode("ascii"))
-    ca_key = load_private_key_pem(ca_key_pem)
+    ca_key = _load_rsa_key(ca_key_pem, "Local Device CA key")
     dev_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, clean_serial)])
     dev_cert = (
         x509.CertificateBuilder()
@@ -169,21 +246,30 @@ def mint_robot_client_credentials(
 class PoobotsCertStore:
     """Manages persistent Poobots TLS keys, server cert, and Local Device CA."""
 
-    def __init__(self, store: Any) -> None:
+    def __init__(
+        self, store: _DocumentStore, identity_store: _DocumentStore | None = None
+    ) -> None:
         self._store = store
-        self._data: dict[str, Any] = {}
+        self._identity_store = identity_store
+        # Replaced on every change, never mutated: threads read a consistent snapshot.
+        self._data: dict[str, str] = {}
+        self._checked = _CheckedCert(error=_NOT_INSTALLED)
         self._loaded = False
         # Serialises first-run key generation so overlapping loads never mint two CAs.
         self._load_lock = asyncio.Lock()
-        # Serialises renewals so timers, service calls, and config flows never race.
-        self._renew_lock = asyncio.Lock()
+        # Serialises provisioning so timers, service calls, and config flows never race.
+        self._issue_lock = asyncio.Lock()
 
     @classmethod
-    def from_hass(cls, hass: Any) -> PoobotsCertStore:
+    def from_hass(cls, hass: HomeAssistant) -> PoobotsCertStore:
         """Create a PoobotsCertStore backed by Home Assistant's private `.storage/`."""
         from homeassistant.helpers.storage import Store
 
-        return cls(Store(hass, STORAGE_VERSION, STORAGE_CERTS_KEY, private=True))
+        def _store(key: str) -> Store[dict[str, Any]]:
+            # atomic_writes also fsyncs, so a power cut cannot leave an empty file.
+            return Store(hass, STORAGE_VERSION, key, private=True, atomic_writes=True)
+
+        return cls(_store(STORAGE_CERTS_KEY), _store(IDENTITY_STORAGE_KEY))
 
     async def async_load(self) -> None:
         """Load persisted key material from HA storage, creating CA/identity on first run."""
@@ -194,87 +280,110 @@ class PoobotsCertStore:
                 await self._async_load_locked()
 
     async def _async_load_locked(self) -> None:
-        stored = await self._store.async_load()
-        self._data = dict(stored) if isinstance(stored, dict) else {}
-        changed = False
+        stored = _record(await self._store.async_load())
+        backup = (
+            _record(await self._identity_store.async_load())
+            if self._identity_store is not None
+            else {}
+        )
+        data = dict(stored)
 
-        if not self._data.get("device_ca_cert_pem") or not self._data.get(
-            "device_ca_key_pem"
+        # A missing or half Device CA is restored from the second copy, never replaced.
+        if not all(data.get(f) for f in _CA_FIELDS) and all(
+            backup.get(f) for f in _CA_FIELDS
         ):
+            data.update({f: backup[f] for f in _CA_FIELDS})
+            _LOGGER.warning("Restored the Poobots Local Device CA from its backup copy")
+        if not data.get("identity_key_pem") and backup.get("identity_key_pem"):
+            data["identity_key_pem"] = backup["identity_key_pem"]
+
+        present = [f for f in _CA_FIELDS if data.get(f)]
+        if not present:
             ca_cert, ca_key = await asyncio.to_thread(_generate_local_device_ca)
-            self._data["device_ca_cert_pem"] = ca_cert
-            self._data["device_ca_key_pem"] = ca_key
-            changed = True
+            data["device_ca_cert_pem"] = ca_cert
+            data["device_ca_key_pem"] = ca_key
             _LOGGER.info("Generated new 25-year Poobots Local Device CA for mTLS")
+        else:
+            await asyncio.to_thread(
+                _check_device_ca,
+                data.get("device_ca_cert_pem", ""),
+                data.get("device_ca_key_pem", ""),
+            )
 
-        if not self._data.get("identity_key_pem"):
+        if not data.get("identity_key_pem"):
             id_key = ed25519.Ed25519PrivateKey.generate()
-            self._data["identity_key_pem"] = dump_private_key_pem(id_key)
-            changed = True
+            data["identity_key_pem"] = dump_private_key_pem(id_key)
 
-        if not self._data.get("server_key_pem"):
+        if not data.get("server_key_pem"):
             srv_key = await asyncio.to_thread(
                 rsa.generate_private_key, public_exponent=65537, key_size=2048
             )
-            self._data["server_key_pem"] = dump_private_key_pem(srv_key)
-            changed = True
+            data["server_key_pem"] = dump_private_key_pem(srv_key)
 
-        if changed:
-            await self.async_save()
+        checked = await asyncio.to_thread(_check_server_cert, data)
+        if data != stored:
+            await self._store.async_save(data)
+        permanent = {f: data[f] for f in _PERMANENT_FIELDS}
+        if self._identity_store is not None and permanent != backup:
+            await self._identity_store.async_save(permanent)
+        self._data, self._checked = data, checked
         self._loaded = True
 
-    async def async_save(self) -> None:
-        """Persist current store state."""
-        await self._store.async_save(self._data)
+    async def _async_apply(self, updates: Mapping[str, str]) -> None:
+        """Persist related values in one write so they can never get out of step."""
+        data = {**self._data, **updates}
+        checked = await asyncio.to_thread(_check_server_cert, data)
+        self._data, self._checked = data, checked
+        await self._store.async_save(data)
 
     @property
     def broker_host(self) -> str:
-        return str(self._data.get("broker_host", ""))
+        return self._data.get("broker_host", "")
 
     @property
     def mode(self) -> str:
-        return str(self._data.get("mode", CERT_MODE_RELAY))
+        return self._data.get("mode", CERT_MODE_RELAY)
 
     @property
     def relay_url(self) -> str:
-        return str(self._data.get("relay_url", DEFAULT_RELAY_URL))
+        return self._data.get("relay_url", DEFAULT_RELAY_URL)
 
     @property
     def acme_directory(self) -> str:
-        return str(self._data.get("acme_directory", ""))
+        return self._data.get("acme_directory", "")
 
     @property
     def server_cert_pem(self) -> str:
-        return str(self._data.get("server_cert_pem", ""))
+        return self._data.get("server_cert_pem", "")
 
     @property
     def server_key_pem(self) -> str:
-        return str(self._data.get("server_key_pem", ""))
+        return self._data.get("server_key_pem", "")
 
     @property
     def device_ca_cert_pem(self) -> str:
-        return str(self._data.get("device_ca_cert_pem", ""))
+        return self._data.get("device_ca_cert_pem", "")
 
     @property
     def device_ca_key_pem(self) -> str:
-        return str(self._data.get("device_ca_key_pem", ""))
+        return self._data.get("device_ca_key_pem", "")
 
-    def _get_identity_key(self) -> ed25519.Ed25519PrivateKey:
-        key = load_private_key_pem(self._data["identity_key_pem"])
-        assert isinstance(key, ed25519.Ed25519PrivateKey)
-        return key
+    @property
+    def broker_ca_pem(self) -> str:
+        """Root CA a robot must trust for the broker; written to it over BLE.
 
-    def _get_server_key(self) -> rsa.RSAPrivateKey:
-        key = load_private_key_pem(self._data["server_key_pem"])
-        assert isinstance(key, rsa.RSAPrivateKey)
-        return key
+        Not the Device CA: that one only signs the robots' own client certificates,
+        while the broker presents an Amazon-rooted server certificate.
+        """
+        return AMAZON_ROOT_CA_1_PEM
 
     def mint_robot_credentials(self, serial: str) -> tuple[str, str]:
         """Mint a 25-year RSA-2048 robot client cert (`CN=<serial>`) + PEM private key."""
-        if not self.device_ca_cert_pem or not self.device_ca_key_pem:
+        data = self._data
+        if not data.get("device_ca_cert_pem") or not data.get("device_ca_key_pem"):
             raise CertProvisionError("Local Device CA not initialized")
         return mint_robot_client_credentials(
-            self.device_ca_cert_pem, self.device_ca_key_pem, serial
+            data["device_ca_cert_pem"], data["device_ca_key_pem"], serial
         )
 
     async def async_mint_robot_credentials(self, serial: str) -> tuple[str, str]:
@@ -283,70 +392,91 @@ class PoobotsCertStore:
         return await asyncio.to_thread(self.mint_robot_credentials, serial)
 
     def get_status(self) -> CertStatus:
-        """Return non-secret validation and expiry status of the active server cert."""
-        host = self.broker_host
-        mode = self.mode
-        if not host or not self.server_cert_pem or not self.server_key_pem:
-            return CertStatus(
-                mode=mode,
-                hostname=host,
-                valid=False,
-                not_after=None,
-                days_remaining=None,
-                needs_renewal=True,
-                error="No broker certificate installed yet",
-            )
-        try:
-            _, not_after = validate_lr4_chain(
-                self.server_cert_pem,
-                self.server_key_pem,
-                host,
-            )
-        except CertProvisionError as err:
-            return CertStatus(
-                mode=mode,
-                hostname=host,
-                valid=False,
-                not_after=None,
-                days_remaining=None,
-                needs_renewal=True,
-                error=str(err),
-            )
+        """Return non-secret validation and expiry status of the active server cert.
 
-        remaining = (not_after - datetime.now(timezone.utc)).total_seconds() / 86400.0
-        days_left = max(0, int(remaining))
-        needs_renewal = remaining <= DEFAULT_CERT_RENEW_BEFORE_DAYS
+        Cheap enough for the event loop: the certificate was checked when it was
+        loaded or installed; only its expiry is judged here.
+        """
+        checked = self._checked
+        not_after = checked.not_after
+        if not_after is None:
+            return CertStatus(
+                mode=self.mode,
+                hostname=self.broker_host,
+                valid=False,
+                not_after=None,
+                days_remaining=None,
+                needs_renewal=True,
+                error=checked.error,
+            )
+        remaining = (not_after - datetime.now(UTC)) / timedelta(days=1)
         return CertStatus(
-            mode=mode,
-            hostname=host,
-            valid=True,
+            mode=self.mode,
+            hostname=self.broker_host,
+            valid=remaining > 0,
             not_after=not_after,
-            days_remaining=days_left,
-            needs_renewal=needs_renewal,
+            days_remaining=max(0, int(remaining)),
+            needs_renewal=remaining <= DEFAULT_CERT_RENEW_BEFORE_DAYS,
+            error=None
+            if remaining > 0
+            else f"Certificate expired on {not_after.isoformat()}.",
         )
+
+    def _check_renewal(self, result: IssuedCertResult) -> None:
+        """Keep the working certificate when a renewal is worse than it."""
+        status = self.get_status()
+        if status.hostname and result.hostname != status.hostname:
+            # Paired robots hold the old name; a new one would disconnect them.
+            raise CertProvisionError(
+                "The certificate relay assigned a different hostname than the one "
+                "paired robots use. Keeping the current certificate.",
+                error_code="relay_hostname_changed",
+            )
+        if (
+            status.valid
+            and status.not_after is not None
+            and result.not_after < status.not_after
+        ):
+            raise CertProvisionError(
+                "The new certificate expires before the current one. Keeping the current one.",
+                error_code="cert_not_newer",
+            )
 
     async def async_provision_relay(
         self,
         session: aiohttp.ClientSession,
         relay_url: str = DEFAULT_RELAY_URL,
     ) -> IssuedCertResult:
-        """Issue or renew server certificate via the Poobots stateless CSR relay."""
+        """Issue a server certificate via the Poobots stateless CSR relay."""
         await self.async_load()
-        result = await request_relay_certificate(
-            session,
-            relay_url,
-            self._get_identity_key(),
-            self._get_server_key(),
+        async with self._issue_lock:
+            return await self._async_issue_relay(session, relay_url, renewing=False)
+
+    async def _async_issue_relay(
+        self, session: aiohttp.ClientSession, relay_url: str, *, renewing: bool
+    ) -> IssuedCertResult:
+        identity = load_private_key_pem(self._data["identity_key_pem"])
+        if not isinstance(identity, ed25519.Ed25519PrivateKey):
+            raise CertProvisionError("Stored relay identity key is not an Ed25519 key")
+        server_key = await asyncio.to_thread(
+            _load_rsa_key, self._data["server_key_pem"], "server key"
         )
-        self._data["mode"] = CERT_MODE_RELAY
-        self._data["relay_url"] = relay_url.rstrip("/")
-        self._data["broker_host"] = result.hostname
-        self._data["server_cert_pem"] = result.fullchain_pem
-        self._data["not_after"] = result.not_after.isoformat()
-        await self.async_save()
+        result = await request_relay_certificate(
+            session, relay_url, identity, server_key
+        )
+        if renewing:
+            self._check_renewal(result)
+        await self._async_apply(
+            {
+                "mode": CERT_MODE_RELAY,
+                "relay_url": relay_url.rstrip("/"),
+                "broker_host": result.hostname,
+                "server_cert_pem": result.fullchain_pem,
+                "server_key_pem": dump_private_key_pem(server_key),
+            }
+        )
         _LOGGER.info(
-            "Provisioned Amazon Root CA 1 certificate for %s via relay (expires %s)",
-            result.hostname,
+            "Provisioned Amazon Root CA 1 certificate via relay (expires %s)",
             result.not_after.date().isoformat(),
         )
         return result
@@ -360,56 +490,104 @@ class PoobotsCertStore:
         eab_kid: str | None = None,
         eab_hmac: str | None = None,
     ) -> IssuedCertResult:
-        """Issue or renew server certificate directly via AWS ACM Public ACME."""
+        """Issue a server certificate directly via AWS ACM Public ACME."""
         await self.async_load()
-        host = hostname.strip().lower()
-        directory = directory_url.strip()
+        async with self._issue_lock:
+            return await self._async_issue_aws_acme(
+                session,
+                normalize_hostname(hostname),
+                directory_url.strip(),
+                eab_kid=eab_kid,
+                eab_hmac=eab_hmac,
+                renewing=False,
+            )
 
-        if (
-            self._data.get("acme_directory") == directory
-            and self._data.get("acme_account_key_pem")
-        ):
-            acct_key = load_private_key_pem(self._data["acme_account_key_pem"])
-            acct_url = self._data.get("acme_account_url")
-        else:
-            acct_key = generate_account_key()
-            acct_url = None
-
-        client = AwsAcmeClient(session, directory, acct_key, account_url=acct_url)
-        # Persist the registered account right away because AWS EAB credentials are single-use.
-        acct_url = await client.ensure_account(eab_kid=eab_kid, eab_hmac=eab_hmac)
-        replaces_live_account = (
-            self.mode == CERT_MODE_AWS_ACME
-            and self._data.get("acme_directory") != directory
+    async def _async_register_acme(
+        self,
+        session: aiohttp.ClientSession,
+        directory: str,
+        *,
+        eab_kid: str | None,
+        eab_hmac: str | None,
+        reuse: bool,
+    ) -> tuple[AwsAcmeClient, dict[str, str]]:
+        """Return a registered ACME client and the account values to persist."""
+        account_key: ec.EllipticCurvePrivateKey | None = None
+        account_url: str | None = None
+        if reuse:
+            stored = load_private_key_pem(self._data["acme_account_key_pem"])
+            if not isinstance(stored, ec.EllipticCurvePrivateKey):
+                raise CertProvisionError("Stored ACME account key is not an EC key")
+            account_key = stored
+            account_url = self._data.get("acme_account_url")
+        if account_key is None:
+            account_key = generate_account_key()
+        client = AwsAcmeClient(
+            session, directory, account_key, account_url=account_url
         )
-        if not replaces_live_account and (
-            self._data.get("acme_directory") != directory
-            or self._data.get("acme_account_url") != acct_url
-        ):
-            self._data["acme_directory"] = directory
-            self._data["acme_account_key_pem"] = dump_private_key_pem(acct_key)
-            self._data["acme_account_url"] = acct_url
-            await self.async_save()
+        account_url = await client.ensure_account(eab_kid=eab_kid, eab_hmac=eab_hmac)
+        account = {
+            "acme_directory": directory,
+            "acme_account_key_pem": dump_private_key_pem(account_key),
+            "acme_account_url": account_url,
+        }
+        # Persist a new account at once because AWS EAB credentials are single-use,
+        # unless that would displace the account the live certificate renews with.
+        if not (
+            self.mode == CERT_MODE_AWS_ACME and self.acme_directory != directory
+        ) and any(self._data.get(k) != v for k, v in account.items()):
+            await self._async_apply(account)
+        return client, account
 
-        result = await client.issue_certificate(
-            host,
-            self._get_server_key(),
-            eab_kid=eab_kid,
-            eab_hmac=eab_hmac,
+    async def _async_issue_aws_acme(
+        self,
+        session: aiohttp.ClientSession,
+        host: str,
+        directory: str,
+        *,
+        eab_kid: str | None,
+        eab_hmac: str | None,
+        renewing: bool,
+    ) -> IssuedCertResult:
+        reuse = self.acme_directory == directory and bool(
+            self._data.get("acme_account_key_pem")
         )
+        client, account = await self._async_register_acme(
+            session, directory, eab_kid=eab_kid, eab_hmac=eab_hmac, reuse=reuse
+        )
+        server_key = await asyncio.to_thread(
+            _load_rsa_key, self._data["server_key_pem"], "server key"
+        )
+        try:
+            result = await client.issue_certificate(host, server_key)
+        except CertProvisionError as err:
+            if not (
+                reuse
+                and err.error_code == "acme_account_invalid"
+                and eab_kid
+                and eab_hmac
+            ):
+                raise
+            # The saved account is gone and the user supplied fresh credentials.
+            client, account = await self._async_register_acme(
+                session, directory, eab_kid=eab_kid, eab_hmac=eab_hmac, reuse=False
+            )
+            result = await client.issue_certificate(host, server_key)
 
-        # Persist only the registered ACME account key & URL; EAB secrets are NOT stored.
-        self._data["mode"] = CERT_MODE_AWS_ACME
-        self._data["broker_host"] = result.hostname
-        self._data["acme_directory"] = directory
-        self._data["acme_account_key_pem"] = dump_private_key_pem(acct_key)
-        self._data["acme_account_url"] = result.account_url
-        self._data["server_cert_pem"] = result.fullchain_pem
-        self._data["not_after"] = result.not_after.isoformat()
-        await self.async_save()
+        if renewing:
+            self._check_renewal(result)
+        # Only the registered ACME account key & URL are kept; EAB secrets are NOT stored.
+        await self._async_apply(
+            {
+                **account,
+                "mode": CERT_MODE_AWS_ACME,
+                "broker_host": result.hostname,
+                "server_cert_pem": result.fullchain_pem,
+                "server_key_pem": dump_private_key_pem(server_key),
+            }
+        )
         _LOGGER.info(
-            "Provisioned Amazon Root CA 1 certificate for %s via AWS ACME (expires %s)",
-            result.hostname,
+            "Provisioned Amazon Root CA 1 certificate via AWS ACME (expires %s)",
             result.not_after.date().isoformat(),
         )
         return result
@@ -422,17 +600,21 @@ class PoobotsCertStore:
     ) -> CertStatus:
         """Validate and store a user-supplied Amazon Root CA 1 certificate and RSA-2048 key."""
         await self.async_load()
-        host = hostname.strip().lower()
-        _, not_after = validate_lr4_chain(fullchain_pem, private_key_pem, host)
-        self._data["mode"] = CERT_MODE_MANUAL
-        self._data["broker_host"] = host
-        self._data["server_cert_pem"] = fullchain_pem.strip() + "\n"
-        self._data["server_key_pem"] = private_key_pem.strip() + "\n"
-        self._data["not_after"] = not_after.isoformat()
-        await self.async_save()
+        async with self._issue_lock:
+            host = normalize_hostname(hostname)
+            _, not_after = await asyncio.to_thread(
+                validate_lr4_chain, fullchain_pem, private_key_pem, host
+            )
+            await self._async_apply(
+                {
+                    "mode": CERT_MODE_MANUAL,
+                    "broker_host": host,
+                    "server_cert_pem": fullchain_pem.strip() + "\n",
+                    "server_key_pem": private_key_pem.strip() + "\n",
+                }
+            )
         _LOGGER.info(
-            "Installed verified manual certificate for %s (expires %s)",
-            host,
+            "Installed verified manual certificate (expires %s)",
             not_after.date().isoformat(),
         )
         return self.get_status()
@@ -446,29 +628,34 @@ class PoobotsCertStore:
         """Renew the broker certificate automatically if eligible and within renewal window.
 
         Returns True if a new certificate was issued, False if not needed or manual mode.
+        On failure the current certificate stays in place.
         """
         await self.async_load()
-        async with self._renew_lock:
+        async with self._issue_lock:
             status = self.get_status()
             if not force and status.valid and not status.needs_renewal:
                 return False
 
             if self.mode == CERT_MODE_RELAY:
-                await self.async_provision_relay(session, self.relay_url)
+                await self._async_issue_relay(session, self.relay_url, renewing=True)
                 return True
             if self.mode == CERT_MODE_AWS_ACME:
                 if not self.broker_host or not self.acme_directory:
                     raise CertProvisionError(
                         "Missing saved AWS ACME configuration for renewal"
                     )
-                await self.async_provision_aws_acme(
-                    session, self.broker_host, self.acme_directory
+                await self._async_issue_aws_acme(
+                    session,
+                    self.broker_host,
+                    self.acme_directory,
+                    eab_kid=None,
+                    eab_hmac=None,
+                    renewing=True,
                 )
                 return True
             if not status.valid or status.needs_renewal:
                 _LOGGER.warning(
-                    "Poobots manual certificate for %s needs attention (days_remaining=%s, error=%s)",
-                    self.broker_host,
+                    "Poobots manual certificate needs attention (days_remaining=%s, error=%s)",
                     status.days_remaining,
                     status.error,
                 )
@@ -476,33 +663,29 @@ class PoobotsCertStore:
 
     def _build_server_ssl_context(self, *, require_client_cert: bool) -> ssl.SSLContext:
         """Build a TLS 1.2+ server SSLContext from stored PEM material."""
-        if not self.server_cert_pem or not self.server_key_pem:
+        data = self._data
+        cert_pem = data.get("server_cert_pem", "")
+        key_pem = data.get("server_key_pem", "")
+        if not cert_pem or not key_pem:
             raise CertProvisionError("Server certificate not provisioned")
 
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
 
         # Load server cert+key via ephemeral 0700/0600 temp files (stdlib ssl requires paths).
-        tmp_dir = tempfile.mkdtemp(prefix="poobots-tls-")
-        try:
+        with tempfile.TemporaryDirectory(prefix="poobots-tls-") as tmp_dir:
             cert_path = Path(tmp_dir) / "fullchain.pem"
             key_path = Path(tmp_dir) / "server.key"
-            cert_path.write_text(self.server_cert_pem, encoding="ascii")
+            cert_path.write_text(cert_pem, encoding="ascii")
             key_fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(key_fd, "w", encoding="ascii") as key_file:
-                key_file.write(self.server_key_pem)
-            ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
-        finally:
-            for name in ("fullchain.pem", "server.key"):
-                p = Path(tmp_dir) / name
-                if p.exists():
-                    p.unlink()
-            Path(tmp_dir).rmdir()
+                key_file.write(key_pem)
+            ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
 
         if require_client_cert:
-            if not self.device_ca_cert_pem:
+            if not data.get("device_ca_cert_pem"):
                 raise CertProvisionError("Local Device CA not initialized")
-            ctx.load_verify_locations(cadata=self.device_ca_cert_pem)
+            ctx.load_verify_locations(cadata=data["device_ca_cert_pem"])
             ctx.verify_mode = ssl.CERT_REQUIRED
         else:
             ctx.verify_mode = ssl.CERT_NONE

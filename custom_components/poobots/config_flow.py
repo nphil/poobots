@@ -1,17 +1,26 @@
-"""Config flow and guided onboarding / anti-brick OTA options flow for Poobots."""
+"""Config flow and the guided onboarding / anti-brick OTA options flow."""
 
 from __future__ import annotations
 
-import asyncio
+from collections.abc import Awaitable, Mapping
 import logging
 from pathlib import Path
 import re
-import secrets
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+import aiohttp
+from bleak.exc import BleakError
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
@@ -26,10 +35,12 @@ from homeassistant.helpers.selector import (
 
 from .acme import CertProvisionError, async_verify_dns
 from .ble_provisioning import (
+    DiscoveredLR4,
     LR4BleProvisionError,
     async_discover_lr4,
     async_provision_lr4,
     async_scan_robot_wifi,
+    normalize_lr4_serial,
 )
 from .certs import PoobotsCertStore
 from .const import (
@@ -58,25 +69,72 @@ from .const import (
     DEFAULT_STAGE1_HTTP_PORT,
     DOMAIN,
     ISSUES_URL,
+    OTA_MAX_IMAGE_SIZE_BYTES,
 )
 from .hub import PoobotsHub
 from .ota_manager import (
-    LocalOtaHttpsServer,
+    OtaPreflightResult,
     OtaSafetyAbortError,
     async_backup_and_verify_stage1,
+    async_run_stage1_ota,
     async_trigger_boot_stock,
-    evaluate_ota_preflight,
     generate_stage2_yaml,
-    validate_firmware_image,
     verify_backup_gate,
 )
 
+if TYPE_CHECKING:  # Home Assistant 2026.12 types its schemas with probatio,
+    import probatio as vol  # which serves `voluptuous` at runtime.
+else:
+    import voluptuous as vol
+
 _LOGGER = logging.getLogger(__name__)
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_CERT_MODES = [CERT_MODE_RELAY, CERT_MODE_AWS_ACME, CERT_MODE_MANUAL, CERT_MODE_ESPHOME_ONLY]
+
+# Checkpoint values after the robot is back on (or was never taken off) stock firmware.
+_STAGE1_CLEARED: dict[str, Any] = {
+    CHECKPOINT_STAGE1_FLASHED: False,
+    CHECKPOINT_BACKUP_VERIFIED: False,
+    "stage1_ip": "",
+    "stage1_port": DEFAULT_STAGE1_HTTP_PORT,
+    "stage1_token": "",
+}
+
+
+def _password_field() -> TextSelector:
+    return TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+
+
+def _multiline_field() -> TextSelector:
+    return TextSelector(TextSelectorConfig(multiline=True))
+
+
+def _translated_select(
+    options: list[str], translation_key: str, mode: SelectSelectorMode = SelectSelectorMode.LIST
+) -> SelectSelector:
+    return SelectSelector(
+        SelectSelectorConfig(options=options, translation_key=translation_key, mode=mode)
+    )
+
+
+def _read_firmware(path: Path) -> bytes:
+    """Read a firmware image, refusing anything too large to be one (executor)."""
+    if not path.is_file():
+        raise OtaSafetyAbortError("file_not_found", f"File not found: {path}")
+    if path.stat().st_size > OTA_MAX_IMAGE_SIZE_BYTES:
+        raise OtaSafetyAbortError("image_too_large", "The file is too large for an OTA slot.")
+    return path.read_bytes()
+
+
+def _blockers(result: OtaPreflightResult) -> str:
+    return "\n".join(
+        f"• {blocker['code']}: {blocker.get('detail') or blocker.get('title', '')}"
+        for blocker in result.blockers
+    )
 
 
 class PoobotsConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Initial Hub & Amazon Root CA 1 certificate setup wizard (Openix pattern)."""
+    """Hub and server certificate setup (and reconfiguration)."""
 
     VERSION = 1
 
@@ -86,43 +144,51 @@ class PoobotsConfigFlow(ConfigFlow, domain=DOMAIN):
         self._ota_https_port: int = DEFAULT_OTA_HTTPS_PORT
         self._broker_host: str = ""
         self._relay_url: str = DEFAULT_RELAY_URL
-        self._resolved_ips: list[str] = []
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
-        return PoobotsOptionsFlow(config_entry)
+        return PoobotsOptionsFlow()
 
-    async def async_step_bluetooth(self, discovery_info: Any) -> ConfigFlowResult:
-        """Handle automatic HA Bluetooth discovery of a Litter-Robot 4 in pairing mode."""
-        if self._async_current_entries():
-            return self.async_abort(reason="already_configured_use_options")
+    async def async_step_bluetooth(
+        self, discovery_info: BluetoothServiceInfoBleak
+    ) -> ConfigFlowResult:
+        """A Litter-Robot 4 in pairing mode was seen; offer setup once."""
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
         return await self.async_step_user()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step 1: Choose Amazon Root CA 1 certificate mode and local hub ports."""
-        if self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
+        """Choose how to obtain the certificate, and the local ports."""
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
+        return await self._async_mode_step("user", user_input)
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change certificate mode or ports of the existing hub."""
+        if user_input is None:
+            data = self._get_reconfigure_entry().data
+            self._cert_mode = data.get(CONF_CERT_MODE, CERT_MODE_RELAY)
+            self._mqtt_port = data.get(CONF_MQTT_PORT, DEFAULT_MQTT_PORT)
+            self._ota_https_port = data.get(CONF_OTA_HTTPS_PORT, DEFAULT_OTA_HTTPS_PORT)
+            self._relay_url = data.get(CONF_RELAY_URL) or DEFAULT_RELAY_URL
+            self._broker_host = data.get(CONF_BROKER_HOST, "")
+        return await self._async_mode_step("reconfigure", user_input)
+
+    async def _async_mode_step(
+        self, step_id: str, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
         if user_input is not None:
-            self._cert_mode = str(user_input[CONF_CERT_MODE])
-            self._mqtt_port = int(user_input[CONF_MQTT_PORT])
-            self._ota_https_port = int(user_input[CONF_OTA_HTTPS_PORT])
+            self._cert_mode = user_input[CONF_CERT_MODE]
+            self._mqtt_port = user_input[CONF_MQTT_PORT]
+            self._ota_https_port = user_input[CONF_OTA_HTTPS_PORT]
             if self._cert_mode == CERT_MODE_ESPHOME_ONLY:
-                await self.async_set_unique_id(DOMAIN)
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title="Poobots (ESPHome Card & Tools)",
-                    data={
-                        CONF_CERT_MODE: CERT_MODE_ESPHOME_ONLY,
-                        CONF_BROKER_HOST: "",
-                        CONF_MQTT_PORT: self._mqtt_port,
-                        CONF_OTA_HTTPS_PORT: self._ota_https_port,
-                        CHECKPOINT_HUB_READY: True,
-                    },
-                )
+                self._broker_host = ""
+                return self._finish("Poobots (ESPHome Card & Tools)")
             if self._cert_mode == CERT_MODE_RELAY:
                 return await self.async_step_relay()
             if self._cert_mode == CERT_MODE_AWS_ACME:
@@ -131,105 +197,106 @@ class PoobotsConfigFlow(ConfigFlow, domain=DOMAIN):
 
         schema = vol.Schema(
             {
-                vol.Required(CONF_CERT_MODE, default=CERT_MODE_RELAY): SelectSelector(
-                    SelectSelectorConfig(
-                        options=[
-                            SelectOptionDict(
-                                value=CERT_MODE_RELAY,
-                                label="Quick Setup — Automatic Amazon Root CA 1 cert via poobots.15ch.uk (Recommended)",
-                            ),
-                            SelectOptionDict(
-                                value=CERT_MODE_AWS_ACME,
-                                label="Your Own Domain — Free AWS ACM Public ACME",
-                            ),
-                            SelectOptionDict(
-                                value=CERT_MODE_MANUAL,
-                                label="Your Own Domain — Bring Your Own Certificate",
-                            ),
-                            SelectOptionDict(
-                                value=CERT_MODE_ESPHOME_ONLY,
-                                label="ESPHome Only — Auto-register Poobot Card & Support Reports (no local MQTT broker)",
-                            ),
-                        ],
-                        mode=SelectSelectorMode.LIST,
-                    )
+                vol.Required(CONF_CERT_MODE, default=self._cert_mode): _translated_select(
+                    _CERT_MODES, "cert_mode"
                 ),
-                vol.Required(CONF_MQTT_PORT, default=DEFAULT_MQTT_PORT): vol.All(
+                vol.Required(CONF_MQTT_PORT, default=self._mqtt_port): vol.All(
                     vol.Coerce(int), vol.Range(min=1024, max=65535)
                 ),
-                vol.Required(CONF_OTA_HTTPS_PORT, default=DEFAULT_OTA_HTTPS_PORT): vol.All(
+                vol.Required(CONF_OTA_HTTPS_PORT, default=self._ota_https_port): vol.All(
                     vol.Coerce(int), vol.Range(min=443, max=65535)
                 ),
             }
         )
-        return self.async_show_form(step_id="user", data_schema=schema)
+        return self.async_show_form(step_id=step_id, data_schema=schema)
+
+    def _finish(self, title: str) -> ConfigFlowResult:
+        data: dict[str, Any] = {
+            CONF_CERT_MODE: self._cert_mode,
+            CONF_BROKER_HOST: self._broker_host,
+            CONF_MQTT_PORT: self._mqtt_port,
+            CONF_OTA_HTTPS_PORT: self._ota_https_port,
+            CHECKPOINT_HUB_READY: True,
+        }
+        if self._cert_mode != CERT_MODE_ESPHOME_ONLY:
+            data[CONF_RELAY_URL] = self._relay_url
+        if self.source == SOURCE_RECONFIGURE:
+            return self.async_update_reload_and_abort(
+                self._get_reconfigure_entry(), title=title, data=data, options={}
+            )
+        return self.async_create_entry(title=title, data=data)
+
+    async def _async_provision(
+        self, provisioning: Awaitable[str], errors: dict[str, str]
+    ) -> ConfigFlowResult | None:
+        """Run a certificate step; on success continue to the DNS check."""
+        try:
+            self._broker_host = await provisioning
+        except CertProvisionError as err:
+            _LOGGER.warning("Certificate provisioning failed: %s", err)
+            errors["base"] = err.error_code or "cert_error"
+        except (aiohttp.ClientError, OSError):  # includes TimeoutError and ssl errors
+            _LOGGER.warning("Certificate provisioning failed", exc_info=True)
+            errors["base"] = "cert_error"
+        except Exception:  # a flow step is a boundary: log and show an error
+            _LOGGER.exception("Unexpected certificate error")
+            errors["base"] = "cert_error"
+        else:
+            return await self.async_step_dns_check()
+        return None
+
+    async def _async_cert_store(self) -> PoobotsCertStore:
+        cert_store = PoobotsCertStore.from_hass(self.hass)
+        await cert_store.async_load()
+        return cert_store
 
     async def async_step_relay(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step 2a: Quick Setup via stateless CSR relay (private key stays inside HA)."""
+        """Certificate through the stateless relay (the key stays in Home Assistant)."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            self._relay_url = str(user_input[CONF_RELAY_URL]).strip().rstrip("/")
-            cert_store = PoobotsCertStore.from_hass(self.hass)
-            await cert_store.async_load()
-            try:
-                session = async_get_clientsession(self.hass)
-                result = await cert_store.async_provision_relay(session, self._relay_url)
-                self._broker_host = result.hostname
-                return await self.async_step_dns_check()
-            except CertProvisionError as err:
-                _LOGGER.warning("Relay certificate provisioning failed: %s", err)
-                errors["base"] = err.error_code or "cert_error"
-            except Exception:  # noqa: BLE001
-                _LOGGER.exception("Unexpected relay certificate error")
-                errors["base"] = "cert_error"
+            self._relay_url = user_input[CONF_RELAY_URL].strip().rstrip("/")
+            cert_store = await self._async_cert_store()
 
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_RELAY_URL, default=self._relay_url): str,
-            }
-        )
+            async def _issue() -> str:
+                session = async_get_clientsession(self.hass)
+                return (await cert_store.async_provision_relay(session, self._relay_url)).hostname
+
+            if result := await self._async_provision(_issue(), errors):
+                return result
+
+        schema = vol.Schema({vol.Required(CONF_RELAY_URL, default=self._relay_url): str})
         return self.async_show_form(step_id="relay", data_schema=schema, errors=errors)
 
     async def async_step_aws_acme(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step 2b: Bring your own domain with AWS ACM Public ACME."""
+        """Own domain with AWS ACM public ACME."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            host = str(user_input[CONF_BROKER_HOST]).strip().lower()
-            directory = str(user_input[CONF_ACME_DIRECTORY]).strip()
-            eab_kid = str(user_input[CONF_EAB_KID]).strip()
-            eab_hmac = str(user_input[CONF_EAB_HMAC]).strip()
-            cert_store = PoobotsCertStore.from_hass(self.hass)
-            await cert_store.async_load()
-            try:
-                session = async_get_clientsession(self.hass)
-                result = await cert_store.async_provision_aws_acme(
-                    session,
-                    hostname=host,
-                    directory_url=directory,
-                    eab_kid=eab_kid,
-                    eab_hmac=eab_hmac,
-                )
-                self._broker_host = result.hostname
-                return await self.async_step_dns_check()
-            except CertProvisionError as err:
-                _LOGGER.warning("AWS ACME provisioning failed: %s", err)
-                errors["base"] = err.error_code or "cert_error"
-            except Exception:  # noqa: BLE001
-                _LOGGER.exception("Unexpected AWS ACME error")
-                errors["base"] = "cert_error"
+            cert_store = await self._async_cert_store()
+
+            async def _issue() -> str:
+                return (
+                    await cert_store.async_provision_aws_acme(
+                        async_get_clientsession(self.hass),
+                        hostname=user_input[CONF_BROKER_HOST].strip().lower(),
+                        directory_url=user_input[CONF_ACME_DIRECTORY].strip(),
+                        eab_kid=user_input[CONF_EAB_KID].strip(),
+                        eab_hmac=user_input[CONF_EAB_HMAC].strip(),
+                    )
+                ).hostname
+
+            if result := await self._async_provision(_issue(), errors):
+                return result
 
         schema = vol.Schema(
             {
                 vol.Required(CONF_BROKER_HOST): str,
                 vol.Required(CONF_ACME_DIRECTORY): str,
                 vol.Required(CONF_EAB_KID): str,
-                vol.Required(CONF_EAB_HMAC): TextSelector(
-                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
-                ),
+                vol.Required(CONF_EAB_HMAC): _password_field(),
             }
         )
         return self.async_show_form(step_id="aws_acme", data_schema=schema, errors=errors)
@@ -237,34 +304,28 @@ class PoobotsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_manual(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step 2c: Bring your own Amazon Root CA 1 certificate chain + RSA-2048 key."""
+        """Own certificate chain and RSA-2048 key."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            host = str(user_input[CONF_BROKER_HOST]).strip().lower()
-            cert_pem = str(user_input[CONF_CERT_PEM]).strip()
-            key_pem = str(user_input[CONF_KEY_PEM]).strip()
-            cert_store = PoobotsCertStore.from_hass(self.hass)
-            await cert_store.async_load()
-            try:
+            cert_store = await self._async_cert_store()
+
+            async def _install() -> str:
+                host: str = user_input[CONF_BROKER_HOST].strip().lower()
                 await cert_store.async_install_manual_cert(
                     hostname=host,
-                    fullchain_pem=cert_pem,
-                    private_key_pem=key_pem,
+                    fullchain_pem=user_input[CONF_CERT_PEM].strip(),
+                    private_key_pem=user_input[CONF_KEY_PEM].strip(),
                 )
-                self._broker_host = host
-                return await self.async_step_dns_check()
-            except CertProvisionError as err:
-                _LOGGER.warning("Manual certificate validation failed: %s", err)
-                errors["base"] = err.error_code or "cert_error"
-            except Exception:  # noqa: BLE001
-                _LOGGER.exception("Unexpected manual certificate error")
-                errors["base"] = "cert_error"
+                return host
+
+            if result := await self._async_provision(_install(), errors):
+                return result
 
         schema = vol.Schema(
             {
                 vol.Required(CONF_BROKER_HOST): str,
-                vol.Required(CONF_CERT_PEM): TextSelector(TextSelectorConfig(multiline=True)),
-                vol.Required(CONF_KEY_PEM): TextSelector(TextSelectorConfig(multiline=True)),
+                vol.Required(CONF_CERT_PEM): _multiline_field(),
+                vol.Required(CONF_KEY_PEM): _multiline_field(),
             }
         )
         return self.async_show_form(step_id="manual", data_schema=schema, errors=errors)
@@ -272,27 +333,13 @@ class PoobotsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_dns_check(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step 3: Live local DNS verification before finalizing the Poobots Hub."""
+        """Verify the local DNS record before finishing."""
         errors: dict[str, str] = {}
-        ok, ips, err_msg = await async_verify_dns(self._broker_host)
-        self._resolved_ips = ips
+        ok, ips, error_message = await async_verify_dns(self._broker_host)
 
         if user_input is not None:
-            skip = bool(user_input.get(CONF_SKIP_DNS_CHECK, False))
-            if ok or skip:
-                await self.async_set_unique_id(DOMAIN)
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title=f"Poobots ({self._broker_host})",
-                    data={
-                        CONF_CERT_MODE: self._cert_mode,
-                        CONF_RELAY_URL: self._relay_url,
-                        CONF_BROKER_HOST: self._broker_host,
-                        CONF_MQTT_PORT: self._mqtt_port,
-                        CONF_OTA_HTTPS_PORT: self._ota_https_port,
-                        CHECKPOINT_HUB_READY: True,
-                    },
-                )
+            if ok or user_input.get(CONF_SKIP_DNS_CHECK, False):
+                return self._finish(f"Poobots ({self._broker_host})")
             errors["base"] = "dns_not_resolved"
 
         schema = vol.Schema({vol.Optional(CONF_SKIP_DNS_CHECK, default=False): bool})
@@ -302,177 +349,131 @@ class PoobotsConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
             description_placeholders={
                 "hostname": self._broker_host,
-                "dns_status": (
-                    f"Resolved to {', '.join(ips)}" if ok else (err_msg or "Not resolving yet")
-                ),
+                "dns_status": ", ".join(ips) if ok else (error_message or "—"),
             },
         )
 
 
 class PoobotsOptionsFlow(OptionsFlow):
-    """Guided onboarding, Option B anti-brick ESPHome upgrade, cert & support report wizard."""
+    """Pairing, wireless ESPHome upgrade, certificate and support report wizard."""
 
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        self._entry = config_entry
-        self._discovered_ble: list[Any] = []
+    def __init__(self) -> None:
+        self._discovered_ble: list[DiscoveredLR4] = []
         self._selected_address: str = ""
         self._scanned_ssids: list[str] = []
         self._ota_serial: str = ""
         self._ota_stage1_ip: str = ""
         self._ota_stage1_port: int = DEFAULT_STAGE1_HTTP_PORT
         self._ota_stage1_token: str = ""
-        self._ota_backup_sha256: str = ""
         self._last_error_text: str = ""
 
     def _hub(self) -> PoobotsHub | None:
-        return getattr(self._entry, "runtime_data", None)
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return None
+        hub: PoobotsHub = self.config_entry.runtime_data
+        return hub
+
+    def _done(self) -> ConfigFlowResult:
+        return self.async_create_entry(title="", data=dict(self.config_entry.options))
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Main Poobots wizard menu."""
-        return self.async_show_menu(
-            step_id="init",
-            menu_options=[
-                "pair_robot",
-                "upgrade_esphome",
-                "support_report",
-                "cert_status",
-            ],
-        )
+        """Main menu; without a local broker there is nothing to pair or flash."""
+        menu = ["pair_robot", "upgrade_esphome", "support_report", "cert_status"]
+        if self.config_entry.data.get(CONF_CERT_MODE) == CERT_MODE_ESPHOME_ONLY:
+            menu = ["support_report"]
+        return self.async_show_menu(step_id="init", menu_options=menu)
 
-    # ------------------------------------------------------------------
-    # Guided HA Bluetooth Pairing (Option A — 100% Local Stock Firmware)
-    # ------------------------------------------------------------------
+    # --- Bluetooth pairing (stock firmware) ------------------------------------
+
     async def async_step_pair_robot(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Discover LR4 units in pairing mode via HA Bluetooth / ESPHome BLE proxies."""
+        """Discover robots in pairing mode through HA Bluetooth and proxies."""
         hub = self._hub()
         if hub is None:
             return self.async_abort(reason="hub_not_loaded")
+        if not hub.cert_store.get_status().valid:
+            return self.async_abort(reason="certificate_not_ready")
 
         errors: dict[str, str] = {}
-        self._discovered_ble = await async_discover_lr4(self.hass)
-
-        if user_input is not None:
-            if user_input.get("rescan"):
-                self._discovered_ble = await async_discover_lr4(self.hass)
+        if user_input is not None and not user_input.get("rescan"):
+            address = user_input.get("ble_address", "")
+            if not address:
+                errors["base"] = "no_robot_selected"
             else:
-                addr = str(user_input.get("ble_address", "")).strip()
-                if not addr:
-                    errors["base"] = "no_robot_selected"
-                else:
-                    self._selected_address = addr
-                    if user_input.get("scan_wifi", False):
-                        dev = next(
-                            (d for d in self._discovered_ble if d.address == addr), None
+                self._selected_address = address
+                robot = self._selected_robot()
+                if user_input.get("scan_wifi") and robot is not None:
+                    try:
+                        networks = await async_scan_robot_wifi(robot.ble_device)
+                        self._scanned_ssids = [n.ssid for n in networks if n.ssid]
+                    except (LR4BleProvisionError, BleakError, OSError) as err:
+                        # The network can still be typed by hand.
+                        _LOGGER.warning("Robot Wi-Fi scan failed: %s", type(err).__name__)
+                return await self.async_step_pair_credentials()
+
+        try:
+            self._discovered_ble = await async_discover_lr4(self.hass)
+        except (LR4BleProvisionError, BleakError, OSError):
+            _LOGGER.warning("Bluetooth discovery failed", exc_info=True)
+            self._discovered_ble = []
+            errors["base"] = "bluetooth_unavailable"
+
+        fields: dict[vol.Marker, object] = {}
+        if self._discovered_ble:
+            fields[vol.Optional("ble_address")] = SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(
+                            value=robot.address,
+                            label=f"{robot.name} ({robot.address}, RSSI {robot.rssi} dBm)",
                         )
-                        if dev is not None:
-                            try:
-                                nets = await async_scan_robot_wifi(dev.ble_device)
-                                self._scanned_ssids = [n.ssid for n in nets if n.ssid]
-                            except Exception as err:  # noqa: BLE001
-                                _LOGGER.warning("Robot Wi-Fi scan failed: %s", err)
-                    return await self.async_step_pair_credentials()
-
-        options = [
-            SelectOptionDict(
-                value=item.address,
-                label=f"{item.name} ({item.address}, RSSI {item.rssi} dBm)",
-            )
-            for item in self._discovered_ble
-        ]
-        if not options:
-            errors["base"] = "no_lr4_found"
-
-        schema = vol.Schema(
-            {
-                vol.Optional("ble_address"): SelectSelector(
-                    SelectSelectorConfig(options=options, mode=SelectSelectorMode.DROPDOWN)
+                        for robot in self._discovered_ble
+                    ],
+                    mode=SelectSelectorMode.DROPDOWN,
                 )
-                if options
-                else str,
-                vol.Optional("scan_wifi", default=True): bool,
-                vol.Optional("rescan", default=False): bool,
-            }
+            )
+        else:
+            errors.setdefault("base", "no_lr4_found")
+        fields[vol.Optional("scan_wifi", default=True)] = bool
+        fields[vol.Optional("rescan", default=False)] = bool
+        return self.async_show_form(
+            step_id="pair_robot", data_schema=vol.Schema(fields), errors=errors
         )
-        return self.async_show_form(step_id="pair_robot", data_schema=schema, errors=errors)
+
+    def _selected_robot(self) -> DiscoveredLR4 | None:
+        return next(
+            (d for d in self._discovered_ble if d.address == self._selected_address), None
+        )
 
     async def async_step_pair_credentials(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Enter LR4 serial & 2.4 GHz Wi-Fi credentials and provision over BLE."""
+        """Provision serial, Wi-Fi, broker address and certificates over BLE."""
         hub = self._hub()
         if hub is None:
             return self.async_abort(reason="hub_not_loaded")
 
         errors: dict[str, str] = {}
-        if user_input is not None:
-            serial = str(user_input["serial"]).strip().upper()
-            ssid = str(user_input["wifi_ssid"]).strip()
-            password = str(user_input["wifi_password"])
+        if user_input is not None and await self._async_provision(hub, user_input, errors):
+            return self._done()
 
-            dev_info = next(
-                (d for d in self._discovered_ble if d.address == self._selected_address),
-                None,
-            )
-            if dev_info is None:
-                errors["base"] = "device_disappeared"
-            else:
-                try:
-                    client_cert_pem, client_key_pem = (
-                        await hub.cert_store.async_mint_robot_credentials(serial)
-                    )
-                    ca_cert_pem = hub.cert_store.device_ca_cert_pem
-                    await async_provision_lr4(
-                        dev_info.ble_device,
-                        serial=serial,
-                        wifi_ssid=ssid,
-                        wifi_password=password,
-                        broker_host=hub.broker_host,
-                        ca_cert_pem=ca_cert_pem,
-                        client_cert_pem=client_cert_pem,
-                        client_key_pem=client_key_pem,
-                    )
-                    hub.broker.seed_device(serial)
-                    if len(serial) >= 4 and serial.isalnum():
-                        await hub.checkpoints.async_update(
-                            serial,
-                            **{CHECKPOINT_BLE_PAIRED: True, "last_error": ""},
-                        )
-                    return self.async_create_entry(title="", data=dict(self._entry.options))
-                except LR4BleProvisionError as err:
-                    _LOGGER.warning("BLE provisioning failed (%s): %s", err.reason, err)
-                    self._last_error_text = f"[{err.reason}] {err}"
-                    if len(serial) >= 4 and serial.isalnum():
-                        await hub.checkpoints.async_update(
-                            serial, last_error=self._last_error_text
-                        )
-                    errors["base"] = err.reason
-                except Exception as err:  # noqa: BLE001
-                    _LOGGER.exception("Unexpected BLE provisioning error")
-                    self._last_error_text = str(err)
-                    errors["base"] = "provision_failed"
-
-        ssid_field: Any = (
-            SelectSelector(
+        ssid_field: object = str
+        if self._scanned_ssids:
+            ssid_field = SelectSelector(
                 SelectSelectorConfig(
                     options=[SelectOptionDict(value=s, label=s) for s in self._scanned_ssids],
                     mode=SelectSelectorMode.DROPDOWN,
                     custom_value=True,
                 )
             )
-            if self._scanned_ssids
-            else str
-        )
         schema = vol.Schema(
             {
                 vol.Required("serial"): str,
                 vol.Required("wifi_ssid"): ssid_field,
-                vol.Required("wifi_password"): TextSelector(
-                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
-                ),
+                vol.Required("wifi_password"): _password_field(),
             }
         )
         return self.async_show_form(
@@ -481,84 +482,104 @@ class PoobotsOptionsFlow(OptionsFlow):
             errors=errors,
             description_placeholders={
                 "broker_host": hub.broker_host,
-                "last_error": self._last_error_text or "None",
+                "last_error": self._last_error_text or "—",
             },
         )
 
-    # ------------------------------------------------------------------
-    # Option B — Guided Anti-Brick Wireless ESPHome Upgrade Wizard
-    # ------------------------------------------------------------------
+    async def _async_provision(
+        self, hub: PoobotsHub, user_input: Mapping[str, Any], errors: dict[str, str]
+    ) -> bool:
+        try:
+            serial = normalize_lr4_serial(user_input["serial"])
+        except LR4BleProvisionError as err:
+            errors["serial"] = err.reason
+            return False
+        robot = self._selected_robot()
+        if robot is None:
+            errors["base"] = "device_disappeared"
+            return False
+        try:
+            client_cert_pem, client_key_pem = await hub.cert_store.async_mint_robot_credentials(
+                serial
+            )
+            await async_provision_lr4(
+                robot.ble_device,
+                serial=serial,
+                wifi_ssid=user_input["wifi_ssid"],
+                wifi_password=user_input["wifi_password"],
+                broker_host=hub.broker_host,
+                # The robot verifies the broker's Amazon-rooted certificate with this.
+                ca_cert_pem=hub.cert_store.broker_ca_pem,
+                client_cert_pem=client_cert_pem,
+                client_key_pem=client_key_pem,
+            )
+        except LR4BleProvisionError as err:
+            _LOGGER.warning("BLE provisioning failed (%s): %s", err.reason, err)
+            self._last_error_text = f"[{err.reason}] {err}"
+            await hub.checkpoints.async_update(serial, last_error=self._last_error_text)
+            errors["base"] = err.reason
+        except CertProvisionError as err:
+            _LOGGER.warning("Robot certificate could not be created: %s", err)
+            errors["base"] = err.error_code or "cert_error"
+        except Exception as err:  # a flow step is a boundary: log and show an error
+            _LOGGER.exception("Unexpected BLE provisioning error")
+            self._last_error_text = str(err)
+            errors["base"] = "provision_failed"
+        else:
+            hub.broker.seed_device(serial)
+            await hub.checkpoints.async_update(
+                serial, **{CHECKPOINT_BLE_PAIRED: True, "last_error": ""}
+            )
+            return True
+        return False
+
+    # --- Wireless ESPHome upgrade ----------------------------------------------
+
     async def async_step_upgrade_esphome(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step B1: Select robot and run strict hardware/firmware/idle preflight guards."""
+        """Select a robot and run the strict preflight guards."""
         hub = self._hub()
         if hub is None:
             return self.async_abort(reason="hub_not_loaded")
-
-        errors: dict[str, str] = {}
-        blocker_summary = "Select a connected Litter-Robot 4 to check hardware eligibility."
-        serials = sorted(set(hub.broker.devices.keys()) | set(hub.checkpoints.all().keys()))
-
-        if user_input is not None:
-            serial = str(user_input.get("serial", "")).strip()
-            self._ota_serial = serial
-            cp = hub.checkpoints.peek(serial)
-
-            # Resumable checkpoint shortcut: if Stage 1 already backed up, jump straight to Stage 2!
-            backup_ok = False
-            if cp is not None:
-                try:
-                    await self.hass.async_add_executor_job(
-                        verify_backup_gate, cp, hub.backup_dir
-                    )
-                    backup_ok = True
-                except OtaSafetyAbortError:
-                    backup_ok = False
-            if backup_ok and cp is not None:
-                self._ota_backup_sha256 = cp.backup_sha256 or ""
-                self._ota_stage1_ip = cp.stage1_ip or ""
-                self._ota_stage1_port = cp.stage1_port or DEFAULT_STAGE1_HTTP_PORT
-                self._ota_stage1_token = cp.stage1_token or ""
-                return await self.async_step_ota_stage2()
-            if cp is not None and cp.stage1_flashed and user_input.get("resume_backup", False):
-                self._ota_stage1_ip = cp.stage1_ip or ""
-                self._ota_stage1_port = cp.stage1_port or DEFAULT_STAGE1_HTTP_PORT
-                self._ota_stage1_token = cp.stage1_token or ""
-                return await self.async_step_ota_backup()
-
-            dev = hub.broker.devices.get(serial)
-            if dev is None:
-                errors["base"] = "robot_not_connected"
-            else:
-                res = evaluate_ota_preflight(
-                    serial=serial,
-                    esp_version=dev.state.esp_version,
-                    mainboard_version=dev.state.mainboard_version,
-                    status=dev.state.status,
-                    cat_detected=bool(dev.state.cat_detected),
-                    bonnet_removed=bool(dev.state.bonnet_removed),
-                    fault="motor_fault" if dev.state.motor_fault else None,
-                    connected=dev.connected,
-                )
-                if res.allowed:
-                    return await self.async_step_ota_stage1()
-                blocker_summary = "\n".join(
-                    f"• {b['code']}: {b.get('detail') or b.get('title', '')}"
-                    for b in res.blockers
-                )
-                errors["base"] = "preflight_blocked"
-
+        serials = sorted(set(hub.broker.devices) | set(hub.checkpoints.all()))
         if not serials:
             return self.async_abort(reason="no_paired_robots")
+
+        errors: dict[str, str] = {}
+        blocker_summary = ""
+        if user_input is not None:
+            serial = self._ota_serial = user_input["serial"]
+            checkpoint = hub.checkpoints.peek(serial)
+            if checkpoint is not None:
+                self._ota_stage1_ip = checkpoint.stage1_ip or ""
+                self._ota_stage1_port = checkpoint.stage1_port or DEFAULT_STAGE1_HTTP_PORT
+                self._ota_stage1_token = checkpoint.stage1_token or ""
+                try:
+                    await self.hass.async_add_executor_job(
+                        verify_backup_gate, checkpoint, hub.backup_dir
+                    )
+                except OtaSafetyAbortError:
+                    pass
+                else:
+                    return await self.async_step_ota_stage2()
+            # Allowed without a recorded flash: Home Assistant may have restarted mid-flash.
+            if user_input.get("resume_backup"):
+                return await self.async_step_ota_backup()
+
+            result = hub.ota_preflight(serial)
+            if result is None:
+                errors["base"] = "robot_not_connected"
+            elif result.allowed:
+                return await self.async_step_ota_stage1()
+            else:
+                blocker_summary = _blockers(result)
+                errors["base"] = "preflight_blocked"
 
         schema = vol.Schema(
             {
                 vol.Required("serial", default=serials[0]): SelectSelector(
-                    SelectSelectorConfig(
-                        options=[SelectOptionDict(value=s, label=s) for s in serials],
-                        mode=SelectSelectorMode.DROPDOWN,
-                    )
+                    SelectSelectorConfig(options=serials, mode=SelectSelectorMode.DROPDOWN)
                 ),
                 vol.Optional("resume_backup", default=False): bool,
             }
@@ -567,101 +588,33 @@ class PoobotsOptionsFlow(OptionsFlow):
             step_id="upgrade_esphome",
             data_schema=schema,
             errors=errors,
-            description_placeholders={
-                "blockers": blocker_summary,
-                "issues_url": ISSUES_URL,
-            },
+            description_placeholders={"blockers": blocker_summary, "issues_url": ISSUES_URL},
         )
 
     async def async_step_ota_stage1(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step B2: Validate Stage 1 image (SHA-256 + 0xE9 magic), serve HTTPS, trigger AWS Job."""
+        """Validate the Stage 1 image, serve it over HTTPS and trigger the job."""
         hub = self._hub()
         if hub is None:
             return self.async_abort(reason="hub_not_loaded")
 
         errors: dict[str, str] = {}
         if user_input is not None:
-            fw_path = Path(str(user_input["stage1_bin_path"]).strip())
-            expected_sha = str(user_input.get("stage1_sha256", "")).strip().lower()
-            try:
-                if not _SHA256_HEX_RE.fullmatch(expected_sha):
-                    raise OtaSafetyAbortError(
-                        "invalid_sha256",
-                        "A valid 64-character hexadecimal SHA-256 checksum is required for Stage 1 OTA.",
-                    )
-                if not fw_path.is_file():
-                    raise OtaSafetyAbortError("file_not_found", f"File not found: {fw_path}")
-                raw = await self.hass.async_add_executor_job(fw_path.read_bytes)
-                validate_firmware_image(raw, expected_sha256=expected_sha)
-
-                # Re-evaluate live preflight right before serving HTTPS and triggering OTA.
-                dev = hub.broker.devices.get(self._ota_serial)
-                if dev is None:
-                    raise OtaSafetyAbortError(
-                        "preflight_changed",
-                        "Robot is no longer connected to the local Poobots MQTT hub.",
-                    )
-                live_preflight = evaluate_ota_preflight(
-                    serial=self._ota_serial,
-                    esp_version=dev.state.esp_version,
-                    mainboard_version=dev.state.mainboard_version,
-                    status=dev.state.status,
-                    cat_detected=bool(dev.state.cat_detected),
-                    bonnet_removed=bool(dev.state.bonnet_removed),
-                    fault="motor_fault" if dev.state.motor_fault else None,
-                    connected=dev.connected,
-                )
-                if not live_preflight.allowed:
-                    reasons = "; ".join(
-                        f"{b['code']}: {b.get('detail') or b.get('title', '')}"
-                        for b in live_preflight.blockers
-                    )
-                    raise OtaSafetyAbortError(
-                        "preflight_changed",
-                        f"Live robot safety preflight changed before OTA start ({reasons}).",
-                    )
-
-                ssl_ctx = await hub.cert_store.async_build_ota_https_ssl_context()
-                await hub.async_stop_ota_server()
-                srv = LocalOtaHttpsServer(
-                    firmware_bytes=raw,
-                    ssl_context=ssl_ctx,
-                    expected_sha256=expected_sha,
-                    port=hub.ota_https_port,
-                )
-                hub._active_ota_server = srv
+            if hub.ota_in_progress:
+                errors["base"] = "ota_in_progress"
+            else:
                 try:
-                    await srv.async_start()
-                    port_part = "" if srv.port == 443 else f":{srv.port}"
-                    firmware_url = f"https://{hub.broker_host}{port_part}{srv.path}"
-                    job_id = f"poobots-stage1-{secrets.token_hex(4)}"
-
-                    await hub.broker.async_publish_ota_job(
-                        self._ota_serial, job_id, firmware_url
-                    )
-                    await asyncio.wait_for(srv.download_complete.wait(), timeout=120.0)
-                finally:
-                    await hub.async_stop_ota_server()
-
-                await hub.checkpoints.async_update(
-                    self._ota_serial,
-                    **{CHECKPOINT_STAGE1_FLASHED: True, "last_error": ""},
-                )
-                return await self.async_step_ota_backup()
-            except OtaSafetyAbortError as err:
-                self._last_error_text = f"[{err.code}] {err}"
-                await hub.checkpoints.async_update(
-                    self._ota_serial, last_error=self._last_error_text
-                )
-                errors["base"] = "ota_safety_abort"
-            except TimeoutError:
-                errors["base"] = "ota_timeout"
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.exception("Stage 1 OTA failed")
-                self._last_error_text = str(err)
-                errors["base"] = "ota_failed"
+                    await self._async_flash_stage1(hub, user_input)
+                except OtaSafetyAbortError as err:
+                    await self._async_record_ota_error(hub, f"[{err.code}] {err}")
+                    errors["base"] = "ota_safety_abort"
+                except Exception as err:  # a flow step is a boundary: log and show an error
+                    _LOGGER.exception("Stage 1 OTA failed")
+                    await self._async_record_ota_error(hub, str(err))
+                    errors["base"] = "ota_failed"
+                else:
+                    return await self.async_step_ota_backup()
 
         schema = vol.Schema(
             {
@@ -675,44 +628,79 @@ class PoobotsOptionsFlow(OptionsFlow):
             errors=errors,
             description_placeholders={
                 "serial": self._ota_serial,
-                "last_error": self._last_error_text or "None",
+                "last_error": self._last_error_text or "—",
             },
+        )
+
+    async def _async_record_ota_error(self, hub: PoobotsHub, text: str) -> None:
+        self._last_error_text = text
+        await hub.checkpoints.async_update(self._ota_serial, last_error=text)
+
+    async def _async_flash_stage1(
+        self, hub: PoobotsHub, user_input: Mapping[str, Any]
+    ) -> None:
+        expected_sha = user_input["stage1_sha256"].strip().lower()
+        if not _SHA256_HEX_RE.fullmatch(expected_sha):
+            raise OtaSafetyAbortError(
+                "invalid_sha256",
+                "A valid 64-character hexadecimal SHA-256 checksum is required for Stage 1 OTA.",
+            )
+        firmware = await self.hass.async_add_executor_job(
+            _read_firmware, Path(user_input["stage1_bin_path"].strip())
+        )
+        await async_run_stage1_ota(
+            serial=self._ota_serial,
+            broker=hub.broker,
+            image=firmware,
+            expected_sha256=expected_sha,
+            ssl_context=await hub.cert_store.async_build_ota_https_ssl_context(),
+            hostname=hub.broker_host,
+            port=hub.ota_https_port,
+            serve=hub.async_serve_ota,
+            checkpoint_store=hub.checkpoints,
         )
 
     async def async_step_ota_backup(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step B3: Audit Stage 1 /info (auto-reverts on mismatch!) + mandatory 8 MiB double-read backup."""
+        """Audit Stage 1 and take the mandatory double-read 8 MiB backup."""
         hub = self._hub()
         if hub is None:
             return self.async_abort(reason="hub_not_loaded")
 
         errors: dict[str, str] = {}
         if user_input is not None:
-            host = str(user_input["stage1_host"]).strip()
-            port = int(user_input.get("stage1_port", DEFAULT_STAGE1_HTTP_PORT))
-            token = str(user_input["stage1_token"]).strip()
-            self._ota_stage1_ip = host
-            self._ota_stage1_port = port
-            self._ota_stage1_token = token
-
+            host = self._ota_stage1_ip = user_input["stage1_host"].strip()
+            port = self._ota_stage1_port = user_input["stage1_port"]
+            token = self._ota_stage1_token = user_input["stage1_token"].strip()
             try:
-                session = async_get_clientsession(self.hass)
-                res = await async_backup_and_verify_stage1(
-                    session,
+                result = await async_backup_and_verify_stage1(
+                    async_get_clientsession(self.hass),
                     host=host,
                     port=port,
                     token=token,
                     backup_dir=hub.backup_dir,
                     serial=self._ota_serial,
                 )
-                self._ota_backup_sha256 = res.sha256
+            except OtaSafetyAbortError as err:
+                self._last_error_text = f"[{err.code}] {err}"
+                updates: dict[str, Any] = {"last_error": self._last_error_text}
+                if err.reverted_to_stock:
+                    updates.update(_STAGE1_CLEARED)
+                    self._forget_stage1()
+                await hub.checkpoints.async_update(self._ota_serial, **updates)
+                errors["base"] = "backup_safety_abort"
+            except Exception as err:  # a flow step is a boundary: log and show an error
+                _LOGGER.exception("Stage 1 8 MiB backup failed")
+                await self._async_record_ota_error(hub, str(err))
+                errors["base"] = "backup_failed"
+            else:
                 await hub.checkpoints.async_update(
                     self._ota_serial,
                     **{
                         CHECKPOINT_BACKUP_VERIFIED: True,
-                        "backup_path": str(res.path),
-                        "backup_sha256": res.sha256,
+                        "backup_path": str(result.path),
+                        "backup_sha256": result.sha256,
                         "stage1_ip": host,
                         "stage1_port": port,
                         "stage1_token": token,
@@ -720,28 +708,6 @@ class PoobotsOptionsFlow(OptionsFlow):
                     },
                 )
                 return await self.async_step_ota_stage2()
-            except OtaSafetyAbortError as err:
-                self._last_error_text = f"[{err.code}] {err}"
-                updates: dict[str, Any] = {"last_error": self._last_error_text}
-                if err.reverted_to_stock:
-                    updates.update(
-                        {
-                            CHECKPOINT_STAGE1_FLASHED: False,
-                            "stage1_ip": "",
-                            "stage1_port": DEFAULT_STAGE1_HTTP_PORT,
-                            "stage1_token": "",
-                            CHECKPOINT_BACKUP_VERIFIED: False,
-                        }
-                    )
-                    self._ota_stage1_ip = ""
-                    self._ota_stage1_port = DEFAULT_STAGE1_HTTP_PORT
-                    self._ota_stage1_token = ""
-                await hub.checkpoints.async_update(self._ota_serial, **updates)
-                errors["base"] = "backup_safety_abort"
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.exception("Stage 1 8 MiB backup failed")
-                self._last_error_text = str(err)
-                errors["base"] = "backup_failed"
 
         schema = vol.Schema(
             {
@@ -749,9 +715,7 @@ class PoobotsOptionsFlow(OptionsFlow):
                 vol.Required("stage1_port", default=self._ota_stage1_port): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=65535)
                 ),
-                vol.Required("stage1_token", default=self._ota_stage1_token): TextSelector(
-                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
-                ),
+                vol.Required("stage1_token", default=self._ota_stage1_token): _password_field(),
             }
         )
         return self.async_show_form(
@@ -760,88 +724,69 @@ class PoobotsOptionsFlow(OptionsFlow):
             errors=errors,
             description_placeholders={
                 "serial": self._ota_serial,
-                "last_error": self._last_error_text or "None",
+                "last_error": self._last_error_text or "—",
             },
         )
+
+    def _forget_stage1(self) -> None:
+        self._ota_stage1_ip = ""
+        self._ota_stage1_port = DEFAULT_STAGE1_HTTP_PORT
+        self._ota_stage1_token = ""
 
     async def async_step_ota_stage2(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step B4: Hard-gated Stage 2 handoff (Device Builder YAML, Improv, or Return to Stock)."""
+        """Hand off to Stage 2 (ESPHome YAML) or return to stock; needs the backup."""
         hub = self._hub()
         if hub is None:
             return self.async_abort(reason="hub_not_loaded")
 
-        cp = hub.checkpoints.peek(self._ota_serial)
-        if cp is None:
-            self._last_error_text = "No verified 8 MiB backup checkpoint found."
+        checkpoint = hub.checkpoints.peek(self._ota_serial)
+        if checkpoint is None:
             return await self.async_step_ota_backup()
         try:
-            await self.hass.async_add_executor_job(verify_backup_gate, cp, hub.backup_dir)
+            await self.hass.async_add_executor_job(
+                verify_backup_gate, checkpoint, hub.backup_dir
+            )
         except OtaSafetyAbortError as err:
             self._last_error_text = str(err)
             return await self.async_step_ota_backup()
 
         errors: dict[str, str] = {}
         generated_yaml = ""
-
         if user_input is not None:
-            action = str(user_input.get("stage2_action", "yaml"))
-            if action == "return_to_stock":
+            if user_input["stage2_action"] == "return_to_stock":
                 try:
-                    session = async_get_clientsession(self.hass)
                     await async_trigger_boot_stock(
-                        session,
-                        host=cp.stage1_ip or self._ota_stage1_ip,
-                        port=cp.stage1_port or self._ota_stage1_port or DEFAULT_STAGE1_HTTP_PORT,
-                        token=cp.stage1_token or self._ota_stage1_token,
+                        async_get_clientsession(self.hass),
+                        host=checkpoint.stage1_ip or self._ota_stage1_ip,
+                        port=checkpoint.stage1_port or self._ota_stage1_port,
+                        token=checkpoint.stage1_token or self._ota_stage1_token,
                     )
-                    await hub.checkpoints.async_update(
-                        self._ota_serial,
-                        **{
-                            CHECKPOINT_STAGE1_FLASHED: False,
-                            "stage1_ip": "",
-                            "stage1_port": DEFAULT_STAGE1_HTTP_PORT,
-                            "stage1_token": "",
-                            CHECKPOINT_BACKUP_VERIFIED: False,
-                            "last_error": "",
-                        },
-                    )
-                    self._ota_stage1_ip = ""
-                    self._ota_stage1_port = DEFAULT_STAGE1_HTTP_PORT
-                    self._ota_stage1_token = ""
-                    return self.async_create_entry(title="", data=dict(self._entry.options))
-                except Exception as err:  # noqa: BLE001
+                except Exception as err:  # a flow step is a boundary: log and show an error
+                    _LOGGER.exception("Return to stock failed")
                     self._last_error_text = str(err)
                     errors["base"] = "boot_stock_failed"
+                else:
+                    await hub.checkpoints.async_update(
+                        self._ota_serial, **_STAGE1_CLEARED, last_error=""
+                    )
+                    self._forget_stage1()
+                    return self._done()
             else:
                 generated_yaml = generate_stage2_yaml(
-                    name=str(user_input.get("device_name", "poobot")),
-                    friendly_name=str(user_input.get("friendly_name", "Poobot")),
-                    enable_ble_proxy=bool(user_input.get("enable_ble_proxy", False)),
-                    enable_stm32_controls=bool(user_input.get("enable_stm32_controls", True)),
+                    name=user_input["device_name"],
+                    friendly_name=user_input["friendly_name"],
+                    enable_ble_proxy=user_input["enable_ble_proxy"],
                 )
 
         schema = vol.Schema(
             {
-                vol.Required("stage2_action", default="yaml"): SelectSelector(
-                    SelectSelectorConfig(
-                        options=[
-                            SelectOptionDict(
-                                value="yaml",
-                                label="Generate ESPHome Device Builder YAML (Recommended)",
-                            ),
-                            SelectOptionDict(
-                                value="return_to_stock",
-                                label="Return to Stock ESP 1.4.4 Firmware (/boot-stock)",
-                            ),
-                        ],
-                        mode=SelectSelectorMode.LIST,
-                    )
+                vol.Required("stage2_action", default="yaml"): _translated_select(
+                    ["yaml", "return_to_stock"], "stage2_action"
                 ),
                 vol.Optional("device_name", default="poobot"): str,
                 vol.Optional("friendly_name", default="Poobot"): str,
-                vol.Optional("enable_stm32_controls", default=True): bool,
                 vol.Optional("enable_ble_proxy", default=False): bool,
             }
         )
@@ -851,35 +796,30 @@ class PoobotsOptionsFlow(OptionsFlow):
             errors=errors,
             description_placeholders={
                 "serial": self._ota_serial,
-                "backup_sha256": cp.backup_sha256,
+                "backup_sha256": checkpoint.backup_sha256 or "",
                 "backup_url": f"/api/poobots/backup/{self._ota_serial}",
-                "generated_yaml": generated_yaml or "(Submit to generate personalized YAML)",
+                "generated_yaml": generated_yaml,
             },
         )
 
-    # ------------------------------------------------------------------
-    # Privacy-First Support Report ("Copy report for GitHub")
-    # ------------------------------------------------------------------
+    # --- Support report and certificate ----------------------------------------
+
     async def async_step_support_report(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Show a privacy-redacted Markdown report ready to copy & paste into GitHub."""
+        """Show a privacy-redacted report to paste into a GitHub issue."""
         hub = self._hub()
         if hub is None:
             return self.async_abort(reason="hub_not_loaded")
+        if user_input is not None and user_input.get("done"):
+            return self._done()
 
-        note = str((user_input or {}).get("note", ""))
+        note = (user_input or {}).get("note", "")
         report = hub.build_support_report(extra_note=note)
-
-        if user_input is not None and user_input.get("done", False):
-            return self.async_create_entry(title="", data=dict(self._entry.options))
-
         schema = vol.Schema(
             {
                 vol.Optional("note", default=note): str,
-                vol.Optional("report_text", default=report["markdown"]): TextSelector(
-                    TextSelectorConfig(multiline=True)
-                ),
+                vol.Optional("report_text", default=report["markdown"]): _multiline_field(),
                 vol.Optional("done", default=True): bool,
             }
         )
@@ -888,31 +828,28 @@ class PoobotsOptionsFlow(OptionsFlow):
             data_schema=schema,
             description_placeholders={
                 "issue_url": report["issue_url"],
-                "entries": str(report.get("entries_included", 0)),
+                "entries": str(report["entries_included"]),
             },
         )
 
-    # ------------------------------------------------------------------
-    # Certificate Status & Manual Renewal
-    # ------------------------------------------------------------------
     async def async_step_cert_status(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Inspect Amazon Root CA 1 certificate health and optionally renew immediately."""
+        """Show certificate health and optionally renew now."""
         hub = self._hub()
         if hub is None:
             return self.async_abort(reason="hub_not_loaded")
 
         errors: dict[str, str] = {}
         if user_input is not None:
-            if user_input.get("renew_now", False):
+            if user_input.get("renew_now"):
                 try:
-                    await hub.async_renew_cert_now()
-                except Exception as err:  # noqa: BLE001
+                    await hub.async_renew_certificate()
+                except (CertProvisionError, aiohttp.ClientError, OSError) as err:
                     _LOGGER.warning("Manual certificate renewal failed: %s", err)
                     errors["base"] = "cert_renew_failed"
             if not errors:
-                return self.async_create_entry(title="", data=dict(self._entry.options))
+                return self._done()
 
         status = hub.cert_store.get_status()
         schema = vol.Schema({vol.Optional("renew_now", default=False): bool})
@@ -921,9 +858,9 @@ class PoobotsOptionsFlow(OptionsFlow):
             data_schema=schema,
             errors=errors,
             description_placeholders={
-                "hostname": status.hostname or "(not configured)",
-                "mode": status.mode or "(unknown)",
-                "valid": "Valid" if status.valid else f"Invalid ({status.error})",
-                "days": str(status.days_remaining) if status.days_remaining is not None else "n/a",
+                "hostname": status.hostname or "—",
+                "mode": status.mode or "—",
+                "valid": "✅" if status.valid else f"❌ {status.error}",
+                "days": "—" if status.days_remaining is None else str(status.days_remaining),
             },
         )

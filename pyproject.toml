@@ -1,0 +1,41 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# respx imports httpx before Home Assistant can put its own version in place.
+addopts = ["-p", "no:respx"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+extend-exclude = ["esphome", "firmware"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "BLE", "ASYNC", "SIM", "RUF"]
+ignore = [
+    "E501",    # line length is left to the formatter's judgement
+    "ASYNC240", # short path operations in async code are reviewed case by case
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["BLE", "ASYNC", "RUF012"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["custom_components"]
+force-sort-within-sections = true
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["custom_components/poobots"]
+explicit_package_bases = true
+
+[tool.coverage.run]
+source = ["custom_components/poobots"]
+branch = false
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 95

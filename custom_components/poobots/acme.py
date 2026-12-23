@@ -7,45 +7,73 @@ Supports three certificate provisioning modes for Amazon Root CA 1 server certif
 3. Manual certificate + private key PEM upload.
 
 Validates that every issued or supplied certificate satisfies stock Litter-Robot 4
-(`ESP 1.4.4` / `esp-x509-crt-bundle`) TLS requirements:
+(`ESP 1.4.4`) TLS requirements:
 - RSA 2048 leaf key (matching private key when supplied)
 - DNS SAN matching the broker hostname
-- Chains to Amazon Root CA 1
-- Not expired
+- Signature chain up to Amazon Root CA 1
+- Not expired, not issued in the future
+
+Every server answer is read with a size limit and treated as untrusted input.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta
 import hashlib
 import hmac
 import json
+import re
 import socket
 import time
 from typing import Any
 
 import aiohttp
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import (
-    ec,
-    ed25519,
-    padding as rsa_padding,
-    rsa,
-)
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 from .const import DEFAULT_RELAY_URL
 
-AMAZON_ROOT_CA_1_SHA256 = (
-    "8ecde6884f3d87b1125ba31ac3fcb13d7016de7f57cc904fe1cb97c6ae98196e"
+# Trust anchor of every broker certificate, and the root CA written to the robot.
+AMAZON_ROOT_CA_1_PEM = """-----BEGIN CERTIFICATE-----
+MIIDQTCCAimgAwIBAgITBmyfz5m/jAo54vB4ikPmljZbyjANBgkqhkiG9w0BAQsF
+ADA5MQswCQYDVQQGEwJVUzEPMA0GA1UEChMGQW1hem9uMRkwFwYDVQQDExBBbWF6
+b24gUm9vdCBDQSAxMB4XDTE1MDUyNjAwMDAwMFoXDTM4MDExNzAwMDAwMFowOTEL
+MAkGA1UEBhMCVVMxDzANBgNVBAoTBkFtYXpvbjEZMBcGA1UEAxMQQW1hem9uIFJv
+b3QgQ0EgMTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALJ4gHHKeNXj
+ca9HgFB0fW7Y14h29Jlo91ghYPl0hAEvrAIthtOgQ3pOsqTQNroBvo3bSMgHFzZM
+9O6II8c+6zf1tRn4SWiw3te5djgdYZ6k/oI2peVKVuRF4fn9tBb6dNqcmzU5L/qw
+IFAGbHrQgLKm+a/sRxmPUDgH3KKHOVj4utWp+UhnMJbulHheb4mjUcAwhmahRWa6
+VOujw5H5SNz/0egwLX0tdHA114gk957EWW67c4cX8jJGKLhD+rcdqsq08p8kDi1L
+93FcXmn/6pUCyziKrlA4b9v7LWIbxcceVOF34GfID5yHI9Y/QCB/IIDEgEw+OyQm
+jgSubJrIqg0CAwEAAaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMC
+AYYwHQYDVR0OBBYEFIQYzIU07LwMlJQuCFmcx7IQTgoIMA0GCSqGSIb3DQEBCwUA
+A4IBAQCY8jdaQZChGsV2USggNiMOruYou6r4lK5IpDB/G/wkjUu0yKGX9rbxenDI
+U5PMCCjjmCXPI6T53iHTfIUJrU6adTrCC2qJeHZERxhlbI1Bjjt/msv0tadQ1wUs
+N+gDS63pYaACbvXy8MWy7Vu33PqUXHeeE6V/Uq2V8viTO96LXFvKWlJbYK8U90vv
+o/ufQJVtMVT8QtPHRh8jrdkPSHCa2XV4cdFyQzR1bldZwgJcJmApzyMZFo6IQ6XU
+5MsI+yMRQ+hDKXJioaldXgjUkK642M4UwtBV8ob2xJNDd2ZhwLnoQdeXeGADbkpy
+rqXRfboQnoZsG4q5WTP468SQvvG5
+-----END CERTIFICATE-----
+"""
+
+MAX_RESPONSE_BYTES = 64 * 1024
+MAX_CHAIN_DEPTH = 8
+# Tolerated difference between the issuer's clock and ours for a new certificate.
+NOT_BEFORE_SKEW = timedelta(hours=24)
+
+_HOSTNAME_RE = re.compile(
+    r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]"
 )
-AMAZON_ROOT_CA_1_CROSS_SIGNED_SHA256 = (
-    "87dcd4dc74640a322cd205552506d1be64f12596258096544986b4850bc72706"
-)
+_SIGNATURE_PREFIX_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+_EAB_HMAC_RE = re.compile(r"[A-Za-z0-9_+/-]+={0,2}")
 
 
 class CertProvisionError(Exception):
@@ -72,38 +100,46 @@ def generate_account_key() -> ec.EllipticCurvePrivateKey:
     return ec.generate_private_key(ec.SECP256R1())
 
 
-def dump_private_key_pem(key: Any, *, pkcs1: bool = False) -> str:
+def dump_private_key_pem(key: PrivateKeyTypes, *, pkcs1: bool = False) -> str:
     """Serialize a private key to unencrypted PEM."""
     fmt = (
         serialization.PrivateFormat.TraditionalOpenSSL
         if pkcs1
         else serialization.PrivateFormat.PKCS8
     )
-    pem: str = key.private_bytes(
+    return key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=fmt,
         encryption_algorithm=serialization.NoEncryption(),
     ).decode("ascii")
-    return pem
 
 
-def load_private_key_pem(pem: str) -> Any:
+def load_private_key_pem(pem: str) -> PrivateKeyTypes:
     """Load an unencrypted private key from PEM."""
     return serialization.load_pem_private_key(pem.encode("ascii"), password=None)
+
+
+def normalize_hostname(hostname: str) -> str:
+    """Lower-case a hostname and drop surrounding space and the root dot."""
+    return hostname.strip().rstrip(".").lower()
 
 
 def build_rsa_csr(
     server_key: rsa.RSAPrivateKey, hostname: str
 ) -> x509.CertificateSigningRequest:
     """Build a PKCS#10 CSR with CN and DNS SAN set to hostname."""
-    host = hostname.strip().lower()
+    host = normalize_hostname(hostname)
+    # X.520 limits a common name to 64 characters; the SAN carries longer names.
+    subject = (
+        [x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, host)]
+        if len(host) <= 64
+        else []
+    )
     return (
         x509.CertificateSigningRequestBuilder()
-        .subject_name(
-            x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, host)])
-        )
+        .subject_name(x509.Name(subject))
         .add_extension(
-            x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False
+            x509.SubjectAlternativeName([x509.DNSName(host)]), critical=not subject
         )
         .sign(server_key, hashes.SHA256())
     )
@@ -126,10 +162,52 @@ def _hostname_matches_san(host: str, dns_names: list[str]) -> bool:
     return wildcard in dns_names
 
 
+def _trust_anchors() -> list[x509.Certificate]:
+    """Return the root certificates a broker chain must end in."""
+    return [x509.load_pem_x509_certificate(AMAZON_ROOT_CA_1_PEM.encode("ascii"))]
+
+
+def _issued_by(cert: x509.Certificate, issuer: x509.Certificate) -> bool:
+    try:
+        cert.verify_directly_issued_by(issuer)
+    except (ValueError, TypeError, InvalidSignature, UnsupportedAlgorithm):
+        return False
+    return True
+
+
+def _chains_to_anchor(certs: list[x509.Certificate], now: datetime) -> bool:
+    """Follow real signatures from the leaf until a trust anchor is reached."""
+    anchors = _trust_anchors()
+    current = certs[0]
+    pool = certs[1:]
+    for _ in range(MAX_CHAIN_DEPTH):
+        for anchor in anchors:
+            # Same key covers the root itself and its cross-signed copy.
+            if current.public_key() == anchor.public_key() or _issued_by(
+                current, anchor
+            ):
+                return True
+        issuer = next(
+            (
+                c
+                for c in pool
+                if c.not_valid_after_utc > now and _issued_by(current, c)
+            ),
+            None,
+        )
+        if issuer is None:
+            return False
+        pool = [c for c in pool if c is not issuer]
+        current = issuer
+    return False
+
+
 def validate_lr4_chain(
     fullchain_pem: str,
     key_pem: str | None,
     hostname: str,
+    *,
+    check_validity_period: bool = True,
 ) -> tuple[datetime, datetime]:
     """Validate that a certificate chain works with stock LR4 (`ESP 1.4.4`) TLS.
 
@@ -137,26 +215,34 @@ def validate_lr4_chain(
     - Valid PEM certificate chain
     - RSA-2048 leaf public key (and matching RSA-2048 private key if `key_pem` is given)
     - DNS SAN matching `hostname`
-    - Chains to Amazon Root CA 1 (required by `ESP 1.4.4` `esp-x509-crt-bundle` / AWS IoT)
-    - Certificate is not expired
+    - Signatures chain up to Amazon Root CA 1
+    - Not expired and not yet-to-be-valid (unless `check_validity_period` is False)
 
+    CPU heavy (RSA key checks): call through `asyncio.to_thread` on the event loop.
     Raises CertProvisionError with an actionable message and error_code on any issue.
     Returns (not_before_utc, not_after_utc).
     """
+    now = datetime.now(UTC)
     try:
         certs = x509.load_pem_x509_certificates(fullchain_pem.encode("ascii"))
-    except Exception as err:  # noqa: BLE001
+        leaf = certs[0]
+        pub = leaf.public_key()
+        try:
+            san = leaf.extensions.get_extension_for_class(
+                x509.SubjectAlternativeName
+            ).value
+        except x509.ExtensionNotFound as err:
+            raise CertProvisionError(
+                "Certificate is missing a Subject Alternative Name (DNS).",
+                error_code="cert_hostname_mismatch",
+            ) from err
+        dns_names = [n.lower() for n in san.get_values_for_type(x509.DNSName)]
+        chained = _chains_to_anchor(certs, now)
+    except (ValueError, UnsupportedAlgorithm, x509.DuplicateExtension) as err:
         raise CertProvisionError(
             f"Could not parse certificate PEM: {err}", error_code="invalid_cert_pem"
         ) from err
 
-    if not certs:
-        raise CertProvisionError(
-            "Certificate PEM is empty", error_code="invalid_cert_pem"
-        )
-
-    leaf = certs[0]
-    pub = leaf.public_key()
     if not isinstance(pub, rsa.RSAPublicKey) or pub.key_size != 2048:
         raise CertProvisionError(
             "Litter-Robot 4 broker certificate must use an RSA 2048 key.",
@@ -166,7 +252,7 @@ def validate_lr4_chain(
     if key_pem is not None:
         try:
             priv = load_private_key_pem(key_pem)
-        except Exception as err:  # noqa: BLE001
+        except (ValueError, TypeError, UnsupportedAlgorithm) as err:
             raise CertProvisionError(
                 f"Could not parse private key PEM: {err}", error_code="invalid_key_pem"
             ) from err
@@ -180,66 +266,35 @@ def validate_lr4_chain(
                 error_code="key_mismatch",
             )
 
-    try:
-        san = leaf.extensions.get_extension_for_class(
-            x509.SubjectAlternativeName
-        ).value
-        dns_names = [n.lower() for n in san.get_values_for_type(x509.DNSName)]
-    except x509.ExtensionNotFound as err:
-        raise CertProvisionError(
-            "Certificate is missing a Subject Alternative Name (DNS).",
-            error_code="cert_hostname_mismatch",
-        ) from err
-
-    host = hostname.strip().lower()
+    host = normalize_hostname(hostname)
     if not host or not _hostname_matches_san(host, dns_names):
         raise CertProvisionError(
             f"Certificate SANs ({', '.join(dns_names)}) do not match broker hostname '{host}'.",
             error_code="cert_hostname_mismatch",
         )
 
-    has_amazon_root = any(
-        c.fingerprint(hashes.SHA256()).hex()
-        in (AMAZON_ROOT_CA_1_SHA256, AMAZON_ROOT_CA_1_CROSS_SIGNED_SHA256)
-        for c in certs
-    )
-    if not has_amazon_root:
-        for c in certs:
-            if c.issuer == c.subject:
-                continue
-            issuer_cns = [
-                attr.value
-                for attr in c.issuer.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
-            ]
-            issuer_orgs = [
-                attr.value
-                for attr in c.issuer.get_attributes_for_oid(
-                    x509.oid.NameOID.ORGANIZATION_NAME
-                )
-            ]
-            if issuer_cns == ["Amazon Root CA 1"] and issuer_orgs == ["Amazon"]:
-                has_amazon_root = True
-                break
-
-    if not has_amazon_root:
+    if not chained:
         top_issuer = certs[-1].issuer.rfc4514_string()
         raise CertProvisionError(
             f"Certificate issuer ({top_issuer}) does not chain to Amazon Root CA 1. "
-            "Use Quick Setup, AWS ACM Public ACME, or a manual Amazon Root CA 1 certificate.",
+            "Include the intermediate certificates, or use Quick Setup or AWS ACM Public ACME.",
             error_code="cert_not_amazon_root",
         )
 
-    not_before = getattr(
-        leaf, "not_valid_before_utc", None
-    ) or leaf.not_valid_before.replace(tzinfo=timezone.utc)
-    not_after = getattr(
-        leaf, "not_valid_after_utc", None
-    ) or leaf.not_valid_after.replace(tzinfo=timezone.utc)
-    if not_after <= datetime.now(timezone.utc):
-        raise CertProvisionError(
-            f"Certificate expired on {not_after.isoformat()}.",
-            error_code="cert_expired",
-        )
+    not_before = leaf.not_valid_before_utc
+    not_after = leaf.not_valid_after_utc
+    if check_validity_period:
+        if not_after <= now:
+            raise CertProvisionError(
+                f"Certificate expired on {not_after.isoformat()}.",
+                error_code="cert_expired",
+            )
+        if not_before > now + NOT_BEFORE_SKEW:
+            raise CertProvisionError(
+                f"Certificate is not valid before {not_before.isoformat()}. "
+                "Check the Home Assistant clock.",
+                error_code="cert_not_yet_valid",
+            )
     return not_before, not_after
 
 
@@ -255,21 +310,20 @@ async def async_verify_dns(
     - If `expected_ip` is None, `ok` is True whenever at least one IPv4 address resolves.
     - If `expected_ip` is given, `ok` is True only when `expected_ip` is among the resolved IPs.
     """
-    host = hostname.strip().rstrip(".").lower()
+    host = normalize_hostname(hostname)
     if not host:
         return False, [], "Broker hostname is empty"
 
     loop = asyncio.get_running_loop()
     try:
-        infos = await asyncio.wait_for(
-            loop.getaddrinfo(
+        async with asyncio.timeout(timeout_s):
+            infos = await loop.getaddrinfo(
                 host, None, family=socket.AF_INET, type=socket.SOCK_STREAM
-            ),
-            timeout=timeout_s,
-        )
-    except asyncio.TimeoutError:
+            )
+    except TimeoutError:
         return False, [], f"DNS lookup for '{host}' timed out after {timeout_s:.0f}s"
-    except OSError as err:
+    except (OSError, UnicodeError) as err:
+        # UnicodeError: a label the IDNA codec refuses (empty or over 63 bytes).
         return False, [], f"DNS lookup for '{host}' failed: {err}"
 
     ips = sorted({str(item[4][0]) for item in infos if item[4]})
@@ -299,6 +353,74 @@ class IssuedCertResult:
     account_url: str = ""
 
 
+async def _read_limited(resp: aiohttp.ClientResponse, error_code: str) -> bytes:
+    """Read a response body, refusing one larger than any valid answer."""
+    body = bytearray()
+    async for chunk in resp.content.iter_chunked(8192):
+        body += chunk
+        if len(body) > MAX_RESPONSE_BYTES:
+            raise CertProvisionError(
+                "Certificate server sent an oversized response.",
+                error_code=error_code,
+            )
+    return bytes(body)
+
+
+def _json_object(raw: bytes) -> dict[str, Any] | None:
+    """Decode a JSON object, or None when the body is anything else."""
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _excerpt(text: object) -> str:
+    """Make server-supplied text safe to put in an error message or log line."""
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    return "".join(c if c.isprintable() else " " for c in str(text)[:300])
+
+
+async def _relay_post(
+    session: aiohttp.ClientSession,
+    url: str,
+    body: dict[str, Any],
+    timeout_s: float,
+) -> dict[str, Any]:
+    try:
+        async with session.post(
+            url, json=body, timeout=aiohttp.ClientTimeout(total=timeout_s)
+        ) as resp:
+            status = resp.status
+            raw = await _read_limited(resp, "relay_error")
+    except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+        raise CertProvisionError(
+            f"Could not reach certificate relay at {url}: {err!r}",
+            error_code="relay_unreachable",
+        ) from err
+
+    if status == 429:
+        raise CertProvisionError(
+            "Certificate relay rate limit reached. Try again later.",
+            error_code="relay_rate_limited",
+        )
+    data = _json_object(raw)
+    if status != 200:
+        detail = data.get("error") if data else None
+        raise CertProvisionError(
+            f"Certificate relay returned HTTP {status}: {_excerpt(detail or raw)}",
+            error_code="relay_error",
+        )
+    if data is None:
+        raise CertProvisionError(
+            f"Certificate relay at {url} returned an unexpected response "
+            "(check the relay URL).",
+            error_code="relay_error",
+        )
+    return data
+
+
 async def request_relay_certificate(
     session: aiohttp.ClientSession,
     relay_url: str,
@@ -317,45 +439,29 @@ async def request_relay_certificate(
         format=serialization.PublicFormat.Raw,
     )
     pub_b64 = b64u(raw_pub)
-    timeout = aiohttp.ClientTimeout(total=timeout_s)
 
     # Step 1: Ask relay for base_domain / assigned deterministic hostname
-    try:
-        async with session.post(
-            f"{base}/v1/hostname",
-            json={"public_key_b64": pub_b64},
-            timeout=aiohttp.ClientTimeout(total=20.0),
-        ) as resp:
-            raw = await resp.text()
-            if resp.status != 200:
-                raise CertProvisionError(
-                    f"Certificate relay returned HTTP {resp.status}: {raw[:300]}",
-                    error_code="relay_error",
-                )
-            info = json.loads(raw)
-    except CertProvisionError:
-        raise
-    except Exception as err:  # noqa: BLE001
+    info = await _relay_post(
+        session, f"{base}/v1/hostname", {"public_key_b64": pub_b64}, 20.0
+    )
+    hostname = normalize_hostname(str(info.get("hostname") or ""))
+    if not _HOSTNAME_RE.fullmatch(hostname):
         raise CertProvisionError(
-            f"Could not reach certificate relay at {base}: {err}",
-            error_code="relay_unreachable",
-        ) from err
-
-    if not isinstance(info, dict) or not str(info.get("hostname", "")).strip():
-        raise CertProvisionError(
-            f"Certificate relay at {base} returned an unexpected hostname response "
-            "(check the relay URL).",
+            f"Certificate relay at {base} returned an unusable hostname (check the relay URL).",
             error_code="relay_error",
         )
-    hostname = str(info["hostname"]).strip().lower()
-    base_domain = str(info.get("base_domain", "")).strip().lower()
-    if base_domain:
-        expected = derive_relay_hostname(raw_pub, base_domain)
-        if hostname != expected:
-            raise CertProvisionError(
-                f"Relay returned unexpected hostname '{hostname}' (expected '{expected}')",
-                error_code="relay_error",
-            )
+    base_domain = str(info.get("base_domain") or "").strip().lower()
+    if base_domain and hostname != derive_relay_hostname(raw_pub, base_domain):
+        raise CertProvisionError(
+            f"Relay returned a hostname ('{hostname}') that does not belong to this installation.",
+            error_code="relay_error",
+        )
+    sig_prefix = str(info.get("signature_prefix") or "openix-issue").strip()
+    if not _SIGNATURE_PREFIX_RE.fullmatch(sig_prefix):
+        raise CertProvisionError(
+            "Certificate relay returned an unusable signature prefix.",
+            error_code="relay_error",
+        )
 
     # Step 2: Generate CSR locally and sign issuance request with Ed25519 identity key
     csr = build_rsa_csr(server_key, hostname)
@@ -363,56 +469,28 @@ async def request_relay_certificate(
     csr_der = csr.public_bytes(serialization.Encoding.DER)
     ts = int(time.time())
     csr_hash = hashlib.sha256(csr_der).hexdigest()
-    sig_prefix = str(info.get("signature_prefix") or "openix-issue").strip()
     msg = f"{sig_prefix}:{ts}:{csr_hash}".encode("ascii")
-    sig_b64 = b64u(identity_key.sign(msg))
 
-    try:
-        async with session.post(
-            f"{base}/v1/issue",
-            json={
-                "public_key_b64": pub_b64,
-                "timestamp": ts,
-                "csr_pem": csr_pem,
-                "signature_b64": sig_b64,
-            },
-            timeout=timeout,
-        ) as resp:
-            raw = await resp.text()
-            if resp.status == 429:
-                raise CertProvisionError(
-                    "Certificate relay rate limit reached. Try again later.",
-                    error_code="relay_rate_limited",
-                )
-            if resp.status != 200:
-                detail = raw[:300]
-                try:
-                    detail = json.loads(raw).get("error", detail)
-                except Exception:  # noqa: BLE001
-                    pass
-                raise CertProvisionError(
-                    f"Certificate relay could not issue certificate ({resp.status}): {detail}",
-                    error_code="relay_error",
-                )
-            data = json.loads(raw)
-    except CertProvisionError:
-        raise
-    except Exception as err:  # noqa: BLE001
-        raise CertProvisionError(
-            f"Certificate relay issuance failed: {err}",
-            error_code="relay_unreachable",
-        ) from err
-
-    if not isinstance(data, dict) or not str(data.get("fullchain_pem", "")).strip():
+    data = await _relay_post(
+        session,
+        f"{base}/v1/issue",
+        {
+            "public_key_b64": pub_b64,
+            "timestamp": ts,
+            "csr_pem": csr_pem,
+            "signature_b64": b64u(identity_key.sign(msg)),
+        },
+        timeout_s,
+    )
+    chain = data.get("fullchain_pem")
+    if not isinstance(chain, str) or not chain.strip():
         raise CertProvisionError(
             "Certificate relay response did not include a certificate chain.",
             error_code="relay_error",
         )
-    fullchain_pem = str(data["fullchain_pem"]).strip() + "\n"
-    not_before, not_after = validate_lr4_chain(
-        fullchain_pem,
-        dump_private_key_pem(server_key),
-        hostname,
+    fullchain_pem = chain.strip() + "\n"
+    not_before, not_after = await asyncio.to_thread(
+        validate_lr4_chain, fullchain_pem, dump_private_key_pem(server_key), hostname
     )
     return IssuedCertResult(
         hostname=hostname,
@@ -422,57 +500,31 @@ async def request_relay_certificate(
     )
 
 
-def _key_jwk(
-    key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey,
-) -> tuple[dict[str, str], str]:
-    if isinstance(key, ec.EllipticCurvePrivateKey):
-        nums = key.public_key().public_numbers()
-        if isinstance(key.curve, ec.SECP256R1):
-            size, crv, alg = 32, "P-256", "ES256"
-        elif isinstance(key.curve, ec.SECP384R1):
-            size, crv, alg = 48, "P-384", "ES384"
-        else:
-            raise CertProvisionError(f"Unsupported ACME EC curve: {key.curve.name}")
-        return (
-            {
-                "crv": crv,
-                "kty": "EC",
-                "x": b64u(nums.x.to_bytes(size, "big")),
-                "y": b64u(nums.y.to_bytes(size, "big")),
-            },
-            alg,
-        )
-    rsa_nums = key.public_key().public_numbers()
-    e_bytes = rsa_nums.e.to_bytes((rsa_nums.e.bit_length() + 7) // 8, "big")
-    n_bytes = rsa_nums.n.to_bytes((rsa_nums.n.bit_length() + 7) // 8, "big")
-    return ({"e": b64u(e_bytes), "kty": "RSA", "n": b64u(n_bytes)}, "RS256")
+def _account_jwk(key: ec.EllipticCurvePrivateKey) -> dict[str, str]:
+    nums = key.public_key().public_numbers()
+    return {
+        "crv": "P-256",
+        "kty": "EC",
+        "x": b64u(nums.x.to_bytes(32, "big")),
+        "y": b64u(nums.y.to_bytes(32, "big")),
+    }
+
+
+def _b64u_json(value: Mapping[str, Any]) -> str:
+    return b64u(json.dumps(value, separators=(",", ":")).encode("utf-8"))
 
 
 def _sign_jws(
-    key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey,
+    key: ec.EllipticCurvePrivateKey,
     protected: dict[str, Any],
-    payload: dict[str, Any] | str,
+    payload: dict[str, Any] | None,
 ) -> dict[str, str]:
-    prot_b64 = b64u(json.dumps(protected, separators=(",", ":")).encode("utf-8"))
-    pay_b64 = (
-        ""
-        if payload == ""
-        else b64u(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
-    )
+    """Sign an ES256 JWS; a `None` payload is the empty POST-as-GET payload."""
+    prot_b64 = _b64u_json(protected)
+    pay_b64 = "" if payload is None else _b64u_json(payload)
     signing_input = f"{prot_b64}.{pay_b64}".encode("ascii")
-
-    if isinstance(key, ec.EllipticCurvePrivateKey):
-        hash_alg: hashes.HashAlgorithm
-        if isinstance(key.curve, ec.SECP256R1):
-            hash_alg, size = hashes.SHA256(), 32
-        else:
-            hash_alg, size = hashes.SHA384(), 48
-        der_sig = key.sign(signing_input, ec.ECDSA(hash_alg))
-        r, s = decode_dss_signature(der_sig)
-        raw_sig = r.to_bytes(size, "big") + s.to_bytes(size, "big")
-    else:
-        raw_sig = key.sign(signing_input, rsa_padding.PKCS1v15(), hashes.SHA256())
-
+    r, s = decode_dss_signature(key.sign(signing_input, ec.ECDSA(hashes.SHA256())))
+    raw_sig = r.to_bytes(32, "big") + s.to_bytes(32, "big")
     return {"protected": prot_b64, "payload": pay_b64, "signature": b64u(raw_sig)}
 
 
@@ -482,14 +534,40 @@ def _build_eab(
     eab_kid: str,
     eab_hmac_b64u: str,
 ) -> dict[str, str]:
-    protected = {"alg": "HS256", "kid": eab_kid, "url": new_account_url}
-    prot_b64 = b64u(json.dumps(protected, separators=(",", ":")).encode("utf-8"))
-    pay_b64 = b64u(json.dumps(account_jwk, separators=(",", ":")).encode("utf-8"))
-    hmac_key = b64u_decode(eab_hmac_b64u.strip())
+    value = eab_hmac_b64u.strip()
+    if not _EAB_HMAC_RE.fullmatch(value):
+        raise ValueError("not base64url")
+    prot_b64 = _b64u_json({"alg": "HS256", "kid": eab_kid, "url": new_account_url})
+    pay_b64 = _b64u_json(account_jwk)
     mac = hmac.new(
-        hmac_key, f"{prot_b64}.{pay_b64}".encode("ascii"), hashlib.sha256
+        b64u_decode(value), f"{prot_b64}.{pay_b64}".encode("ascii"), hashlib.sha256
     ).digest()
     return {"protected": prot_b64, "payload": pay_b64, "signature": b64u(mac)}
+
+
+def _acme_problem(
+    action: str, status: int, raw: bytes, error_code: str
+) -> CertProvisionError:
+    """Turn an RFC 8555 problem document into an actionable error."""
+    problem = _json_object(raw) or {}
+    kind = str(problem.get("type", "")).rsplit(":", 1)[-1]
+    if status == 429 or kind == "rateLimited":
+        error_code = "acme_rate_limited"
+    elif kind == "accountDoesNotExist":
+        error_code = "acme_account_invalid"
+    return CertProvisionError(
+        f"AWS ACME {action} failed ({status}): {_excerpt(problem.get('detail') or raw)}",
+        error_code=error_code,
+    )
+
+
+def _retry_after(headers: Mapping[str, str]) -> float:
+    """Return the poll delay the server asked for, within 1-10 seconds."""
+    try:
+        seconds = float(headers.get("Retry-After", "2"))
+    except ValueError:  # an HTTP date
+        return 2.0
+    return min(max(seconds, 1.0), 10.0)
 
 
 class AwsAcmeClient:
@@ -499,7 +577,7 @@ class AwsAcmeClient:
         self,
         session: aiohttp.ClientSession,
         directory_url: str,
-        account_key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey,
+        account_key: ec.EllipticCurvePrivateKey,
         account_url: str | None = None,
         timeout_s: float = 30.0,
     ) -> None:
@@ -517,32 +595,28 @@ class AwsAcmeClient:
                 async with self._session.get(
                     self._directory_url, timeout=self._timeout
                 ) as resp:
-                    if resp.status != 200:
-                        text = await resp.text()
-                        raise CertProvisionError(
-                            f"ACME directory failed ({resp.status}): {text[:300]}",
-                            error_code="acme_error",
-                        )
-                    directory = await resp.json()
-                    missing = [
-                        key
-                        for key in ("newNonce", "newAccount", "newOrder")
-                        if not isinstance(directory, dict) or key not in directory
-                    ]
-                    if missing:
-                        raise CertProvisionError(
-                            f"{self._directory_url} is not an ACME directory "
-                            f"(missing {', '.join(missing)}). Check the directory URL.",
-                            error_code="acme_error",
-                        )
-                    self._directory = directory
-            except CertProvisionError:
-                raise
-            except Exception as err:  # noqa: BLE001
+                    status = resp.status
+                    raw = await _read_limited(resp, "acme_error")
+            except (aiohttp.ClientError, TimeoutError, ValueError) as err:
                 raise CertProvisionError(
-                    f"Could not reach ACME directory {self._directory_url}: {err}",
+                    f"Could not reach ACME directory {self._directory_url}: {err!r}",
                     error_code="acme_unreachable",
                 ) from err
+            if status != 200:
+                raise _acme_problem("directory", status, raw, "acme_error")
+            directory = _json_object(raw) or {}
+            missing = [
+                key
+                for key in ("newNonce", "newAccount", "newOrder")
+                if not isinstance(directory.get(key), str)
+            ]
+            if missing:
+                raise CertProvisionError(
+                    f"{self._directory_url} is not an ACME directory "
+                    f"(missing {', '.join(missing)}). Check the directory URL.",
+                    error_code="acme_error",
+                )
+            self._directory = directory
         return self._directory
 
     async def _get_nonce(self) -> str:
@@ -555,34 +629,31 @@ class AwsAcmeClient:
             async with self._session.head(
                 directory["newNonce"], timeout=self._timeout
             ) as resp:
-                fresh = resp.headers.get("Replay-Nonce")
-                if not fresh:
-                    raise CertProvisionError(
-                        "ACME server did not return Replay-Nonce",
-                        error_code="acme_error",
-                    )
-                return fresh
-        except CertProvisionError:
-            raise
-        except Exception as err:  # noqa: BLE001
+                status = resp.status
+                fresh: str | None = resp.headers.get("Replay-Nonce")
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise CertProvisionError(
-                f"Failed to get ACME Replay-Nonce: {err}",
+                f"Failed to get ACME Replay-Nonce: {err!r}",
                 error_code="acme_unreachable",
             ) from err
+        if not fresh:
+            raise _acme_problem("newNonce", status, b"no Replay-Nonce", "acme_error")
+        return fresh
 
     async def _post(
         self,
         url: str,
-        payload: dict[str, Any] | str,
+        payload: dict[str, Any] | None,
         *,
         use_jwk: bool = False,
-    ) -> tuple[int, dict[str, str], bytes]:
-        jwk, alg = _key_jwk(self._account_key)
-        for attempt in range(3):
+    ) -> tuple[int, Mapping[str, str], bytes]:
+        attempt = 0
+        while True:
+            attempt += 1
             nonce = await self._get_nonce()
-            protected: dict[str, Any] = {"alg": alg, "nonce": nonce, "url": url}
+            protected: dict[str, Any] = {"alg": "ES256", "nonce": nonce, "url": url}
             if use_jwk:
-                protected["jwk"] = jwk
+                protected["jwk"] = _account_jwk(self._account_key)
             else:
                 if not self.account_url:
                     raise CertProvisionError(
@@ -600,19 +671,17 @@ class AwsAcmeClient:
                     headers={"Content-Type": "application/jose+json"},
                     timeout=self._timeout,
                 ) as resp:
-                    if "Replay-Nonce" in resp.headers:
-                        self._nonce = resp.headers["Replay-Nonce"]
-                    raw = await resp.read()
-                    if resp.status == 400 and b"badNonce" in raw and attempt < 2:
-                        continue
-                    return resp.status, dict(resp.headers), raw
-            except Exception as err:  # noqa: BLE001
+                    status = resp.status
+                    headers = resp.headers
+                    raw = await _read_limited(resp, "acme_error")
+            except (aiohttp.ClientError, TimeoutError, ValueError) as err:
                 raise CertProvisionError(
-                    f"ACME HTTP request failed: {err}", error_code="acme_unreachable"
+                    f"ACME HTTP request failed: {err!r}", error_code="acme_unreachable"
                 ) from err
-        raise CertProvisionError(
-            "ACME request failed after badNonce retries", error_code="acme_error"
-        )
+            self._nonce = headers.get("Replay-Nonce")
+            if status == 400 and attempt < 3 and b":badNonce" in raw:
+                continue
+            return status, headers, raw
 
     async def ensure_account(
         self,
@@ -625,12 +694,11 @@ class AwsAcmeClient:
             return self.account_url
         directory = await self._get_directory()
         new_account_url = directory["newAccount"]
-        jwk, _ = _key_jwk(self._account_key)
         payload: dict[str, Any] = {"termsOfServiceAgreed": True}
         if eab_kid and eab_hmac:
             try:
                 payload["externalAccountBinding"] = _build_eab(
-                    jwk, new_account_url, eab_kid, eab_hmac
+                    _account_jwk(self._account_key), new_account_url, eab_kid, eab_hmac
                 )
             except ValueError as err:
                 raise CertProvisionError(
@@ -639,11 +707,10 @@ class AwsAcmeClient:
                 ) from err
         status, headers, raw = await self._post(new_account_url, payload, use_jwk=True)
         if status not in (200, 201):
-            raise CertProvisionError(
-                f"AWS ACME account registration failed ({status}): {raw.decode('utf-8', 'replace')[:350]}",
-                error_code="acme_auth_failed",
+            raise _acme_problem(
+                "account registration", status, raw, "acme_auth_failed"
             )
-        location = headers.get("Location") or headers.get("location")
+        location = headers.get("Location")
         if not location:
             raise CertProvisionError(
                 "ACME newAccount missing Location header", error_code="acme_error"
@@ -661,7 +728,12 @@ class AwsAcmeClient:
         poll_timeout_s: float = 90.0,
     ) -> IssuedCertResult:
         """Order, finalize, download, and verify an LR4-compatible certificate."""
-        host = hostname.strip().lower()
+        host = normalize_hostname(hostname)
+        if not _HOSTNAME_RE.fullmatch(host):
+            raise CertProvisionError(
+                f"'{_excerpt(host)}' is not a fully qualified hostname.",
+                error_code="cert_hostname_mismatch",
+            )
         await self.ensure_account(eab_kid=eab_kid, eab_hmac=eab_hmac)
         directory = await self._get_directory()
 
@@ -670,18 +742,11 @@ class AwsAcmeClient:
             {"identifiers": [{"type": "dns", "value": host}]},
         )
         if status not in (200, 201):
-            raise CertProvisionError(
-                f"AWS ACME newOrder for {host} failed ({status}): {raw.decode('utf-8', 'replace')[:350]}",
-                error_code="acme_order_failed",
+            raise _acme_problem(
+                f"newOrder for {host}", status, raw, "acme_order_failed"
             )
-        order_url = headers.get("Location") or headers.get("location")
-        try:
-            order = json.loads(raw.decode("utf-8"))
-        except Exception as err:  # noqa: BLE001
-            raise CertProvisionError(
-                f"AWS ACME returned invalid order JSON: {err}",
-                error_code="acme_order_failed",
-            ) from err
+        order_url = headers.get("Location")
+        order = self._order(raw)
 
         if order.get("status") == "pending":
             raise CertProvisionError(
@@ -689,85 +754,62 @@ class AwsAcmeClient:
                 "Verify the CNAME record in your AWS ACM Public ACME endpoint is active.",
                 error_code="acme_domain_pending",
             )
-        if order.get("status") not in ("ready", "valid"):
-            raise CertProvisionError(
-                f"Unexpected ACME order status: {order.get('status')}",
-                error_code="acme_order_failed",
-            )
-
         if order.get("status") == "ready":
             finalize_url = order.get("finalize")
-            if not finalize_url:
+            if not isinstance(finalize_url, str):
                 raise CertProvisionError(
                     "AWS ACME order has no finalize URL.",
                     error_code="acme_order_failed",
                 )
             csr = build_rsa_csr(server_key, host)
             csr_der = csr.public_bytes(serialization.Encoding.DER)
-            f_status, _, f_raw = await self._post(finalize_url, {"csr": b64u(csr_der)})
-            if f_status not in (200, 201):
-                raise CertProvisionError(
-                    f"AWS ACME finalize failed ({f_status}): {f_raw.decode('utf-8', 'replace')[:350]}",
-                    error_code="acme_order_failed",
-                )
-            try:
-                order = json.loads(f_raw.decode("utf-8"))
-            except Exception as err:  # noqa: BLE001
-                raise CertProvisionError(
-                    f"AWS ACME finalize returned invalid JSON: {err}",
-                    error_code="acme_order_failed",
-                ) from err
+            status, headers, raw = await self._post(
+                finalize_url, {"csr": b64u(csr_der)}
+            )
+            if status not in (200, 201):
+                raise _acme_problem("finalize", status, raw, "acme_order_failed")
+            order = self._order(raw)
 
-        deadline = asyncio.get_running_loop().time() + poll_timeout_s
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + poll_timeout_s
         while order.get("status") in ("pending", "processing", "ready"):
-            if asyncio.get_running_loop().time() > deadline:
+            if loop.time() >= deadline:
                 raise CertProvisionError(
                     f"Timed out waiting for AWS ACME to sign certificate for {host}.",
                     error_code="acme_timeout",
                 )
-            await asyncio.sleep(2.0)
             if not order_url:
                 raise CertProvisionError(
                     "ACME order missing Location URL", error_code="acme_error"
                 )
-            p_status, _, p_raw = await self._post(order_url, "")
-            if p_status != 200:
-                raise CertProvisionError(
-                    f"AWS ACME poll failed ({p_status}): {p_raw.decode('utf-8', 'replace')[:300]}",
-                    error_code="acme_order_failed",
-                )
-            try:
-                order = json.loads(p_raw.decode("utf-8"))
-            except Exception as err:  # noqa: BLE001
-                raise CertProvisionError(
-                    f"AWS ACME poll returned invalid JSON: {err}",
-                    error_code="acme_order_failed",
-                ) from err
+            await asyncio.sleep(_retry_after(headers))
+            status, headers, raw = await self._post(order_url, None)
+            if status != 200:
+                raise _acme_problem("order poll", status, raw, "acme_order_failed")
+            order = self._order(raw)
 
-        if order.get("status") != "valid" or not order.get("certificate"):
+        certificate_url = order.get("certificate")
+        if order.get("status") != "valid" or not isinstance(certificate_url, str):
             raise CertProvisionError(
-                f"AWS ACME order did not succeed (status={order.get('status')}).",
+                f"AWS ACME order did not succeed (status={_excerpt(order.get('status'))}): "
+                f"{_excerpt(order.get('error', ''))}",
                 error_code="acme_order_failed",
             )
 
-        c_status, _, c_raw = await self._post(order["certificate"], "")
-        if c_status != 200:
-            raise CertProvisionError(
-                f"Failed to download signed certificate ({c_status}).",
-                error_code="acme_order_failed",
+        status, headers, raw = await self._post(certificate_url, None)
+        if status != 200:
+            raise _acme_problem(
+                "certificate download", status, raw, "acme_order_failed"
             )
-
         try:
-            fullchain_pem = c_raw.decode("ascii").strip() + "\n"
+            fullchain_pem = raw.decode("ascii").strip() + "\n"
         except UnicodeDecodeError as err:
             raise CertProvisionError(
                 "Downloaded certificate is not valid PEM text.",
                 error_code="invalid_cert_pem",
             ) from err
-        not_before, not_after = validate_lr4_chain(
-            fullchain_pem,
-            dump_private_key_pem(server_key),
-            host,
+        not_before, not_after = await asyncio.to_thread(
+            validate_lr4_chain, fullchain_pem, dump_private_key_pem(server_key), host
         )
         return IssuedCertResult(
             hostname=host,
@@ -776,3 +818,13 @@ class AwsAcmeClient:
             not_after=not_after,
             account_url=self.account_url or "",
         )
+
+    @staticmethod
+    def _order(raw: bytes) -> dict[str, Any]:
+        order = _json_object(raw)
+        if order is None:
+            raise CertProvisionError(
+                "AWS ACME returned an invalid order object.",
+                error_code="acme_order_failed",
+            )
+        return order

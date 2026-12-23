@@ -1,87 +1,76 @@
-"""Switch entities for Poobots (Option A local MQTT)."""
+"""Switch entities for Poobots (stock-firmware path)."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
     MACRO_REQUEST_STATE,
     REG_CONTROL_LOCK,
     REG_HOPPER_ENABLE,
-    REG_SLEEP_MODE,
+    REG_SLEEP_SCHEDULE,
     REG_USB_PORT_POWER,
+    SLEEP_ALL_DAYS,
 )
-from .entity import (
-    PoobotsEntity,
-    async_setup_device_platform,
-    coerce_bool,
-    encode_write_command,
-    get_device_value,
-)
+from .entity import PoobotsEntity, async_setup_device_platform
+from .hub import PoobotsConfigEntry, PoobotsHub
+from .protocol import RobotState, build_register_read, build_register_write
 
-if TYPE_CHECKING:
-    from .hub import PoobotsHub
+PARALLEL_UPDATES = 1
 
 
 @dataclass(frozen=True, kw_only=True)
 class PoobotsSwitchDescription(SwitchEntityDescription):
-    """Describes a Poobots writable toggle switch."""
+    """Describes a writable toggle."""
 
     register: int
-    value_keys: tuple[str, ...]
+    value_fn: Callable[[RobotState], bool | None]
     on_value: int = 1
-    off_value: int = 0
 
 
 SWITCHES: tuple[PoobotsSwitchDescription, ...] = (
     PoobotsSwitchDescription(
         key="control_lock",
-        name="Control Lock",
-        icon="mdi:lock",
         entity_category=EntityCategory.CONFIG,
         register=REG_CONTROL_LOCK,
-        value_keys=("control_lock", "keypad_lockout", "isKeypadLockout"),
+        value_fn=lambda s: s.control_lock,
     ),
     PoobotsSwitchDescription(
         key="sleep_mode",
-        name="Sleep Mode",
-        icon="mdi:weather-night",
         entity_category=EntityCategory.CONFIG,
-        register=REG_SLEEP_MODE,
-        value_keys=("sleep_mode_enabled", "sleep_mode", "isSleepModeEnabled"),
+        register=REG_SLEEP_SCHEDULE,
+        value_fn=lambda s: s.sleep_schedule,
+        on_value=SLEEP_ALL_DAYS,
     ),
     PoobotsSwitchDescription(
         key="litter_hopper",
-        name="LitterHopper",
-        icon="mdi:tray-plus",
         entity_category=EntityCategory.CONFIG,
         register=REG_HOPPER_ENABLE,
-        value_keys=("hopper_enabled", "isHopperEnabled", "hopper_enable"),
+        value_fn=lambda s: s.hopper_enabled,
     ),
     PoobotsSwitchDescription(
         key="usb_port_power",
-        name="USB Port Power",
-        icon="mdi:usb-port",
         entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
         register=REG_USB_PORT_POWER,
-        value_keys=("usb_port_power", "usb_power", "isUSBPowerOn"),
+        value_fn=lambda s: s.usb_port_power,
     ),
 )
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: PoobotsConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Poobots switch entities from a config entry."""
+    """Set up Poobots switches."""
     async_setup_device_platform(
         entry,
         async_add_entities,
@@ -90,36 +79,36 @@ async def async_setup_entry(
 
 
 class PoobotsSwitch(PoobotsEntity, SwitchEntity):
-    """Representation of a Poobots writable toggle."""
+    """A Poobots writable toggle."""
 
     entity_description: PoobotsSwitchDescription
 
     def __init__(
-        self,
-        hub: PoobotsHub,
-        serial: str,
-        description: PoobotsSwitchDescription,
+        self, hub: PoobotsHub, serial: str, description: PoobotsSwitchDescription
     ) -> None:
         super().__init__(hub, serial, description.key)
         self.entity_description = description
 
     @property
     def is_on(self) -> bool | None:
-        val = get_device_value(
-            self.device,
-            *self.entity_description.value_keys,
-            register=self.entity_description.register,
+        state = self._state
+        return None if state is None else self.entity_description.value_fn(state)
+
+    def _current_value(self) -> object:
+        return self.is_on
+
+    async def _async_write(self, value: int) -> None:
+        register = self.entity_description.register
+        await self._async_send(
+            (
+                build_register_write(register, value),
+                MACRO_REQUEST_STATE,
+                build_register_read(register),
+            )
         )
-        return coerce_bool(val)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        cmd = encode_write_command(
-            self.entity_description.register, self.entity_description.on_value
-        )
-        await self._async_send_commands([cmd, MACRO_REQUEST_STATE])
+        await self._async_write(self.entity_description.on_value)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        cmd = encode_write_command(
-            self.entity_description.register, self.entity_description.off_value
-        )
-        await self._async_send_commands([cmd, MACRO_REQUEST_STATE])
+        await self._async_write(0)

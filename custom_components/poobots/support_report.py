@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 import logging
 import re
 import time
@@ -42,11 +43,20 @@ class ReportLog(logging.Handler):
             text = record.getMessage()
             if record.exc_info:
                 text += "\n" + logging.Formatter().formatException(record.exc_info)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - a logging handler must never raise
             self.handleError(record)
             return
         module = record.name.removeprefix(f"{_PACKAGE}.")
+        # `Handler.handle` holds the handler lock here; `snapshot` takes the same one.
         self.entries.append((record.created, record.levelname, module, text))
+
+    def snapshot(self) -> list[LogEntry]:
+        """Copy the entries; other threads may be logging."""
+        self.acquire()
+        try:
+            return list(self.entries)
+        finally:
+            self.release()
 
 
 REPORT_LOG = ReportLog()
@@ -98,7 +108,7 @@ _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 # 8-hex register frames like 0x02A00000 are shorter than 12 hex digits and also pass through.
 _TOKEN = re.compile(
     r"(?P<uuid>\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)"
-    r"|(?P<serial>\bLR4[A-Z0-9]{4,}\b)"
+    r"|(?P<serial>(?<![A-Za-z0-9])LR4[A-Z0-9]{4,}(?![A-Za-z0-9]))"
     r"|(?P<mac>\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b)"
     r"|(?P<ip>\b(?:\d{1,3}\.){3}\d{1,3}\b)"
     r"|(?P<hex>\b(?:0x)?[0-9a-f]{12,}\b)"
@@ -359,6 +369,81 @@ def _iter_devices(devices: Mapping[str, Any] | Iterable[Any] | None) -> list[tup
     return result
 
 
+# ESPHome diagnostics that may be copied into a public report. Matching is on whole
+# words of the entity id and name; anything that identifies a network or person is
+# refused even when an allowed word also matches.
+_DEVICE_FACT_WORDS = (
+    ("reset", "reason"),
+    ("uptime",),
+    ("heap",),
+    ("disconnect",),
+    ("disconnects",),
+    ("fault",),
+    ("status",),
+    ("mainboard",),
+    ("overdue",),
+    ("cycle",),
+    ("hopper",),
+    ("last", "restart"),
+    ("loop", "time"),
+)
+_DEVICE_PRIVATE_WORDS = frozenset({"ip", "mac", "ssid", "bssid", "name", "dns", "address"})
+
+
+@dataclass(frozen=True, slots=True)
+class EsphomeDeviceFacts:
+    """Diagnostics of one ESPHome device, limited to what a public report may hold."""
+
+    model: str | None
+    sw_version: str | None
+    states: tuple[tuple[str, str], ...]
+    private_names: tuple[str, ...]
+
+
+def _is_reportable_entity(text: str) -> bool:
+    words = set(re.split(r"[^a-z0-9]+", text.lower()))
+    if words & _DEVICE_PRIVATE_WORDS:
+        return False
+    return any(words.issuperset(group) for group in _DEVICE_FACT_WORDS)
+
+
+@callback
+def async_esphome_device_facts(
+    hass: HomeAssistant, device_id: str
+) -> EsphomeDeviceFacts | None:
+    """Collect report facts for an ESPHome device; None for other integrations.
+
+    Raises LookupError when the device does not exist.
+    """
+    device = dr.async_get(hass).async_get(device_id)
+    if device is None:
+        raise LookupError(device_id)
+    entries = (hass.config_entries.async_get_entry(i) for i in device.config_entries)
+    if not any(entry is not None and entry.domain == "esphome" for entry in entries):
+        return None
+
+    names = tuple(name for name in (device.name, device.name_by_user) if name)
+    states: list[tuple[str, str]] = []
+    for item in er.async_entries_for_device(er.async_get(hass), device_id):
+        if item.platform != "esphome":
+            continue
+        label = item.original_name or item.entity_id.partition(".")[2]
+        if not _is_reportable_entity(f"{item.entity_id.partition('.')[2]} {label}"):
+            continue
+        if (state := hass.states.get(item.entity_id)) is None:
+            continue
+        unit = state.attributes.get("unit_of_measurement")
+        states.append((label, f"{state.state} {unit}" if unit else state.state))
+    # Child devices (sub-devices of a parent) carry no model or firmware of their own.
+    full = device if isinstance(device, dr.DeviceEntry) else None
+    return EsphomeDeviceFacts(
+        model=full.model if full else None,
+        sw_version=full.sw_version if full else None,
+        states=tuple(sorted(states)),
+        private_names=names,
+    )
+
+
 def build_support_report(
     ha_version: str,
     integration_version: str | None,
@@ -370,6 +455,7 @@ def build_support_report(
     *,
     entries: Iterable[LogEntry] | None = None,
     now: float | None = None,
+    device: EsphomeDeviceFacts | None = None,
 ) -> dict[str, Any]:
     """Build a redacted GitHub issue support report payload.
 
@@ -411,6 +497,9 @@ def build_support_report(
             if host_val:
                 private_names[str(host_val)] = "[host]"
 
+    if device is not None:
+        for name in device.private_names:
+            private_names[name] = "[device name]"
     redact = Redactor(names=private_names, serials=serials, macs=macs)
 
     head: list[str] = [
@@ -420,7 +509,9 @@ def build_support_report(
         f"- Generated {time.strftime('%Y-%m-%d %H:%M', time.gmtime(now))} UTC",
     ]
 
-    if isinstance(cert_status, Mapping) and cert_status:
+    if isinstance(cert_status, Mapping) and cert_status.get("mode") == "not_used":
+        head.append("- TLS certificate: not used (ESPHome-only mode)")
+    elif isinstance(cert_status, Mapping) and cert_status:
         cert_parts: list[str] = []
         if cert_status.get("mode"):
             cert_parts.append(f"mode {cert_status['mode']}")
@@ -464,15 +555,17 @@ def build_support_report(
         head.append(f"  - {label}: {', '.join(facts) if facts else 'no telemetry yet'}")
 
     body: list[str] = []
+    if device is not None:
+        body.extend(["", "#### ESPHome device", ""])
+        body.append(f"- Model: {device.model or 'unknown'}")
+        body.append(f"- Firmware: {device.sw_version or 'unknown'}")
+        body.extend(f"- {label}: {value}" for label, value in device.states)
     if checkpoints:
         body.extend(["", "#### Onboarding checkpoints", ""])
         if isinstance(checkpoints, Mapping):
             for key, val in checkpoints.items():
-                if isinstance(val, bool):
-                    state_str = "done" if val else "pending"
-                else:
-                    state_str = str(val)
-                body.append(f"- {key}: {state_str}")
+                done = ("done" if val else "pending") if isinstance(val, bool) else val
+                body.append(f"- {key}: {done}")
         else:
             for item in checkpoints:
                 body.append(f"- {item}: done")
@@ -487,7 +580,7 @@ def build_support_report(
         "emails, and custom names. BLE GATT UUIDs are kept for Bluetooth diagnostics.",
     ]
 
-    raw_entries = list(REPORT_LOG.entries if entries is None else entries)
+    raw_entries = list(REPORT_LOG.snapshot() if entries is None else entries)
     shown = [
         f"{time.strftime('%m-%d %H:%M:%S', time.gmtime(created))} {level} {module}: {redact(text)[:ENTRY_MAX]}"
         for created, level, module, text in raw_entries

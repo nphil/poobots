@@ -1,37 +1,42 @@
 """Pure-Python MQTT 3.1.1 wire codec and Litter-Robot 4 payload/register protocol.
 
 Zero external dependencies. Provides:
-- Complete MQTT 3.1.1 packet reader/parsers/builders (CONNECT, CONNACK, PUBLISH QoS 0/1,
-  PUBACK, PUBREC, PUBREL, PUBCOMP, SUBSCRIBE, SUBACK, UNSUBSCRIBE, UNSUBACK,
-  PINGREQ, PINGRESP, DISCONNECT).
-- Strict command safety guard (`UnsafeOpcodeError`) refusing blocked write/macro opcodes
-  (`0xA3`, `0xA4`, `0xAC`, `0xAD`) and malformed hex command frames.
-- `RobotState` dataclass and decoders (`apply_lr4_state_payload`, `apply_lr4_activity_payload`)
-  for both named JSON fields (`ESP 1.4.4` `/state` & `/activity`) and `0xRRVVVV` register echoes.
+- MQTT 3.1.1 packet reader, parsers and builders.
+- The outbound command guard: a write leaves only if its register is on an allowlist
+  with an allowed value, and the blocked opcodes (0xA3, 0xA4, 0xAC, 0xAD) never do.
+- `RobotState` and the decoders for the stock ESP 1.4.4 `/state` and `/activity`
+  payloads (named fields and `0xRRVVVV` register echoes).
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 import json
+import math
 import re
 import struct
-import time
-from typing import Any
+from typing import TypedDict
 
+from . import const
 from .const import (
+    CLEAN_CYCLE_WAIT_MAX,
+    CLEAN_CYCLE_WAIT_MIN,
     REG_CLEAN_CYCLE_WAIT,
     REG_CONTROL_LOCK,
     REG_HOPPER_ENABLE,
     REG_NIGHT_LIGHT_BRIGHTNESS,
     REG_NIGHT_LIGHT_MODE,
     REG_PANEL_BRIGHTNESS,
-    REG_SLEEP_MODE,
+    REG_PANEL_BUTTON,
+    REG_SLEEP_SCHEDULE,
+    REG_USB_PORT_POWER,
+    SLEEP_ALL_DAYS,
     UNSAFE_WRITE_OPCODES,
 )
+
+type JsonDict = dict[str, object]
 
 # MQTT 3.1.1 packet types (upper nibble of byte 0)
 MQTT_CONNECT = 1
@@ -51,34 +56,34 @@ MQTT_DISCONNECT = 14
 
 MAX_MQTT_PACKET_SIZE = 65536
 
-# LR4 register read/write & echo regexes
 _CMD_HEX_RE = re.compile(r"^0[xX]([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{4})$")
-_ECHO_6_RE = re.compile(r"^0[xX]([0-9A-Fa-f]{2})([0-9A-Fa-f]{4})$")
+_ECHO_RE = re.compile(r"^0[xX](?:0[0-9A-Fa-f])?([0-9A-Fa-f]{2})([0-9A-Fa-f]{4})$")
 
-# Direct status/sensor registers observed in LR4 `0xRRVVVV` echoes
-_REG_MOTOR_FAULT = 0x35
-_REG_CAT_DETECT = 0x37
-_REG_BONNET_REMOVED = 0x3A
-_REG_DFI_LEVEL_PERCENT = 0x43
-_REG_DFI_FULL = 0x44
-_REG_LASER_DIRTY = 0x4C
-_REG_WEIGHT_DECILBS = 0x57
+# Cycle, Reset, Empty. Never Power (0x0101) or Connect (0x1001): both take the robot
+# off the network.
+_PANEL_BUTTONS = (0x0201, 0x0401, 0x0801)
+# Read-only telemetry macros: state, RSSI, Wi-Fi event, ToF burst, versions.
+_SAFE_MACROS = (0xA0, 0xA1, 0xA7, 0xA9, 0xAE)
 
-_NIGHT_LIGHT_CODE_MAP: dict[int, str] = {
-    0: "off",
-    1: "on",
-    2: "auto",
+
+def _panel_brightness_ok(value: int) -> bool:
+    return (value >> 8) <= 100 and (value & 0xFF) <= 100
+
+
+_ALLOWED_WRITES: dict[int, Callable[[int], bool]] = {
+    REG_PANEL_BUTTON: _PANEL_BUTTONS.__contains__,
+    REG_HOPPER_ENABLE: range(2).__contains__,  # 0x01XX would run the hopper motor
+    REG_PANEL_BRIGHTNESS: _panel_brightness_ok,
+    REG_CLEAN_CYCLE_WAIT: range(CLEAN_CYCLE_WAIT_MIN, CLEAN_CYCLE_WAIT_MAX + 1).__contains__,
+    REG_CONTROL_LOCK: range(2).__contains__,
+    REG_NIGHT_LIGHT_MODE: range(3).__contains__,
+    REG_NIGHT_LIGHT_BRIGHTNESS: range(101).__contains__,
+    REG_SLEEP_SCHEDULE: (0, SLEEP_ALL_DAYS).__contains__,
+    REG_USB_PORT_POWER: range(2).__contains__,
+    **dict.fromkeys(_SAFE_MACROS, (0).__eq__),
 }
 
-_PANEL_BRIGHTNESS_WORDS: dict[str, int] = {
-    "off": 0,
-    "low": 25,
-    "dim": 25,
-    "medium": 50,
-    "med": 50,
-    "high": 100,
-    "bright": 100,
-}
+NIGHT_LIGHT_MODES: tuple[str, ...] = ("off", "on", "auto")
 
 
 class UnsafeOpcodeError(ValueError):
@@ -161,7 +166,18 @@ async def read_mqtt_packet(
     return pkt_type, flags, body
 
 
-def parse_mqtt_connect(body: bytes) -> dict[str, Any]:
+class ConnectPacket(TypedDict):
+    """Decoded MQTT CONNECT header."""
+
+    protocol_name: str
+    protocol_level: int
+    connect_flags: int
+    clean_session: bool
+    keepalive: int
+    client_id: str
+
+
+def parse_mqtt_connect(body: bytes) -> ConnectPacket:
     """Parse an MQTT 3.1 / 3.1.1 CONNECT packet body."""
     proto_name, off = parse_mqtt_string(body, 0)
     if off + 4 > len(body):
@@ -184,6 +200,8 @@ def parse_mqtt_connect(body: bytes) -> dict[str, Any]:
 def parse_mqtt_publish(flags: int, body: bytes) -> tuple[str, int, int | None, bytes]:
     """Parse an MQTT PUBLISH packet -> `(topic, qos, packet_id, payload)`."""
     qos = (flags >> 1) & 0x03
+    if qos == 3:
+        raise ValueError("PUBLISH uses the reserved QoS 3")
     topic, off = parse_mqtt_string(body, 0)
     packet_id: int | None = None
     if qos > 0:
@@ -355,88 +373,131 @@ def build_mqtt_disconnect() -> bytes:
 def validate_command_hex(command: str) -> str:
     """Validate and normalize a 10-char `0xTTRRVVVV` LR4 command string.
 
-    Raises `UnsafeOpcodeError` for malformed hex strings, unsupported command types,
-    or any write/macro opcode in `UNSAFE_WRITE_OPCODES` (`0xA3`, `0xA4`, `0xAC`, `0xAD`).
+    Raises `UnsafeOpcodeError` for malformed strings, unknown command types, any
+    blocked opcode, and any write whose register and value are not allowlisted.
     """
     if not isinstance(command, str):
         raise UnsafeOpcodeError(f"LR4 command must be a hex string, got {type(command).__name__}")
-    trimmed = command.strip()
-    match = _CMD_HEX_RE.fullmatch(trimmed)
+    match = _CMD_HEX_RE.fullmatch(command.strip())
     if not match:
         raise UnsafeOpcodeError(
             f"Malformed LR4 command {command!r}: expected 10-character '0xTTRRVVVV' hex string"
         )
-    op_type = int(match.group(1), 16)
-    reg = int(match.group(2), 16)
-    val = int(match.group(3), 16)
-
+    op_type, reg, val = (int(group, 16) for group in match.groups())
     if op_type not in (0x01, 0x02):
         raise UnsafeOpcodeError(
             f"Unsupported LR4 command type 0x{op_type:02X} in {command!r} (must be 0x01 or 0x02)"
         )
-    if op_type == 0x02 and reg in UNSAFE_WRITE_OPCODES:
-        raise UnsafeOpcodeError(
-            f"Blocked unsafe LR4 write/macro opcode 0x{reg:02X} ({command!r})"
-        )
+    if reg in UNSAFE_WRITE_OPCODES:
+        raise UnsafeOpcodeError(f"Blocked unsafe LR4 write/macro opcode 0x{reg:02X} ({command!r})")
+    if op_type == 0x02:
+        allowed = _ALLOWED_WRITES.get(reg)
+        if allowed is None or not allowed(val):
+            raise UnsafeOpcodeError(
+                f"LR4 write of 0x{val:04X} to register 0x{reg:02X} is not allowlisted"
+            )
     return f"0x{op_type:02X}{reg:02X}{val:04X}"
 
 
 def build_register_read(reg: int, sub_index: int = 0) -> str:
     """Build a 10-character LR4 register read command (`0x01RRVVVV`)."""
-    if isinstance(reg, bool) or not isinstance(reg, int) or not (0 <= reg <= 0xFF):
-        raise ValueError(f"Register out of range 0x00..0xFF: {reg!r}")
-    if (
-        isinstance(sub_index, bool)
-        or not isinstance(sub_index, int)
-        or not (0 <= sub_index <= 0xFFFF)
-    ):
-        raise ValueError(f"Sub-index out of range 0x0000..0xFFFF: {sub_index!r}")
-    return f"0x01{reg:02X}{sub_index:04X}"
+    if not (0 <= reg <= 0xFF) or not (0 <= sub_index <= 0xFFFF):
+        raise ValueError(f"Register read out of range: {reg!r}/{sub_index!r}")
+    return validate_command_hex(f"0x01{reg:02X}{sub_index:04X}")
 
 
 def build_register_write(reg: int, value: int) -> str:
     """Build a 10-character LR4 register write command (`0x02RRVVVV`).
 
-    Raises `UnsafeOpcodeError` if `reg` is in `UNSAFE_WRITE_OPCODES` or out of range.
+    Raises `UnsafeOpcodeError` unless the register and value are allowlisted.
     """
-    if isinstance(reg, bool) or not isinstance(reg, int) or not (0 <= reg <= 0xFF):
-        raise UnsafeOpcodeError(f"Register out of range 0x00..0xFF: {reg!r}")
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, int)
-        or not (0 <= value <= 0xFFFF)
-    ):
-        raise UnsafeOpcodeError(f"Register value out of range 0x0000..0xFFFF: {value!r}")
-    if reg in UNSAFE_WRITE_OPCODES:
-        raise UnsafeOpcodeError(
-            f"Blocked unsafe LR4 write/macro opcode 0x{reg:02X}"
-        )
-    return f"0x02{reg:02X}{value:04X}"
+    if not (0 <= reg <= 0xFF) or not (0 <= value <= 0xFFFF):
+        raise UnsafeOpcodeError(f"Register write out of range: {reg!r}={value!r}")
+    return validate_command_hex(f"0x02{reg:02X}{value:04X}")
 
 
-def build_command_payload(serial: str, commands: list[str]) -> bytes:
-    """Build the JSON payload for `prod/LR4/<serial>/command`.
-
-    Every command is strictly checked against `UNSAFE_WRITE_OPCODES` and hex format.
-    """
-    clean_serial = serial.strip() if isinstance(serial, str) else ""
+def build_command_payload(serial: str, commands: Sequence[str]) -> bytes:
+    """Build the JSON payload for `prod/LR4/<serial>/command`."""
+    clean_serial = serial.strip()
     if not clean_serial:
         raise UnsafeOpcodeError("Robot serial is required to build a command payload")
-    if not isinstance(commands, (list, tuple)) or not commands:
+    if not commands:
         raise UnsafeOpcodeError("At least one LR4 command is required")
-    normalized = [validate_command_hex(cmd) for cmd in commands]
-    payload = {"serial": clean_serial, "data": normalized}
+    payload = {"serial": clean_serial, "data": [validate_command_hex(cmd) for cmd in commands]}
     return json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
 
 # ---------------------------------------------------------------------------
-# LR4 decoded robot state & payload reconciliation
+# LR4 decoded robot state
 # ---------------------------------------------------------------------------
+
+STATUS_OPTIONS: tuple[str, ...] = (
+    "ready",
+    "clean_cycle",
+    "empty_cycle",
+    "cat_detected",
+    "cat_sensor_timing",
+    "drawer_exposed",
+    "bonnet_removed",
+    "changing_filter",
+    "power_up_cycle",
+    "calibrating",
+    "powering_up",
+    "powering_down",
+    "off",
+)
+CYCLING_STATUSES = frozenset({"clean_cycle", "empty_cycle", "power_up_cycle"})
+# The distance sensor reads the globe, a cat or nothing at all in these states.
+_LITTER_UNRELIABLE = CYCLING_STATUSES | {
+    "cat_detected",
+    "cat_sensor_timing",
+    "changing_filter",
+    "drawer_exposed",
+}
+_STATUS_CODES: dict[int, str] = {
+    1: "powering_down",
+    2: "powering_up",
+    3: "powering_down",
+    4: "ready",
+    5: "bonnet_removed",
+    6: "cat_sensor_timing",
+    7: "cat_sensor_timing",
+    10: "clean_cycle",
+    11: "empty_cycle",
+    12: "drawer_exposed",
+    13: "power_up_cycle",
+    14: "changing_filter",
+    23: "calibrating",
+    24: "calibrating",
+    25: "cat_detected",
+}
+_STATUS_WORDS: dict[str, str] = {
+    **{name: name for name in STATUS_OPTIONS},
+    "idle": "ready",
+    "clean": "clean_cycle",
+    "find_dump": "clean_cycle",
+    "empty": "empty_cycle",
+    "cat_detect": "cat_detected",
+    "cat_detect_delay": "cat_sensor_timing",
+    "bonnet": "bonnet_removed",
+    "change_filter": "changing_filter",
+    "power_up": "powering_up",
+    "power_down": "powering_down",
+    "power_off": "off",
+}
+HOPPER_OPTIONS: tuple[str, ...] = (
+    "disabled",
+    "enabled",
+    "dispensing",
+    "not_connected",
+    "motor_fault",
+    "empty",
+)
 
 
 @dataclass
 class RobotState:
-    """Decoded live state for one Litter-Robot 4 unit."""
+    """Decoded live state for one Litter-Robot 4 unit. `None` means never reported."""
 
     serial: str = ""
     esp_version: str | None = None
@@ -451,478 +512,320 @@ class RobotState:
     bonnet_removed: bool | None = None
     cat_detected: bool | None = None
     drawer_full: bool | None = None
-    motor_fault: bool | None = None
     laser_dirty: bool | None = None
-    sleep_mode: bool | None = None
+    sleeping: bool | None = None
     control_lock: bool | None = None
+    sleep_days: int | None = None
     night_light_mode: str | None = None
     night_light_brightness: int | None = None
-    panel_brightness: int | None = None
+    panel_brightness_bright: int | None = None
+    panel_brightness_dark: int | None = None
     wait_time: int | None = None
     hopper_connected: bool | None = None
     hopper_enabled: bool | None = None
     hopper_empty: bool | None = None
-    hopper_status: str | None = None
     hopper_level: int | None = None
-    last_cat_visit: float | None = None
-    last_state_at: float = 0.0
-    raw_registers: dict[int, int] = field(default_factory=dict)
+    hopper_status: str | None = None
+    usb_port_power: bool | None = None
+    # The fault arrives as an activity echo; the state document does not mirror it
+    # reliably, so each source is kept and either one reports a fault.
+    fault_code_activity: int | None = None
+    fault_code_document: int | None = None
 
     @property
-    def has_status(self) -> bool:
-        return self.last_state_at > 0.0 or self.status is not None
+    def motor_fault(self) -> bool | None:
+        """Whether the globe motor reports a fault."""
+        codes = (self.fault_code_activity, self.fault_code_document)
+        if all(code is None for code in codes):
+            return None
+        return any(codes)
+
+    @property
+    def sleep_schedule(self) -> bool | None:
+        """Whether the sleep schedule is enabled on any weekday."""
+        return None if self.sleep_days is None else self.sleep_days != 0
 
 
-def _parse_bool(val: Any) -> bool | None:
-    if isinstance(val, bool):
-        return val
-    if isinstance(val, (int, float)):
-        return val != 0
-    if isinstance(val, str):
-        low = val.strip().lower()
-        if low in ("true", "1", "yes", "on", "active", "enabled"):
+def litter_percent_from_distance(millimetres: int) -> int:
+    """Approximate fill percent from the laser distance (about 440 mm is full)."""
+    percent = 100 - (millimetres - 440) / 0.6
+    return min(max(round(percent / 10) * 10, 0), 100)
+
+
+def _bool(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int | float):
+        return value != 0
+    if isinstance(value, str):
+        word = value.strip().lower()
+        if word in ("true", "1", "on", "yes"):
             return True
-        if low in ("false", "0", "no", "off", "inactive", "disabled", "none"):
+        if word in ("false", "0", "off", "no"):
             return False
     return None
 
 
-def _parse_int(val: Any) -> int | None:
-    if isinstance(val, bool):
+def _number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
         return None
-    if isinstance(val, int):
-        return val
-    if isinstance(val, float):
-        return round(val)
-    if isinstance(val, str):
-        s = val.strip()
-        if re.fullmatch(r"-?\d+", s):
-            return int(s)
-        try:
-            return round(float(s))
-        except ValueError:
-            return None
-    return None
-
-
-def _parse_float(val: Any) -> float | None:
-    if isinstance(val, bool):
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
         return None
-    if isinstance(val, (int, float)):
-        return float(val)
-    if isinstance(val, str):
-        try:
-            return float(val.strip())
-        except ValueError:
-            return None
-    return None
+    return number if math.isfinite(number) else None
 
 
-def _parse_str(val: Any) -> str | None:
-    if val is None:
+def _int(value: object) -> int | None:
+    number = _number(value)
+    return None if number is None else round(number)
+
+
+def _percent(value: object) -> int | None:
+    number = _int(value)
+    return None if number is None else min(max(number, 0), 100)
+
+
+def _text(value: object) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, str | int | float):
         return None
-    text = str(val).strip()
-    return text or None
+    return str(value).strip() or None
 
 
-def _parse_timestamp(val: Any) -> float | None:
-    if isinstance(val, (int, float)) and not isinstance(val, bool):
-        return float(val)
-    if isinstance(val, str):
-        s = val.strip()
-        if not s:
-            return None
-        try:
-            return float(s)
-        except ValueError:
-            pass
-        try:
-            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            return dt.timestamp()
-        except ValueError:
-            return None
-    return None
+def decode_status(value: object) -> str | None:
+    """Map a register code or cloud status word to a `STATUS_OPTIONS` slug."""
+    number = _int(value)
+    if number is not None:
+        return _STATUS_CODES.get(number)
+    if not isinstance(value, str):
+        return None
+    word = value.strip().lower().replace(" ", "_").removeprefix("robot_")
+    return _STATUS_WORDS.get(word)
 
 
-def _normalize_night_light_mode(val: Any) -> str | None:
-    if isinstance(val, int) and not isinstance(val, bool):
-        return _NIGHT_LIGHT_CODE_MAP.get(val)
-    if isinstance(val, str):
-        low = val.strip().lower()
-        if low.startswith("mode_"):
-            low = low[5:]
-        if low in ("off", "0"):
-            return "off"
-        if low in ("on", "1"):
-            return "on"
-        if low in ("auto", "2"):
-            return "auto"
-    return None
+def _night_light_mode(value: object) -> str | None:
+    number = _int(value)
+    if number is not None:
+        return NIGHT_LIGHT_MODES[number] if 0 <= number < len(NIGHT_LIGHT_MODES) else None
+    if not isinstance(value, str):
+        return None
+    word = value.strip().lower().removeprefix("mode_")
+    return word if word in NIGHT_LIGHT_MODES else None
 
 
-def _parse_panel_brightness(val: Any) -> int | None:
-    if isinstance(val, str):
-        low = val.strip().lower()
-        if low in _PANEL_BRIGHTNESS_WORDS:
-            return _PANEL_BRIGHTNESS_WORDS[low]
-    parsed = _parse_int(val)
-    if parsed is not None:
-        return max(0, min(100, parsed))
-    return None
-
-
-def _parse_motor_fault(val: Any) -> bool | None:
-    if isinstance(val, bool):
-        return val
-    if isinstance(val, (int, float)):
-        return val != 0
-    if isinstance(val, str):
-        low = val.strip().lower()
-        if not low:
-            return None
-        if low in ("false", "0", "none", "ok", "clear", "no_fault", "off"):
+def _sleeping(value: object) -> bool | None:
+    if isinstance(value, str):
+        word = value.strip().lower()
+        if word.startswith("sleep"):
+            return True
+        if word.startswith("wake"):
             return False
-        return True
-    return None
+    return _bool(value)
 
 
-def _first_present(payload: dict[str, Any], keys: tuple[str, ...]) -> tuple[bool, Any]:
-    for key in keys:
-        if key in payload and payload[key] is not None:
-            return True, payload[key]
-    return False, None
+def _fault_code(value: object) -> int | None:
+    """Globe motor fault: 0 is clear; a cloud word other than "clear" is a fault."""
+    number = _int(value)
+    if number is not None or not isinstance(value, str) or not value.strip():
+        return number
+    word = value.strip().lower()
+    return 0 if "clear" in word or word == "none" else 1
 
 
-def _apply_register_echo(state: RobotState, token: str, now: float) -> bool:
-    """Decode one `0xRRVVVV` (or `0xTTRRVVVV`) register echo entry into `state`."""
-    s = token.strip()
-    m6 = _ECHO_6_RE.fullmatch(s)
-    if m6:
-        reg = int(m6.group(1), 16)
-        val = int(m6.group(2), 16)
+def _mainboard_version(fields: JsonDict) -> str | None:
+    if version := _text(_first(fields, "picFirmwareVersion", "picFirmware")):
+        return version
+    keys = ("mbHardware", "mbBom", "mbSuite", "mbRevision")
+    parts = [part for key in keys if (part := _int(fields.get(key))) is not None]
+    return ".".join(map(str, parts)) if len(parts) == len(keys) and any(parts) else None
+
+
+def _set_hopper_code(state: RobotState, code: int) -> None:
+    """Apply a `0x0C` hopper value."""
+    if code == 0x0000:
+        state.hopper_enabled, state.hopper_status = False, "disabled"
+    elif code == 0x0030:
+        state.hopper_connected, state.hopper_status = False, "not_connected"
     else:
-        m8 = _CMD_HEX_RE.fullmatch(s)
-        if not m8:
-            return False
-        reg = int(m8.group(2), 16)
-        val = int(m8.group(3), 16)
-
-    state.raw_registers[reg] = val
-
-    if reg == _REG_DFI_LEVEL_PERCENT:
-        state.waste_drawer_level = max(0, min(100, val & 0xFF))
-    elif reg == _REG_DFI_FULL:
-        state.drawer_full = val != 0
-    elif reg == _REG_LASER_DIRTY:
-        state.laser_dirty = val != 0
-    elif reg == _REG_BONNET_REMOVED:
-        state.bonnet_removed = val != 0
-    elif reg == _REG_CAT_DETECT:
-        detected = val != 0
-        state.cat_detected = detected
-        if detected:
-            state.last_cat_visit = now
-    elif reg == _REG_MOTOR_FAULT:
-        state.motor_fault = val != 0
-    elif reg == REG_NIGHT_LIGHT_MODE:
-        mode = _NIGHT_LIGHT_CODE_MAP.get(val & 0xFF)
-        if mode is not None:
-            state.night_light_mode = mode
-    elif reg == REG_NIGHT_LIGHT_BRIGHTNESS:
-        state.night_light_brightness = max(0, min(100, val & 0xFF))
-    elif reg == REG_PANEL_BRIGHTNESS:
-        state.panel_brightness = max(0, min(100, val & 0xFF))
-    elif reg == REG_CLEAN_CYCLE_WAIT:
-        state.wait_time = val & 0xFF
-    elif reg == REG_CONTROL_LOCK:
-        state.control_lock = (val & 0x01) != 0
-    elif reg == REG_SLEEP_MODE:
-        state.sleep_mode = (val & 0x01) != 0
-    elif reg == REG_HOPPER_ENABLE:
-        state.hopper_enabled = bool(val & 0x01)
-    elif reg == _REG_WEIGHT_DECILBS and val > 0:
-        state.pet_weight = round(val / 10.0, 2)
-
-    return True
-
-
-def _apply_lr4_payload(
-    state: RobotState,
-    payload: dict[str, Any],
-    *,
-    is_activity: bool,
-) -> RobotState:
-    """Reconcile named JSON fields and `data` register echoes into `RobotState`."""
-    if not isinstance(payload, dict):
-        return state
-
-    now = time.time()
-
-    # Unwrap optional nested reported/state container while keeping top-level fields
-    merged: dict[str, Any] = dict(payload)
-    nested_state = payload.get("state")
-    if isinstance(nested_state, dict):
-        reported = nested_state.get("reported")
-        if isinstance(reported, dict):
-            for k, v in reported.items():
-                merged.setdefault(k, v)
+        if code in (0x0001, 0x0020) or code >> 8 in (0x10, 0x20):
+            status = "enabled"
+        elif code >> 8 == 0x01:
+            status = "dispensing"
         else:
-            for k, v in nested_state.items():
-                merged.setdefault(k, v)
+            return
+        state.hopper_enabled, state.hopper_status = True, status
+        if code != 0x0001:  # the enable command says nothing about the hardware
+            state.hopper_connected = True
 
-    found, val = _first_present(merged, ("serial", "deviceSerial"))
-    if found:
-        serial_str = _parse_str(val)
-        if serial_str:
-            state.serial = serial_str
 
-    found, val = _first_present(merged, ("espFirmware", "espVersion", "ESPVersion"))
-    if found:
-        s = _parse_str(val)
-        if s:
-            state.esp_version = s
+def _set_hopper_word(state: RobotState, value: object) -> None:
+    number = _int(value)
+    if number is not None:
+        _set_hopper_code(state, number)
+        return
+    if not isinstance(value, str):
+        return
+    word = value.strip().lower()
+    if "disabled" in word:
+        state.hopper_enabled, state.hopper_status = False, "disabled"
+    elif "disconnected" in word or "removed" in word or "not_connected" in word:
+        state.hopper_connected, state.hopper_status = False, "not_connected"
+    elif word.startswith("motor"):
+        state.hopper_connected, state.hopper_status = True, "motor_fault"
+    elif "empty" in word:
+        state.hopper_connected, state.hopper_empty = True, True
+        state.hopper_status = "empty"
+    elif "dispens" in word:
+        state.hopper_connected, state.hopper_status = True, "dispensing"
+    elif word in ("enabled", "ready", "idle"):
+        state.hopper_connected, state.hopper_enabled = True, True
+        state.hopper_status = "enabled"
 
-    found, val = _first_present(
-        merged,
-        (
-            "picFirmware",
-            "stmFirmware",
-            "STMFirmwareVersion",
-            "mainboardVersion",
-            "robotFirmware",
-            "PICVersion",
-        ),
-    )
-    if found:
-        s = _parse_str(val)
-        if s:
-            state.mainboard_version = s
 
-    found, val = _first_present(
-        merged, ("tofFirmware", "laserboardFirmware", "tofVersion", "TOFVersion")
-    )
-    if found:
-        s = _parse_str(val)
-        if s:
-            state.tof_version = s
+def _set_status(state: RobotState, value: object) -> None:
+    if value is None:
+        return
+    status = decode_status(value)
+    # An unmapped value is unknown: keeping the previous "ready" would pass the OTA
+    # safety preflight while the robot is doing something we cannot name.
+    state.status = status
+    if status == "cat_detected":
+        state.cat_detected = True
+    elif status == "ready" and state.cat_detected is None:
+        state.cat_detected = False
 
-    found, val = _first_present(merged, ("robotStatus", "status"))
-    if found:
-        status_str = _parse_str(val)
-        if status_str:
-            state.status = status_str
-            low_status = status_str.lower()
-            if "cat_detect" in low_status or "cat detect" in low_status:
-                state.cat_detected = True
-                state.last_cat_visit = now
-            elif low_status in ("robot_idle", "ready", "idle") and not is_activity:
-                if state.cat_detected is None:
-                    state.cat_detected = False
 
-    found, val = _first_present(
-        merged, ("DFILevelPercent", "dfiLevelPercent", "wasteDrawerLevel")
-    )
-    if found:
-        lvl = _parse_int(val)
-        if lvl is not None:
-            state.waste_drawer_level = max(0, min(100, lvl))
+def _set_litter(state: RobotState, percent: int) -> None:
+    if state.status not in _LITTER_UNRELIABLE and not state.cat_detected:
+        state.litter_level = percent
 
-    found, val = _first_present(merged, ("litterLevel", "litterLevelPercent"))
-    if found:
-        lvl = _parse_int(val)
-        if lvl is not None:
-            state.litter_level = max(0, min(100, lvl))
 
-    found, val = _first_present(merged, ("catWeight", "petWeight"))
-    if found:
-        weight = _parse_float(val)
-        if weight is not None:
-            if weight > 0.0:
-                state.pet_weight = round(weight, 2)
-                if is_activity or state.last_cat_visit is None:
-                    state.last_cat_visit = now
-            elif state.pet_weight is None:
-                state.pet_weight = 0.0
+def _apply_register_echo(state: RobotState, token: str) -> None:
+    """Apply one `0xRRVVVV` (or `0xTTRRVVVV`) register echo."""
+    match = _ECHO_RE.fullmatch(token.strip())
+    if not match:
+        return
+    reg, val = (int(group, 16) for group in match.groups())
+    signed = val - 0x10000 if val & 0x8000 else val
+    match reg:
+        case const.REG_ROBOT_STATUS:
+            _set_status(state, val)
+        case const.REG_DETECTION_EVENT:
+            # Only the curtain means a cat; 0x20/0x21 are scale load events.
+            if val in (0x10, 0x11):
+                state.cat_detected = val == 0x11
+        case const.REG_CAT_WEIGHT:
+            if signed > 0:
+                state.pet_weight = round(signed / 100, 2)
+        case const.REG_MOTOR_FAULT:
+            state.fault_code_activity = val
+            if not val:
+                state.fault_code_document = 0
+        case const.REG_BONNET_REMOVED:
+            state.bonnet_removed = val != 0
+        case const.REG_DFI_LEVEL_PERCENT:
+            state.waste_drawer_level = min(val, 100)
+        case const.REG_DFI_FULL:
+            state.drawer_full = val != 0
+        case const.REG_LASER_DIRTY:
+            state.laser_dirty = val != 0
+        case const.REG_LITTER_DISTANCE_MM:
+            if val:
+                _set_litter(state, litter_percent_from_distance(val))
+        case const.REG_CLEAN_CYCLE_COUNT:
+            state.clean_cycles = val
+        case const.REG_SLEEP_STATUS:
+            state.sleeping = val != 0
+        case const.REG_SLEEP_SCHEDULE:
+            state.sleep_days = val & SLEEP_ALL_DAYS
+        case const.REG_CLEAN_CYCLE_WAIT:
+            state.wait_time = val
+        case const.REG_CONTROL_LOCK:
+            state.control_lock = val != 0
+        case const.REG_NIGHT_LIGHT_MODE:
+            state.night_light_mode = _night_light_mode(val) or state.night_light_mode
+        case const.REG_NIGHT_LIGHT_BRIGHTNESS:
+            state.night_light_brightness = min(val, 100)
+        case const.REG_PANEL_BRIGHTNESS:
+            state.panel_brightness_bright = min(val >> 8, 100)
+            state.panel_brightness_dark = min(val & 0xFF, 100)
+        case const.REG_HOPPER_ENABLE:
+            _set_hopper_code(state, val)
+        case const.REG_USB_PORT_POWER:
+            state.usb_port_power = val != 0
 
-    found, val = _first_present(
-        merged, ("cycleCount", "cleanCycles", "odometerCleanCycles")
-    )
-    if found:
-        cycles = _parse_int(val)
-        if cycles is not None and cycles >= 0:
-            state.clean_cycles = cycles
 
-    found, val = _first_present(merged, ("wifiRssi", "rssi", "wifiRSSI"))
-    if found:
-        rssi = _parse_int(val)
-        if rssi is not None:
-            state.rssi = rssi
+def _first(payload: JsonDict, *keys: str) -> object:
+    for key in keys:
+        value = payload.get(key)
+        if value is not None:
+            return value
+    return None
 
-    found, val = _first_present(merged, ("isBonnetRemoved", "bonnetRemoved"))
-    if found:
-        b = _parse_bool(val)
-        if b is not None:
-            state.bonnet_removed = b
 
-    found, val = _first_present(merged, ("isCatDetected", "catDetected", "catDetect"))
-    if found:
-        b = _parse_bool(val)
-        if b is not None:
-            state.cat_detected = b
-            if b:
-                state.last_cat_visit = now
+def _apply_fields(state: RobotState, fields: JsonDict) -> None:
+    """Apply the named fields of a stock state or activity document."""
+    for attr, value in (
+        ("esp_version", _text(fields.get("espFirmware"))),
+        ("mainboard_version", _mainboard_version(fields)),
+        ("tof_version", _text(_first(fields, "laserBoardVersion", "tofFirmware"))),
+        ("waste_drawer_level", _percent(fields.get("DFILevelPercent"))),
+        ("clean_cycles", _int(fields.get("odometerCleanCycles"))),
+        ("rssi", _int(fields.get("wifiRssi"))),
+        ("bonnet_removed", _bool(fields.get("isBonnetRemoved"))),
+        ("drawer_full", _bool(fields.get("isDFIFull"))),
+        ("sleeping", _sleeping(fields.get("sleepStatus"))),
+        ("control_lock", _bool(fields.get("isKeypadLockout"))),
+        ("night_light_mode", _night_light_mode(fields.get("nightLightMode"))),
+        ("night_light_brightness", _percent(fields.get("nightLightBrightness"))),
+        ("panel_brightness_bright", _percent(fields.get("DisplayIntensityHigh"))),
+        ("panel_brightness_dark", _percent(fields.get("DisplayIntensityLow"))),
+        ("wait_time", _int(fields.get("cleanCycleWaitTime"))),
+        ("fault_code_document", _fault_code(fields.get("globeMotorFaultStatus"))),
+        ("hopper_level", _percent(fields.get("hopperLevel"))),
+    ):
+        if value is not None:
+            setattr(state, attr, value)
 
-    found, val = _first_present(
-        merged, ("isDFIFull", "isDrawerFull", "drawerFull", "isWasteDrawerFull")
-    )
-    if found:
-        b = _parse_bool(val)
-        if b is not None:
-            state.drawer_full = b
+    days = _int(fields.get("weekdaySleepModeEnabled"))
+    if days is not None:
+        state.sleep_days = days & SLEEP_ALL_DAYS
 
-    found, val = _first_present(
-        merged, ("isMotorFault", "motorFault", "globeMotorFaultStatus")
-    )
-    if found:
-        b = _parse_motor_fault(val)
-        if b is not None:
-            state.motor_fault = b
+    _set_status(state, fields.get("robotStatus"))
+    # The cycle machine names an active cycle when robotStatus itself is unmapped.
+    if state.status is None and _int(fields.get("robotCycleStatus")) in (2, 3, 4, 5):
+        state.status = "clean_cycle"
+    detect = _int(fields.get("catDetect"))
+    if detect is not None:
+        state.cat_detected = bool(detect & 0x01)  # bit 1 is scale load, not a cat
+    elif (flag := _bool(fields.get("catDetect"))) is not None:
+        state.cat_detected = flag
 
-    found, val = _first_present(merged, ("isLaserDirty", "laserDirty"))
-    if found:
-        b = _parse_bool(val)
-        if b is not None:
-            state.laser_dirty = b
+    weight = _number(fields.get("catWeight"))
+    if weight is not None and weight > 0:
+        state.pet_weight = round(weight, 2)
 
-    found, val = _first_present(
-        merged, ("sleepModeActive", "isSleepModeActive", "sleepMode")
-    )
-    if found:
-        b = _parse_bool(val)
-        if b is not None:
-            state.sleep_mode = b
+    if (percent := _percent(fields.get("litterLevelPercentage"))) is not None:
+        _set_litter(state, percent)
+    elif (distance := _int(fields.get("litterLevel"))) is not None and distance > 0:
+        _set_litter(state, litter_percent_from_distance(distance))
 
-    found, val = _first_present(
-        merged, ("isKeypadLockout", "keypadLockout", "controlLock")
-    )
-    if found:
-        b = _parse_bool(val)
-        if b is not None:
-            state.control_lock = b
+    _set_hopper_word(state, fields.get("hopperStatus"))
+    if (removed := _bool(fields.get("isHopperRemoved"))) is not None:
+        state.hopper_connected = not removed
 
-    found, val = _first_present(merged, ("nightLightMode",))
-    if found:
-        mode = _normalize_night_light_mode(val)
-        if mode is not None:
-            state.night_light_mode = mode
 
-    found, val = _first_present(merged, ("nightLightLevel", "nightLightBrightness"))
-    if found:
-        bri = _parse_int(val)
-        if bri is not None:
-            state.night_light_brightness = max(0, min(100, bri))
-
-    found, val = _first_present(merged, ("panelBrightnessHigh", "panelBrightness"))
-    if found:
-        bri = _parse_panel_brightness(val)
-        if bri is not None:
-            state.panel_brightness = bri
-
-    found, val = _first_present(
-        merged, ("cleanCycleWaitTimeMinutes", "cleanCycleWaitTime", "waitTime")
-    )
-    if found:
-        wt = _parse_int(val)
-        if wt is not None and wt >= 0:
-            state.wait_time = wt
-
-    explicit_hopper_removed = False
-    found, val = _first_present(merged, ("isHopperRemoved",))
-    if found:
-        b = _parse_bool(val)
-        if b is not None:
-            state.hopper_connected = not b
-            explicit_hopper_removed = True
-
-    found, val = _first_present(merged, ("isHopperConnected", "hopperConnected"))
-    if found:
-        b = _parse_bool(val)
-        if b is not None:
-            state.hopper_connected = b
-            explicit_hopper_removed = True
-
-    explicit_hopper_enabled = False
-    found, val = _first_present(merged, ("isHopperEnabled", "hopperEnabled"))
-    if found:
-        b = _parse_bool(val)
-        if b is not None:
-            state.hopper_enabled = b
-            explicit_hopper_enabled = True
-
-    explicit_hopper_empty = False
-    found, val = _first_present(merged, ("isHopperEmpty", "hopperEmpty"))
-    if found:
-        b = _parse_bool(val)
-        if b is not None:
-            state.hopper_empty = b
-            explicit_hopper_empty = True
-
-    found, val = _first_present(merged, ("hopperStatus",))
-    if found:
-        hs = _parse_str(val)
-        if hs:
-            state.hopper_status = hs
-            low_hs = hs.lower()
-            if not explicit_hopper_enabled:
-                if low_hs == "enabled":
-                    state.hopper_enabled = True
-                elif low_hs == "disabled":
-                    state.hopper_enabled = False
-            if not explicit_hopper_empty and "empty" in low_hs:
-                state.hopper_empty = True
-            if not explicit_hopper_removed:
-                if "removed" in low_hs or "disconnected" in low_hs:
-                    state.hopper_connected = False
-                elif any(
-                    word in low_hs
-                    for word in ("enabled", "dispens", "ready", "idle", "empty")
-                ):
-                    state.hopper_connected = True
-
-    found, val = _first_present(merged, ("hopperLevel", "hopperFillPercent"))
-    if found:
-        lvl = _parse_int(val)
-        if lvl is not None:
-            state.hopper_level = max(0, min(100, lvl))
-
-    found, val = _first_present(merged, ("lastCatVisit",))
-    if found:
-        ts = _parse_timestamp(val)
-        if ts is not None:
-            state.last_cat_visit = ts
-
-    # Process `data` array of `0xRRVVVV` (or `0xTTRRVVVV`) register echo strings
-    data_list = merged.get("data")
-    if isinstance(data_list, list):
-        for item in data_list:
+def apply_lr4_payload(state: RobotState, payload: JsonDict) -> None:
+    """Reconcile a `/state` or `/activity` document into `state`."""
+    fields = dict(payload)
+    nested = payload.get("state")
+    if isinstance(nested, dict):
+        reported = nested.get("reported")
+        for key, value in (reported if isinstance(reported, dict) else nested).items():
+            fields.setdefault(str(key), value)
+    _apply_fields(state, fields)
+    data = fields.get("data")
+    if isinstance(data, list):
+        for item in data:
             if isinstance(item, str):
-                _apply_register_echo(state, item, now)
-
-    state.last_state_at = now
-    return state
-
-
-def apply_lr4_state_payload(
-    state: RobotState, payload: dict[str, Any]
-) -> RobotState:
-    """Decode a full `prod/LR4/<serial>/state` JSON payload into `RobotState`."""
-    return _apply_lr4_payload(state, payload, is_activity=False)
-
-
-def apply_lr4_activity_payload(
-    state: RobotState, payload: dict[str, Any]
-) -> RobotState:
-    """Decode an incremental `prod/LR4/<serial>/activity` JSON payload into `RobotState`."""
-    return _apply_lr4_payload(state, payload, is_activity=True)
+                _apply_register_echo(state, item)

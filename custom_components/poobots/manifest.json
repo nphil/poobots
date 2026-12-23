@@ -1,19 +1,28 @@
 {
   "domain": "poobots",
   "name": "Poobots (Litter-Robot 4)",
-  "codeowners": ["@nphil"],
+  "after_dependencies": [
+    "frontend",
+    "lovelace"
+  ],
+  "bluetooth": [
+    {
+      "service_uuid": "b7ee1c20-dcfd-4208-8813-14845cac5212"
+    }
+  ],
+  "codeowners": [
+    "@nphil"
+  ],
   "config_flow": true,
-  "dependencies": ["bluetooth", "http"],
-  "after_dependencies": ["frontend", "lovelace"],
+  "dependencies": [
+    "bluetooth",
+    "http"
+  ],
   "documentation": "https://github.com/nphil/poobots",
   "integration_type": "hub",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/nphil/poobots/issues",
   "requirements": [],
-  "version": "0.3.2",
-  "bluetooth": [
-    {
-      "service_uuid": "b7ee1c20-dcfd-4208-8813-14845cac5212"
-    }
-  ]
+  "single_config_entry": true,
+  "version": "0.4.0"
 }

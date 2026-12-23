@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
-DOMAIN = "poobots"
-VERSION = "0.3.2"
+import json
+from pathlib import Path
+from typing import Final
+
+DOMAIN: Final = "poobots"
+# manifest.json is the only place the version is written; the card carries a copy
+# that a test keeps in step.
+VERSION: Final[str] = json.loads(
+    Path(__file__).with_name("manifest.json").read_text(encoding="utf-8")
+)["version"]
 ISSUES_URL = "https://github.com/nphil/poobots/issues"
 REPO_URL = "https://github.com/nphil/poobots"
 
@@ -62,7 +70,6 @@ AWS_JOBS_UPDATE_PREFIX_FMT = "$aws/things/{serial}/jobs/"
 CMD_CLEAN_CYCLE = "0x02010201"
 CMD_RESET = "0x02010401"
 CMD_EMPTY_CYCLE = "0x02010801"
-CMD_POWER_TOGGLE = "0x02010101"
 
 # LR4 safe read-only macros (TT=02)
 MACRO_REQUEST_STATE = "0x02A00000"
@@ -70,6 +77,17 @@ MACRO_REQUEST_RSSI = "0x02A10000"
 MACRO_REQUEST_WIFI_EVENT = "0x02A70000"
 MACRO_REQUEST_TOF_BURST = "0x02A90000"
 MACRO_REQUEST_VERSIONS = "0x02AE0000"
+
+# Sent when a robot connects and on a manual refresh: read-only macros plus reads of
+# the hopper, panel brightness and USB registers the state document may not carry.
+REFRESH_COMMANDS: Final[tuple[str, ...]] = (
+    MACRO_REQUEST_STATE,
+    MACRO_REQUEST_VERSIONS,
+    MACRO_REQUEST_RSSI,
+    "0x010C0000",
+    "0x010E0000",
+    "0x01380000",
+)
 
 # STRICT SAFETY BLOCKLIST: Never allow sending these opcodes over MQTT
 UNSAFE_WRITE_OPCODES: frozenset[int] = frozenset({
@@ -79,16 +97,33 @@ UNSAFE_WRITE_OPCODES: frozenset[int] = frozenset({
     0xAD,  # Hardware reset pulse
 })
 
-# LR4 writable settings registers (safe standard UART protocol)
+# LR4 registers (whiskerless devices/litter_robot_4 and esphome-litter-robot agree on
+# these). Anything not listed in protocol._ALLOWED_WRITES can never be written.
+# 0x0F-0x15 are the real-time clock: never write them.
+REG_PANEL_BUTTON = 0x01
+REG_CAT_WEIGHT = 0x09  # signed hundredths of a pound
+REG_HOPPER_ENABLE = 0x0C  # read: 0x0020 idle, 0x0030 not connected, 0x01XX dispensing
+REG_PANEL_BRIGHTNESS = 0x0E  # high byte bright room, low byte dark room (percent)
+REG_CLEAN_CYCLE_WAIT = 0x16  # minutes
+CLEAN_CYCLE_WAIT_MIN: Final = 3
+CLEAN_CYCLE_WAIT_MAX: Final = 30
+REG_CONTROL_LOCK = 0x17
 REG_NIGHT_LIGHT_MODE = 0x18
 REG_NIGHT_LIGHT_BRIGHTNESS = 0x19
-REG_PANEL_BRIGHTNESS = 0x0E
-REG_CLEAN_CYCLE_WAIT = 0x11
-REG_CONTROL_LOCK = 0x13
-REG_SLEEP_MODE = 0x14
-REG_HOPPER_ENABLE = 0x0C
+REG_SLEEP_SCHEDULE = 0x1D  # weekday bitmask, bit 0 = Sunday
+REG_SLEEP_STATUS = 0x32
+REG_ROBOT_STATUS = 0x34
+REG_MOTOR_FAULT = 0x35
+REG_DETECTION_EVENT = 0x37  # 0x10/0x11 curtain clear/blocked, 0x20/0x21 scale
 REG_USB_PORT_POWER = 0x38
-REG_SCALE_TARE = 0x03
+REG_BONNET_REMOVED = 0x3A
+REG_CLEAN_CYCLE_COUNT = 0x3E
+REG_DFI_LEVEL_PERCENT = 0x43
+REG_DFI_FULL = 0x44
+REG_LITTER_DISTANCE_MM = 0x47
+REG_LASER_DIRTY = 0x4C
+
+SLEEP_ALL_DAYS = 0x7F
 
 # STRICT ANTI-BRICK ALLOWLIST FOR OPTION B WIRELESS ESPHOME OTA
 # Only hardware revisions & stock ESP versions proven on real hardware with an 8 MiB

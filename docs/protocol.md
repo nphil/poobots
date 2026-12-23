@@ -80,6 +80,20 @@ Incremental updates and Read responses omit `TT` (`8` chars: `0xRRVVVV`), e.g. `
 | `0xAC` | Mainboard flash erase/write | **NEVER SEND** |
 | `0xAD` | Hardware reset pulse | **NEVER SEND** |
 
+### Settings registers
+
+| Register | Setting | Value |
+|---|---|---|
+| `0x0C` | LitterHopper | `0` off, `1` on |
+| `0x0E` | Panel brightness | high byte = bright room %, low byte = dark room %. Always write both |
+| `0x16` | Clean cycle delay | minutes |
+| `0x17` | Lock the buttons | `0` or `1` |
+| `0x18`, `0x19` | Night light mode (`0` off, `1` on, `2` auto), brightness % | |
+| `0x1D` | Sleep schedule days | bitmask, bit 0 = Sunday, `0x7F` = every day |
+| `0x1E` to `0x2B` | Sleep and wake time per day, Sunday first | minutes after midnight. Equal times mean always asleep |
+
+`0x0F` to `0x15` are the robot's **clock** (weekday, hour, minute, second, day, month, year). Writing a setting there silently changes the time, and with it the sleep schedule.
+
 ### Known Action Commands via Panel Register (`0x01`)
 
 - Clean Cycle: `0x02010201`

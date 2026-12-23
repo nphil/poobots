@@ -1,7 +1,124 @@
 {
+  "entity": {
+    "sensor": {
+      "status": {
+        "default": "mdi:cat",
+        "state": {
+          "clean_cycle": "mdi:rotate-right",
+          "bonnet_removed": "mdi:alert-circle-outline"
+        }
+      },
+      "waste_drawer_level": {
+        "default": "mdi:delete-variant"
+      },
+      "litter_level": {
+        "default": "mdi:layers-triple"
+      },
+      "clean_cycles": {
+        "default": "mdi:counter"
+      },
+      "hopper_level": {
+        "default": "mdi:tray-full"
+      },
+      "hopper_status": {
+        "default": "mdi:tray-arrow-down"
+      },
+      "esp_firmware": {
+        "default": "mdi:chip"
+      },
+      "mainboard_firmware": {
+        "default": "mdi:memory"
+      }
+    },
+    "binary_sensor": {
+      "waste_drawer_full": {
+        "default": "mdi:delete-variant",
+        "state": {
+          "on": "mdi:delete-alert"
+        }
+      },
+      "sleep_mode_active": {
+        "default": "mdi:weather-sunny",
+        "state": {
+          "on": "mdi:weather-night"
+        }
+      },
+      "globe_motor_fault": {
+        "default": "mdi:engine",
+        "state": {
+          "on": "mdi:engine-off"
+        }
+      },
+      "laser_dirty": {
+        "default": "mdi:laser-pointer"
+      },
+      "hopper_empty": {
+        "default": "mdi:tray",
+        "state": {
+          "on": "mdi:tray-alert"
+        }
+      }
+    },
+    "button": {
+      "clean_cycle": {
+        "default": "mdi:rotate-right"
+      },
+      "reset": {
+        "default": "mdi:restart"
+      },
+      "empty_cycle": {
+        "default": "mdi:delete-empty"
+      },
+      "refresh_telemetry": {
+        "default": "mdi:refresh"
+      }
+    },
+    "switch": {
+      "control_lock": {
+        "default": "mdi:lock-open-variant",
+        "state": {
+          "on": "mdi:lock"
+        }
+      },
+      "sleep_mode": {
+        "default": "mdi:weather-night"
+      },
+      "litter_hopper": {
+        "default": "mdi:tray-plus"
+      },
+      "usb_port_power": {
+        "default": "mdi:usb-port"
+      }
+    },
+    "select": {
+      "night_light_mode": {
+        "default": "mdi:lightbulb-night"
+      }
+    },
+    "number": {
+      "night_light_brightness": {
+        "default": "mdi:brightness-6"
+      },
+      "panel_brightness": {
+        "default": "mdi:brightness-4"
+      },
+      "panel_brightness_bright_room": {
+        "default": "mdi:brightness-7"
+      },
+      "clean_cycle_wait_time": {
+        "default": "mdi:timer-outline"
+      }
+    }
+  },
   "services": {
-    "refresh_state": "mdi:refresh",
-    "renew_certificate": "mdi:certificate-outline",
-    "generate_support_report": "mdi:bug-outline"
+    "refresh_state": {
+      "service": "mdi:refresh"
+    },
+    "renew_certificate": {
+      "service": "mdi:certificate-outline"
+    },
+    "generate_support_report": {
+      "service": "mdi:bug-outline"
+    }
   }
 }
