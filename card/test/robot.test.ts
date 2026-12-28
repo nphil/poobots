@@ -88,7 +88,7 @@ test("a prefix finds the whole robot, also entities that were renamed", () => {
 
 test("every scenario gets its own state, a headline and at most one bright button", () => {
   const expected: Record<Scenario, string> = {
-    ready: "ready", used: "ready", cat: "cat_detected", waiting: "waiting", cleaning: "cleaning", dispensing: "cleaning", paused: "paused", drawerFull: "drawer_full",
+    ready: "ready", used: "ready", cat: "cat_detected", waiting: "waiting", cleaning: "cleaning", dispensing: "cleaning", paused: "paused", drawerFull: "drawer_full", drawerUneven: "drawer_full", retrying: "cleaning",
     stopped: "drawer_full", problems: "ready", bonnet: "bonnet_removed", fault: "fault", filter: "filter", sleeping: "sleep", off: "off", offline: "offline",
     hopperLow: "ready", hopperEmpty: "ready", hopperGone: "ready",
   };
@@ -265,12 +265,42 @@ test("levels carry their own notes", () => {
   assert.equal(notes("problems")[1], "Litter: low, hopper empty");
   assert.equal(notes("ready", { [box("sensor.drawer_cycles_until_full")]: "2" })[0], "Drawer: nearly full");
   assert.equal(notes("dispensing")[1], "Litter: adding litter");
-  // One high pile is enough for the robot, so 74% can be full. The heap keeps the volume of the level.
-  const heap = { [box("sensor.waste_drawer_level")]: "74", [box("sensor.drawer_highest_pile")]: "101" };
-  assert.equal(notes("drawerFull", heap)[0], "Drawer: full, one high pile");
-  const { percent, top, sides } = look("drawerFull", heap).robot.drawer;
-  assert.deepEqual([percent, top, sides], [74, 100, 61]);
-  assert.equal(look("ready", { [box("sensor.drawer_highest_pile")]: "unavailable" }).robot.drawer.top, 46);
+  assert.equal(notes("drawerFull")[0], "Drawer: full");
+  assert.equal(notes("drawerUneven")[0], "Drawer: nearly full");
+});
+
+test("the drawer is drawn as the lasers measured it", () => {
+  const drawer = (scenario: Scenario, change = {}) => look(scenario, change).robot.drawer;
+  assert.deepEqual([drawer("drawerUneven").heights, drawer("drawerUneven").measured], [[91, 95, 47], true]);
+  assert.deepEqual(drawer("drawerFull").heights, [91, 107, 66]);
+  // Three readings that do not belong to this level: one got lost, or Reset has just emptied it.
+  const old = drawer("drawerFull", { [box("sensor.waste_drawer_level")]: "74", [box("sensor.drawer_highest_pile")]: "101" });
+  assert.deepEqual([old.measured, old.heights], [false, [61, 100, 61]]);
+  const emptied = drawer("drawerUneven", { [box("sensor.waste_drawer_level")]: "0", [box("binary_sensor.waste_drawer_full")]: "off" });
+  assert.deepEqual([emptied.measured, emptied.heights, emptied.top], [false, [0, 0, 0], 0]);
+  // Older firmware: the average and the highest pile, or the average alone.
+  const older = { [box("sensor.waste_pile_left")]: "unavailable" };
+  assert.deepEqual(drawer("drawerUneven", older).heights, [67.65, 95.7, 67.65]);
+  assert.deepEqual(drawer("ready", { ...older, [box("sensor.drawer_highest_pile")]: "unavailable" }).heights, [46, 46, 46]);
+});
+
+test("called full, but the highest pile is below the line: it goes on, and levelling helps", () => {
+  const { robot, said } = look("drawerUneven");
+  assert.deepEqual([said.headline, said.detail], ["The drawer is nearly full", "Level the pile for about 9 more cleans"]);
+  assert.deepEqual([robot.canClean, robot.drawer.stopped, robot.drawer.over, robot.drawer.tone], [true, false, false, "warn"]);
+  const level = { [box("sensor.waste_pile_left")]: "76", [box("sensor.waste_pile_middle")]: "80", [box("sensor.waste_pile_right")]: "76", [box("sensor.drawer_highest_pile")]: "80" };
+  assert.equal(look("drawerUneven", level).said.detail, "Empty it soon");
+  // Once it has stopped, only emptying helps.
+  assert.deepEqual([look("stopped").robot.drawer.levelled, look("stopped").said.detail], [null, "Empty it, then it goes on by itself"]);
+});
+
+test("over-torque that the robot gets over by itself is part of the clean", () => {
+  const { robot, said, acts: buttons } = look("retrying");
+  assert.deepEqual([robot.status, said.detail, buttons.length], ["cleaning", "Hard to turn, trying again", 0]);
+  assert.ok(robot.secondsLeft! > 110 && !robot.globe.moving);
+  // One that lasts, or that ends the clean, needs a person.
+  assert.equal(look("fault").robot.status, "fault");
+  assert.equal(look("retrying", { [box("sensor.cycle_phase")]: "1" }).robot.status, "fault");
 });
 
 test("the hopper says whether there is litter, never how much", () => {

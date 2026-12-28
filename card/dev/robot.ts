@@ -24,7 +24,10 @@ const BASE: Readonly<Record<string, Entry>> = {
   [`sensor.${P}_drawer_cycles_until_full`]: "12",
   [`sensor.${P}_cycles_since_drawer_full`]: "0",
   [`sensor.${P}_waste_drawer_cycles`]: "21",
-  [`sensor.${P}_drawer_highest_pile`]: "49",
+  [`sensor.${P}_drawer_highest_pile`]: "56.4",
+  [`sensor.${P}_waste_pile_left`]: ["47", percent],
+  [`sensor.${P}_waste_pile_middle`]: ["56", percent],
+  [`sensor.${P}_waste_pile_right`]: ["35", percent],
   [`sensor.${P}_globe_position`]: ["0", { unit_of_measurement: "°" }],
   [`sensor.${P}_cycle_phase`]: "1",
   [`sensor.${P}_cycle_sub_status`]: "1",
@@ -93,7 +96,10 @@ const FULL: Readonly<Record<string, Entry>> = {
   [s("waste_drawer_cycles")]: "35",
   [s("days_until_drawer_full")]: "0",
   [s("drawer_cycles_until_full")]: "0",
-  [s("drawer_highest_pile")]: "100",
+  [s("drawer_highest_pile")]: "107.1",
+  [s("waste_pile_left")]: "91",
+  [s("waste_pile_middle")]: "107",
+  [s("waste_pile_right")]: "66",
 };
 
 export const SCENARIOS = {
@@ -117,6 +123,11 @@ export const SCENARIOS = {
     [b("curtain_detected")]: "on", [b("weight_detected")]: "on", [s("live_scale_weight")]: ["9.1", { unit_of_measurement: "lb" }],
   },
   drawerFull: FULL,
+  // As measured on a real one: called full, but the highest pile has sunk below the line again.
+  drawerUneven: {
+    ...FULL, [s("waste_drawer_level")]: ["77", percent], [s("waste_drawer_cycles")]: "39", [s("drawer_highest_pile")]: "95.7",
+    [s("waste_pile_left")]: "91", [s("waste_pile_middle")]: "95", [s("waste_pile_right")]: "47",
+  },
   stopped: { ...FULL, [s("cycles_since_drawer_full")]: "3", [b("needs_cleaning")]: "on", [s("last_visit")]: { ago: 20 * 60 } },
   problems: {
     [b("cleaning_overdue")]: "on", [b("needs_cleaning")]: "on", [b("hopper_empty")]: "on", [s("hopper_status")]: "Needs refill", [s("hopper_level")]: "0",
@@ -128,6 +139,10 @@ export const SCENARIOS = {
   hopperGone: { [s("hopper_status")]: "Not connected", [s("hopper_level")]: "unknown" },
   bonnet: { [s("status")]: "Bonnet removed", [b("bonnet")]: "off", [s("fault")]: "Bonnet removed" },
   fault: { [s("status")]: "Fault detected", [s("fault")]: "Globe motor over-torque" },
+  retrying: {
+    [s("status")]: ["Fault detected", {}, 1], [s("fault")]: ["Globe motor over-torque", {}, 1], [s("cycle_phase")]: ["2", {}, 11], [s("cycle_sub_status")]: "11",
+    [s("globe_position")]: "-5", [b("needs_cleaning")]: "on", [s("last_visit")]: { ago: 8 * 60 },
+  },
   filter: { [s("status")]: "Filter replacement in progress", [s("cycle_phase")]: "15", [s("globe_position")]: "-180" },
   sleeping: { [s("status")]: "Sleeping", [b("sleeping")]: "on" },
   off: { [s("status")]: "Powered off", [`switch.${P}_power`]: "off" },

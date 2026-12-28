@@ -77,6 +77,10 @@ const RESTING: Partial<Record<Status, true>> = { ready: true, sleep: true, drawe
 const STOPPED: Partial<Record<Status, true>> = { fault: true, paused: true, bonnet_removed: true, filter: true };
 /** The robot refuses to clean until the drawer is emptied and Reset is pressed. */
 const LOCKED: Record<string, true | undefined> = { drawer_full_lockout: true, dfs: true, sdf: true };
+/** Levelling helps when the highest pile is so much above the average. */
+const UNEVEN = 10;
+/** The globe goes on within two seconds after over-torque, or not at all. */
+const RETRY_SECONDS = 30;
 /** The cycle that finds the drawer full and two more; then the robot ignores cats until Reset. */
 const LOCKOUT_CYCLES = 3;
 const SMALLEST_CAT_LB = 1.5;
@@ -129,14 +133,23 @@ export interface Robot {
   /** 0 to 1 of a running cycle. */
   progress: number | null;
   globe: { phase: number | null; angle: number; velocity: number; moving: boolean };
+  /** The globe was too hard to turn. It backs up and tries again. */
+  retrying: boolean;
   /** The globe stands still so the filter can be reached. */
   parked: boolean;
   drawer: {
     percent: number | null;
-    /** The highest pile decides when the robot calls it full; the sides keep the volume right. */
+    /** The highest pile. It decides when the robot calls the drawer full. */
     top: number;
-    sides: number;
+    /** How high the waste lies at the left, in the middle and at the right, seen from the front. */
+    heights: readonly [left: number, middle: number, right: number];
+    /** The robot measured these heights. Otherwise they are only drawn to fit the level. */
+    measured: boolean;
     full: boolean;
+    /** Right now the highest pile is above the line, so every clean brings the stop nearer. Below it the robot stays "full" but goes on. */
+    over: boolean;
+    /** About how many more cleans fit once the pile was levelled, when that is worth it. */
+    levelled: number | null;
     tone: Tone;
     /** It has stopped cleaning because of the drawer. */
     stopped: boolean;
@@ -187,13 +200,16 @@ export function readRobot(states: States, { preset, map }: Found, now: number): 
   const phase = num("cyclePhase");
   const moving = sub === 3 || (num("globeCurrent") ?? 0) > 15;
   const silent = get("mainboardLink") === "off";
+  // Over-torque stops the globe for two seconds, then it goes on, up to three times. Only one that lasts needs a person.
+  const retrying = /torque/i.test(faultText) && phase !== null && phase >= 2 && phase <= 5 && since("fault") < RETRY_SECONDS;
 
   let status: Status = "offline";
   if (isKnown(raw) && !silent) {
     status = STATUS[code] ?? "other";
+    if (retrying && status === "fault") status = "cleaning";
     if (status !== "off" && status !== "offline") {
       if (on("bonnetRemoved") || get("bonnetSeated") === "off") status = "bonnet_removed";
-      else if (hasFault) status = "fault";
+      else if (hasFault && !retrying) status = "fault";
       else if (RESTING[status]) {
         // The globe itself knows best: a message about the start of a cycle can get lost.
         if (paused) status = "paused";
@@ -237,8 +253,16 @@ export function readRobot(states: States, { preset, map }: Found, now: number): 
 
   const drawer = num("wasteDrawer");
   const percent = drawer === null ? null : clamp(drawer, 0, 100);
-  // The level is the average of three piles, but the drawer counts as full as soon as the highest one is.
-  const top = Math.max(percent ?? 0, Math.min(100, num("highestPile") ?? 0));
+  // The level is the average of three piles, but the drawer counts as full as soon as the highest one is. Reset empties the level at once, the piles only with the next clean.
+  const highest = num("highestPile");
+  const top = percent === 0 ? 0 : Math.max(percent ?? 0, Math.min(100, highest ?? 0));
+  const piles = [num("wasteLeft"), num("wasteMiddle"), num("wasteRight")];
+  const measured = percent !== null && piles.every((pile) => pile !== null) && Math.abs(piles.reduce<number>((sum, pile) => sum + pile!, 0) / 3 - percent) <= 3;
+  const sides = Math.max(0, (3 * (percent ?? 0) - top) / 2);
+  const over = drawerFull && (highest === null || highest > 100 || (percent ?? 0) >= 100);
+  // Levelled, the highest pile is as high as the average and grows on at the pace it had.
+  const drawerCycles = num("drawerCycles");
+  const room = percent && drawerCycles ? Math.floor(((100 - percent) * drawerCycles) / top) : 0;
   const litter = num("litterLevel");
 
   const hopperState = get("hopperEnabled");
@@ -279,19 +303,23 @@ export function readRobot(states: States, { preset, map }: Found, now: number): 
     waitMinutes: wait,
     secondsLeft: left,
     progress,
+    retrying,
     globe: { phase: step, angle, velocity: turning && !atEnd ? direction(step) * SPEED : 0, moving: turning && !atEnd },
     parked: status === "filter" && parked,
     drawer: {
       percent,
       top,
-      sides: Math.max(0, (3 * (percent ?? 0) - top) / 2),
+      heights: measured ? (piles as [number, number, number]) : [sides, top, sides],
+      measured,
       full: drawerFull,
-      tone: drawerFull || (percent ?? 0) >= 85 ? "bad" : (percent ?? 0) >= 65 ? "warn" : "ok",
+      over,
+      levelled: !stopped && top >= 85 && top - (percent ?? 0) >= UNEVEN && room >= 3 ? room : null,
+      tone: over || stopped || (percent ?? 0) >= 85 ? "bad" : drawerFull || (percent ?? 0) >= 65 ? "warn" : "ok",
       stopped,
       beforeStop: drawerFull && sinceFull !== null ? Math.max(0, LOCKOUT_CYCLES - sinceFull) : null,
       cyclesLeft: num("cyclesUntilFull"),
       daysLeft: num("daysUntilFull"),
-      cycles: num("drawerCycles"),
+      cycles: drawerCycles,
     },
     litter: { percent: litter === null ? null : clamp(litter, 0, 100), low: litter !== null && litter <= 25 },
     hopper: hopperHere ? { fill: hopperFill, stuck: /jam|fault|ot amps/.test(hopperText), running: hopperRuns } : null,

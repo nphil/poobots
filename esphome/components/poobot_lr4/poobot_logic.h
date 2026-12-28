@@ -967,9 +967,15 @@ class GlobeTracker {
     this->advance_(now);
     if (sub_status == this->sub_status_)
       return;
-    // Stopped on the way back by a cat, it stays where it is.
-    if (this->turning())
-      this->position_ = sub_status == OVER_TORQUE ? this->position_ - direction(this->phase_) * LOST : this->position(now);
+    // An older answer can cross with the message, which then seems to come twice. It counts once.
+    const bool again = this->over_torque_ && now - this->over_torque_at_ < TURNS_BACK_MS;
+    if (this->turning() && sub_status == OVER_TORQUE && !again) {
+      this->position_ -= direction(this->phase_) * LOST;
+      this->over_torque_ = true;
+      this->over_torque_at_ = now;
+    } else if (this->turning()) {
+      this->position_ = this->position(now);  // a cat stopped it on the way back, so it stays there
+    }
     this->turning_back_ = false;
     this->sub_status_ = sub_status;
     this->rest_();
@@ -1027,8 +1033,8 @@ class GlobeTracker {
   float position_{NAN};
   float magnet_{NAN};  // the last reading's, if it was at one
   float current_{0.0f};
-  uint32_t at_{0}, current_at_{0}, turned_back_at_{0};
-  bool turning_back_{false};
+  uint32_t at_{0}, current_at_{0}, turned_back_at_{0}, over_torque_at_{0};
+  bool turning_back_{false}, over_torque_{false};
   uint16_t sub_status_{0};
   uint8_t phase_{0};
 };

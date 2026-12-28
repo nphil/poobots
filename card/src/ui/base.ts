@@ -65,7 +65,6 @@ export const shared = css`
   .problem .icon { color: var(--lu-danger); }
   .bar { position: relative; display: block; height: 7px; border-radius: 999px; background: var(--lu-track-off); }
   .bar i { position: absolute; inset: 0 auto 0 0; min-width: 8px; border-radius: inherit; background: var(--tone, var(--lu-positive)); transition: width 400ms var(--lu-ease); }
-  .bar b { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -3px; border-radius: 2px; background: var(--tone, var(--lu-positive)); }
   .ok { --tone: var(--lu-positive); }
   .warn { --tone: var(--lu-warning); }
   .bad { --tone: var(--lu-danger); }

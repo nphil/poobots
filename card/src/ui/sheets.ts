@@ -61,15 +61,7 @@ const footer = css`
 `;
 
 export class PoobotDrawerSheet extends LevelSheet {
-  static styles = [
-    shared,
-    footer,
-    css`
-      ol { display: flex; flex-direction: column; gap: 4px; list-style: none; counter-reset: step; }
-      li { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 8px 14px; border-radius: var(--lu-radius-row); background: var(--lu-tile); counter-increment: step; line-height: 1.35; }
-      li::before { content: counter(step); flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--lu-glass-raised); font-weight: 600; }
-    `,
-  ];
+  static styles = [shared, footer];
   protected readonly page = "drawer";
   protected readonly level = "wasteDrawer";
 
@@ -79,17 +71,14 @@ export class PoobotDrawerSheet extends LevelSheet {
     const level = c.robot && levels(c.robot)[0]!;
     const note = level?.note ? level.note.replace(/^./, (letter) => letter.toUpperCase()) : "";
     return this.sheet("Waste drawer", note, () => {
-      const facts = [drawer!.top - (drawer!.percent ?? 0) >= 5 ? `Highest pile ${Math.round(drawer!.top)}%` : "", drawer!.cycles === null ? "" : `${plural(Math.round(drawer!.cycles), "clean")} since it was emptied`].filter(Boolean);
+      const facts = [!drawer!.measured && drawer!.top - (drawer!.percent ?? 0) >= 5 ? `Highest pile ${Math.round(drawer!.top)}%` : "", drawer!.cycles === null ? "" : `${plural(Math.round(drawer!.cycles), "clean")} since it was emptied`].filter(Boolean);
       return html`
         <section class="gauge ${drawer!.tone}">
           <div><strong>${drawer!.percent === null ? "Not known" : `${Math.round(drawer!.percent)}%`}</strong><span class="quiet">${facts.join(", ")}</span></div>
-          <span class="bar"><i style=${`width:${drawer!.percent ?? 0}%`}></i>${level!.mark === null ? nothing : html`<b style=${`left:${level!.mark}%`}></b>`}</span>
+          ${drawer!.measured && drawer!.percent
+            ? html`<poobot-drawer .robot=${c.robot} .shell=${c.config.shell ?? "white"} .dark=${c.hass!.themes?.darkMode === true}></poobot-drawer>`
+            : html`<span class="bar"><i style=${`width:${drawer!.percent ?? 0}%`}></i></span>`}
         </section>
-        <section><h3>Emptying it</h3><ol>
-          <li>Pull the drawer out and change the bag</li>
-          <li>Slide it back in, all the way</li>
-          <li>Press the button below, so the robot knows</li>
-        </ol></section>
         ${this.week("The drawer's level over the last week")}
       `;
     }, () => {

@@ -74,7 +74,7 @@ export class PoobotHub extends Part {
         <div class="levels">
           ${levels(r).map((level) => html`<button class="level ${level.tone} ${level.loud ? "loud" : ""}" @click=${() => c.open(level.page)}>
             <span>${level.label}</span><span class="note">${level.note}</span><strong>${level.percent === null ? "" : `${Math.round(level.percent)}%`}</strong>${renderIcon("mdi:chevron-right")}
-            <span class="bar"><i style=${level.percent ? `width:${level.percent}%` : "width:0;min-width:0"}></i>${level.mark === null ? nothing : html`<b style=${`left:${level.mark}%`}></b>`}</span>
+            <span class="bar"><i style=${level.percent ? `width:${level.percent}%` : "width:0;min-width:0"}></i></span>
           </button>`)}
         </div>
         ${this.notices()}

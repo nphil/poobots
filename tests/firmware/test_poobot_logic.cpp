@@ -995,6 +995,8 @@ static void globe() {
         CHECK(stuck.position(ms(told)) > -14);
       }
       stuck.on_sub_status(11, ms(told));
+      stuck.on_sub_status(3, ms(told + 0.1));  // an older answer
+      stuck.on_sub_status(11, ms(told + 0.3));
       const float start = stuck.position(ms(on));
       CHECK(std::fabs(start - (-186 + rest * 3.54)) < 4 && !stuck.turning());
       stuck.on_sub_status(3, ms(on));

@@ -2,6 +2,7 @@
 import { LuButton, LuChoice, LuHoldButton, LuRoot, LuSetting, LuSheet, LuSlider, LuSwitch, defineElements } from "lucent-ha";
 import { PoobotCard } from "./card.ts";
 import { PoobotDay } from "./ui/day.ts";
+import { PoobotDrawer } from "./ui/drawer.ts";
 import { PoobotCardEditor } from "./ui/editor.ts";
 import { PoobotHopper } from "./ui/hopper.ts";
 import { PoobotHub } from "./ui/hub.ts";
@@ -14,6 +15,7 @@ import { version } from "../package.json";
 const ELEMENTS: Record<string, CustomElementConstructor> = {
   "poobot-picture": PoobotPicture,
   "poobot-hopper": PoobotHopper,
+  "poobot-drawer": PoobotDrawer,
   "poobot-day": PoobotDay,
   "poobot-trend": PoobotTrend,
   "poobot-drawer-sheet": PoobotDrawerSheet,

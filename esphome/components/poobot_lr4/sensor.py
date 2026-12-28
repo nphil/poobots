@@ -147,8 +147,8 @@ DERIVED = {
     ),
 }
 
-# The three spots at which the drawer is measured, in the mainboard's order
-PILES = ("waste_pile_1", "waste_pile_2", "waste_pile_3")
+# The three spots at which the drawer is measured, in the mainboard's order, seen from the front
+PILES = ("waste_pile_right", "waste_pile_middle", "waste_pile_left")
 
 CONFIG_SCHEMA = HUB_SCHEMA.extend(
     {

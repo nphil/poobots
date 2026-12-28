@@ -11,7 +11,14 @@ const at = (degrees: number, radius: number): string => {
 const LIGHT_BAR = `M${at(-65, 117)}A117 117 0 0 1 ${at(-45, 117)}`;
 
 /** The recess at the front of the drawer, used as a window into it: its lowest point and its height. */
-export const WINDOW = { bottom: 290, height: 28 };
+export const WINDOW = { left: 84, width: 152, bottom: 290, height: 28 };
+
+/** The top of the waste: through its height (as y) at the left, in the middle and at the right, and level towards the walls. */
+export function crest([left, middle, right]: readonly number[], x: number, width: number): string {
+  const at = (share: number): string => (x + share * width).toFixed(1);
+  const [a, b, c] = [left!.toFixed(1), middle!.toFixed(1), right!.toFixed(1)];
+  return `M${at(0)} ${a}H${at(0.2)}C${at(0.35)} ${a} ${at(0.35)} ${b} ${at(0.5)} ${b}S${at(0.65)} ${c} ${at(0.8)} ${c}H${at(1)}`;
+}
 const RECESS = "M90 259Q160 264 230 259V267C229 281 214 288.500 190 290H130C106 288.500 91 281 90 267Z";
 const BODY = "M63.500 203C64 225 66 250 70.500 280C73 296 76 309 79 316C83 325 90 329 101 331.500C118 334.500 138 335 160 335S202 334.500 219 331.500C230 329 237 325 241 316C244 309 247 296 249.500 280C254 250 256 225 256.500 203Z";
 

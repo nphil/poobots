@@ -51,10 +51,12 @@ Using the ESP32 → STM32 wiring uncovered from stock `ESP 1.4.4` (`0x400dedb4` 
 | `Display` | `0x3E` | Front control panel LED driver |
 | `EEProm` | `0xD8` | Board EEPROM / identification |
 | `IO EXP` | `0xA0` | I/O expander (toggles individual ToF `XSHUT` pins during boot addressing) |
-| `ToFx` | `0x92` / `0x52` | Default VL53L0X boot address before reassignment |
-| `ToF1` | `0x52` (7-bit `0x29`) | Curtain Laser 1 (ST VL53L0X) |
-| `ToF2` | `0x54` (7-bit `0x2A`) | Curtain Laser 2 (ST VL53L0X) |
-| `ToF3` | `0x56` (7-bit `0x2B`) | Curtain Laser 3 (ST VL53L0X) |
+| `ToFx` | `0x92` / `0x52` | Default ST laser boot address before reassignment |
+| `ToF1` | `0x52` (7-bit `0x29`) | Curtain Laser 1 (ST VL53L1X family) |
+| `ToF2` | `0x54` (7-bit `0x2A`) | Curtain Laser 2 (ST VL53L1X family) |
+| `ToF3` | `0x56` (7-bit `0x2B`) | Curtain Laser 3 (ST VL53L1X family) |
+
+The lasers are of the VL53L1X family, not VL53L0X: the code sets their region of interest (chip registers `0x007F` and `0x0080`, optical centre `0x013E`), which the VL53L0X does not have.
 
 *(This explains why legacy Laserboard version register `0x7E` returns `0.0.0.0` on `LR4S`.)*
 
@@ -94,10 +96,11 @@ The STM32H563 implements **83 active READ registers** (4-byte jump tables at `0x
 | **`0x2C`** | **R/W** | `0x08002C58` / `0x08002C6C` | **Ambient Light Auto-Dim Thresholds:** `(high_pct << 8) \| low_pct` (range `1–100`, defaults `40%` / `70%`, saved persistently in EEPROM slots `7` & `8`) |
 | **`0x38`** | **R/W** | `0x0800E3C0` / `0x0800E3CC` | **Hidden 5 V / 1 A USB-A Port Power Switch** (`0` = OFF, `1` = ON, saved persistently in EEPROM slot `0x16` and echoed back!) |
 | **`0x39`** | **R** | `0x0800E430` | **USB-A Port Over-Current Fault Flag** (`0` = OK) |
-| **`0x41`–`0x4C`** | **R** | `0x08004D98`–`0x08004E04` | Complete 12-register DFI / Waste Drawer block: `0x41`=reset pending, `0x42`=drawer cycles, `0x43`=fill % (average of three piles, `mm * 100 / 140`), `0x44`=drawer full, `0x45`=cycles since full (from `3` on the robot ignores cats), `0x46`=drawer cycles when it was first full, `0x47`=live litter distance (mm), **`0x48`/`0x49`/`0x4A`=average/highest/lowest of the three piles in mm** (no positions: which laser saw what is not reported), `0x4B`=was above 30% since it was emptied, **`0x4C`=dirty laser warning flag**. See section 7 |
+| **`0x41`–`0x4C`** | **R** | `0x08004D98`–`0x08004E04` | Complete 12-register DFI / Waste Drawer block: `0x41`=reset pending, `0x42`=drawer cycles, `0x43`=fill % (average of three piles, `mm * 100 / 140`), `0x44`=drawer full, `0x45`=cycles since full (from `3` on the robot ignores cats), `0x46`=drawer cycles when it was first full, `0x47`=live litter distance (mm), **`0x48`/`0x49`/`0x4A`=average/highest/lowest of the three piles in mm** (for each spot see `0x67`), `0x4B`=was above 30% since it was emptied, **`0x4C`=dirty laser warning flag**. See section 7 |
 | **`0x4E` / `0x4F`** | **R** | `0x0800B074` / `0x0800B068` | `robotCycleState` (quantized cycle step `0..21`) & `robotCycleStatus` |
 | **`0x55`** | **R** | `0x08009FD9` | **Hopper Motor Current (`mA`)** — ADC `ch[6]` (`0–220 mA` scale; complements `0x54` Globe Motor Current) |
 | **`0x5E` / `0x64`** | **R** | `0x08009478` | Globe Motor **current metrics** (`× 100.0f` — centiamps / `0.01 A`) |
+| **`0x67`** | **event** | `0x08004F0A` | **The three waste piles, one by one**, sent after every measured cycle and not readable: `0x01PP`, `0x02PP`, `0x03PP`, `PP` = `mm * 100 / 140` (can exceed 100). Seen from the front `1` is the right, `2` the middle, `3` the left. Seen live: `47`, `95`, `91` with a fill of 77% |
 | **`0x69`** | **R** | `0x080082F0` | Calibrated litter-bed ToF baseline (`401–499 mm`, saved in EEPROM slot `0x7E` as `mm - 400`) |
 | **`0x77` / `0x78` / `0x7B`** | **R** | `0x0800E8E8` / `0x0800AEC8` / `0x0800CFB0` | `0x77`=board tag (`"ZZ"`), `0x78`=factory-default/first-boot RTC flag, `0x7B`=RTC config index (`0..13`) |
 | **`0x9A`–`0x9C`** | **R** | `0x08005078` | 3× **signed 16-bit** factory/calibrated waste-drawer ToF zero offsets (`-70..+70 mm`, EEPROM slots `0x7B`–`0x7D`) |
@@ -141,6 +144,8 @@ The STM32 automatically pushes `0x4E` (`Cycle Phase`) and `0x4F` (`Cycle Sub-Sta
 | Clockwise | `3` (8 s), `4` (60 s), `6` (46 s, emptying the globe), `10` (2 s), `15` (8 s), `17` (3 s), `19` (8 s), `20` (60 s), `21` (20 s) |
 | None | `1`, `11`, `13` |
 
+**Over-torque.** More than `500 mA` for a fifth of a second (table entry `500.0`, `20` ticks of 10 ms) makes the globe turn **back** for 4 s (`400` ticks, `0x080091D6`). Nothing announces that: phase and sub-status stay as they are, only the current drops from near the limit to about `80 mA`. Then come sub-status `11` and the fault, two seconds of rest, and it goes on. Recorded twice at about `-19°`; both times it had turned back to about `-3°`. Whisker documents three tries, then it returns home. A normal cycle peaks at `300` to `360 mA`.
+
 ---
 
 ## 6. Front Arch Light Bar & LED Control (`0x0800610C`–`0x08006338`)
@@ -159,9 +164,10 @@ The STM32 automatically pushes `0x4E` (`Cycle Phase`) and `0x4F` (`Cycle Sub-Sta
 
 ## 7. Waste Drawer & Litter Math (`0x080052A8` & `0x0800837C`)
 
-- **Waste piles (`0x43`, `0x48`–`0x4A`; `0x08005390`):** During the dump-port pass each of the 3 downward-facing lasers gives one pile height, `675 mm - distance`, offset by the 3 signed zero-offsets (`0x9A`–`0x9C`, `-70..+70 mm`). `0x4A` is the lowest of them, `0x49` the highest and `0x48` the average, all in mm. `0x43` is the average in percent of the `140.0 mm` drawer height. Verified live over 47 cycles: `117` / `148` / `130` mm with a fill of `92%`.
+- **Waste piles (`0x43`, `0x48`–`0x4A`; `0x08005390`):** While the open globe passes over the drawer, the **middle** laser looks at three spots in turn (`0x080014E0`: a 4x4 region of interest around SPAD `0xC1`, `0xC7` and `0x3A`, about 10 degrees apart). The farthest distance seen at each spot gives its pile height, `675 mm - distance`, offset by the 3 signed zero-offsets (`0x9A`–`0x9C`, `-70..+70 mm`). `0x4A` is the lowest of them, `0x49` the highest and `0x48` the average, all in mm. `0x43` is the average in percent of the `140.0 mm` drawer height. Verified live over 47 cycles: `117` / `148` / `130` mm with a fill of `92%`.
 - **Drawer full (`0x44`; `0x08004E58`):** Decided after every measured cycle. Set when the highest pile is **above 140 mm** or the fill reaches 100%, so one lump is enough: seen live at a fill of `90%` and of `74%`. Cleared when neither holds any more and the fill is below 75%. When the fill was above 30% (`0x4B`) and now is below 20%, the robot takes the drawer for emptied and starts counting anew, also without Reset.
-- **Cycles since full (`0x45`):** Every cycle that measures a full drawer adds one, the first one included. From `2` on the light bar blinks (`0x08004FF0`). From `3` on the idle state no longer looks at the scale and the entrance (`0x0800C7E2`), and the catch-up after the sleep hours is skipped too (`0x0800C0F8`): **the status stays Ready, cats are ignored and nothing is cleaned until Reset.**
+- **Cycles since full (`0x45`):** Every cycle that measures a full drawer adds one, the first one included. From `2` on the light bar blinks (`0x08004FF0`). From `3` on the idle state no longer looks at the scale and the entrance (`0x0800C7E2`), and the catch-up after the sleep hours is skipped too (`0x0800C0F8`): **the status stays Ready, cats are ignored and nothing is cleaned until Reset.** Reset keeps the old numbers aside and brings them back when the next measurement still finds more than 20% (`0x08004E26`).
+- **Nothing aims the waste.** The pile heights are only read by the registers above; the cycle uses the full flag and the counter alone, and always stops at the same angle.
 - **Litter Bed Baseline (`0x69`):** Validated between `401 mm` and `499 mm` and persisted in EEPROM slot `0x7E` (`distance_mm - 400`).
 
 ---

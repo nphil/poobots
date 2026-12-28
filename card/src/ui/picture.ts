@@ -7,8 +7,9 @@ import { CX, CY, RADIUS, bed, clumpsAt, layClumps, settle } from "../core/litter
 import type { Clump } from "../core/litter.ts";
 import type { Robot } from "../core/robot.ts";
 import { lightOf } from "../core/words.ts";
-import { ART, WINDOW } from "./art.ts";
+import { ART, WINDOW, crest } from "./art.ts";
 import { shell } from "./base.ts";
+import { waste } from "./drawer.ts";
 import { showHopper, tank } from "./hopper.ts";
 
 /** The globe turns so slowly that more pictures a second than this cannot be told apart. */
@@ -23,8 +24,8 @@ export class PoobotPicture extends LitElement {
     dark: { type: Boolean, reflect: true },
     active: { type: Boolean },
   };
-  static styles = [shell, tank, css`
-    :host { display: block; min-width: 0; --waste: #8f8878; --waste-light: #b9b1a0; --clump: #857b6c; --clump-light: #a89d8c; --fur: #d2c9bd; --fur-low: #a69c8f; --fur-high: #efe9e0; --light: transparent; }
+  static styles = [shell, tank, waste, css`
+    :host { display: block; min-width: 0; --clump: #857b6c; --clump-light: #a89d8c; --fur: #d2c9bd; --fur-low: #a69c8f; --fur-high: #efe9e0; --light: transparent; }
     svg { display: block; width: 100%; height: 100%; overflow: visible; transition: opacity var(--lu-motion-layer, 220ms) ease; }
     svg[data-asleep] { opacity: 0.55; }
     [data-part="globe"] { visibility: hidden; }
@@ -36,8 +37,6 @@ export class PoobotPicture extends LitElement {
     [data-part="cat"] { opacity: 0; transition: opacity 260ms ease; }
     [data-cat] [data-part="cat"] { opacity: 1; }
     [data-part="light"] { transition: stroke 260ms ease; }
-    [data-full="warn"] { --waste: #a08a55; --waste-light: #cdb679; }
-    [data-full="bad"] { --waste: #a5604f; --waste-light: #d58d7a; }
     [data-part="drops"], [data-part="pour"] { visibility: hidden; }
     [data-pouring] [data-part="pour"] { visibility: visible; }
     @media (prefers-reduced-motion: no-preference) {
@@ -104,11 +103,9 @@ export class PoobotPicture extends LitElement {
     this.style.setProperty("--light", { blue: "#2f6bff", red: "#f0402f", green: "#22c55e", yellow: "#f5b301", purple: "#8b5cf6", off: "transparent" }[light.color]);
     this.parts["night"]![0]!.setAttribute("opacity", light.color === "off" ? "0" : String(this.night));
 
-    const level = (percent: number): string => (WINDOW.bottom - (Math.min(100, percent) / 100) * WINDOW.height).toFixed(1);
-    const [side, top] = [level(r.drawer.sides), level(r.drawer.top)];
-    const crest = `M84 ${side}C118 ${side} 130 ${top} 160 ${top}S202 ${side} 236 ${side}`;
-    this.parts["crest"]![0]!.setAttribute("d", r.drawer.percent ? crest : "");
-    this.parts["waste"]![0]!.setAttribute("d", r.drawer.percent ? `${crest}V294H84Z` : "");
+    const waste = r.drawer.percent ? crest(r.drawer.heights.map((percent) => WINDOW.bottom - (Math.min(108, percent) / 100) * WINDOW.height), WINDOW.left, WINDOW.width) : "";
+    this.parts["crest"]![0]!.setAttribute("d", waste);
+    this.parts["waste"]![0]!.setAttribute("d", waste && `${waste}V294H${WINDOW.left}Z`);
 
     // Only a new reading counts as news: an old one seen again would hold the globe back.
     const { angle, velocity } = r.globe;
@@ -182,7 +179,7 @@ export class PoobotPicture extends LitElement {
   /** A clump lands in the drawer. */
   private drop(index: number): void {
     const x = CX + (index % 2 ? 18 : -14) * (index > 1 ? 1.6 : 0.6);
-    const top = WINDOW.bottom - ((this.robot?.drawer.top ?? 0) / 100) * WINDOW.height - 3;
+    const top = WINDOW.bottom - (Math.min(100, this.robot?.drawer.heights[1] ?? 0) / 100) * WINDOW.height - 3;
     this.parts["drops"]![0]!.animate(
       [{ transform: `translate(${x}px, 248px)`, visibility: "visible" }, { transform: `translate(${x}px, ${Math.max(266, top)}px)`, visibility: "visible" }],
       { duration: 380, delay: 160, easing: "cubic-bezier(0.5, 0, 0.9, 0.6)", fill: "backwards" },

@@ -85,6 +85,7 @@ export function say(r: Robot, now: number, locale: Locale, who = ""): Said {
       return { headline: r.wakesAt ? `Sleeping until ${clockOf(r.wakesAt, locale)}` : "Sleeping", detail: r.used ? "Cleans up when it wakes" : visit };
     case "drawer_full":
       if (r.drawer.stopped) return { headline: "Stopped, the drawer is full", detail: "Empty it, then it goes on by itself" };
+      if (!r.drawer.over) return { headline: "The drawer is nearly full", detail: r.drawer.levelled ? `Level the pile for about ${r.drawer.levelled} more cleans` : "Empty it soon" };
       return { headline: "The drawer is full", detail: r.drawer.beforeStop ? `Cleans ${r.drawer.beforeStop === 1 ? "once" : `${r.drawer.beforeStop} times`} more, then it stops` : "Empty it soon" };
     case "cat_detected":
       return { headline: scale ? `Cat inside, ${scale}` : "Cat inside", detail: r.automatic && r.waitMinutes ? `Cleans ${r.waitMinutes} min after the visit` : "" };
@@ -95,7 +96,7 @@ export function say(r: Robot, now: number, locale: Locale, who = ""): Said {
     case "waiting":
       return { headline: r.secondsLeft === null ? "Waiting to clean" : `Cleaning in ${countdown(r.secondsLeft)}`, detail: "Gives the litter time to clump" };
     case "cleaning":
-      return { headline: r.secondsLeft === null ? "Cleaning" : `Cleaning, ${countdown(r.secondsLeft)} left`, detail: r.hopper?.running ? "Adding litter" : (STEP_WORDS[r.globe.phase ?? 0] ?? "") };
+      return { headline: r.secondsLeft === null ? "Cleaning" : `Cleaning, ${countdown(r.secondsLeft)} left`, detail: r.retrying ? "Hard to turn, trying again" : r.hopper?.running ? "Adding litter" : (STEP_WORDS[r.globe.phase ?? 0] ?? "") };
     case "paused":
       if (r.catInside) return { headline: scale ? `Paused, cat inside, ${scale}` : "Paused, cat inside", detail: "Goes on when the cat has left" };
       return r.canResume ? { headline: "Paused", detail: "Goes on by itself in a moment" } : { headline: "Paused", detail: "Something is in the way" };
@@ -203,8 +204,6 @@ export interface Level {
   page: "drawer" | "litter";
   label: string;
   percent: number | null;
-  /** A second mark on the bar: the highest pile. */
-  mark: number | null;
   note: string;
   /** The note needs you. */
   loud: boolean;
@@ -215,14 +214,15 @@ export function levels(r: Robot): Level[] {
   const { drawer, litter } = r;
   const hopper = hopperWords(r);
   const forecast =
-    drawer.full ? (drawer.percent !== null && drawer.percent < 80 ? "full, one high pile" : "full")
+    drawer.over || drawer.stopped ? "full"
+    : drawer.full ? "nearly full"
     : drawer.cyclesLeft !== null && drawer.cyclesLeft <= 2 ? "nearly full"
     : drawer.daysLeft !== null && drawer.daysLeft > 0 ? (drawer.daysLeft < 1.5 ? "about a day left" : `about ${Math.round(drawer.daysLeft)} days left`)
     : drawer.cyclesLeft !== null && drawer.cyclesLeft > 0 ? `about ${plural(drawer.cyclesLeft, "cycle")} left`
     : "";
   return [
-    { page: "drawer", label: "Drawer", percent: drawer.percent, mark: drawer.percent !== null && drawer.top - drawer.percent >= 5 ? drawer.top : null, note: forecast, loud: drawer.tone !== "ok", tone: drawer.tone },
-    { page: "litter", label: "Litter", percent: litter.percent, mark: null, note: [litter.low ? "low" : "", hopper.note].filter(Boolean).join(", "), loud: litter.low || hopper.tone !== "ok", tone: litter.low ? "warn" : "ok" },
+    { page: "drawer", label: "Drawer", percent: drawer.percent, note: forecast, loud: drawer.tone !== "ok", tone: drawer.tone },
+    { page: "litter", label: "Litter", percent: litter.percent, note: [litter.low ? "low" : "", hopper.note].filter(Boolean).join(", "), loud: litter.low || hopper.tone !== "ok", tone: litter.low ? "warn" : "ok" },
   ];
 }
 
@@ -250,7 +250,8 @@ const LIGHTS: Readonly<Record<Status, Light>> = {
   off: { color: "off", blink: false },
   offline: { color: "off", blink: false },
 };
-export const lightOf = (r: Robot): Light => (r.silent ? LIGHTS.offline : LIGHTS[r.status]);
+/** After the first clean that found the drawer full it does not blink yet. */
+export const lightOf = (r: Robot): Light => (r.silent ? LIGHTS.offline : r.status === "drawer_full" && r.drawer.beforeStop === 2 ? LIGHTS.ready : LIGHTS[r.status]);
 
 export interface Fact {
   role: Role;
