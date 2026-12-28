@@ -272,6 +272,12 @@ sensor:
       name: "Days Until Drawer Full"
     drawer_highest_pile:
       name: "Drawer Highest Pile"
+    waste_pile_1:
+      name: "Waste Pile 1"
+    waste_pile_2:
+      name: "Waste Pile 2"
+    waste_pile_3:
+      name: "Waste Pile 3"
     drawer_cycles:
       name: "Waste Drawer Cycles"
     cycles_since_full:

@@ -147,11 +147,15 @@ DERIVED = {
     ),
 }
 
+# The three spots at which the drawer is measured, in the mainboard's order
+PILES = ("waste_pile_1", "waste_pile_2", "waste_pile_3")
+
 CONFIG_SCHEMA = HUB_SCHEMA.extend(
     {
         cv.Optional(key): schema
         for key, (_, schema) in (READINGS | DERIVED).items()
     }
+    | {cv.Optional(key): _reading(icon="mdi:triangle-outline", **_PERCENT) for key in PILES}
 )
 
 
@@ -163,3 +167,6 @@ async def to_code(config: ConfigType) -> None:
     for key, (setter, _) in DERIVED.items():
         if conf := config.get(key):
             cg.add(getattr(hub, setter)(await sensor.new_sensor(conf)))
+    for spot, key in enumerate(PILES):
+        if conf := config.get(key):
+            cg.add(hub.set_waste_pile(spot, await sensor.new_sensor(conf)))

@@ -92,6 +92,7 @@ struct Board {
   bool broken{false}, curtain_stuck{false};
   uint64_t clear_since{0}, weight_since{0}, curtain_since{0}, phase_ends{0}, turn_ends{0}, stopped_at{0}, heartbeat{0}, powered_up{0};
   double globe{0};  // degrees, as in GlobeTracker
+  uint64_t too_hard{NEVER};  // when the motor has to pull too hard
   uint64_t last_visit{0}, own_clean{0}, owner_said_no{0}, hopper_ends{0};
   bool owner_wants_cycle{false};  // the next start command is upstream's button, not ours
   int own_cleans{0};  // started by the module since that visit
@@ -126,6 +127,7 @@ struct Board {
     this->phase_ends = this->turn_ends + RESTS[value] + (value == 4 && chance(300) ? 12 * SEC : 0);
     if (value == 3)
       this->waste.clear();
+    this->too_hard = (value == 2 || value == 4) && chance(60) ? sim::now_ms + pick(3, 45) * SEC : NEVER;
     this->tell(REG_CYCLE_PHASE, value);
     if (value == 3 && ++this->dumped >= this->room) {
       this->since_full = this->dumped - this->room + 1;
@@ -236,23 +238,48 @@ struct Board {
         }
       }
     } else if (this->turning()) {
-      if (this->detects() && !this->paused) {
+      if (this->detects() && !this->paused && !this->gives_way()) {
         this->paused = true;
         this->stopped_at = now;
         this->set_sub(4);
       } else if (this->paused && now - this->clear_since >= 15 * SEC) {
         this->paused = false;
+        if (this->too_hard != NEVER)
+          this->too_hard += now - this->stopped_at;
         this->phase_ends += now - this->stopped_at;
         this->turn_ends += now - this->stopped_at;
         this->set_sub(now < this->turn_ends ? 3 : 12);
+      } else if (!this->paused && now >= this->too_hard) {
+        this->give_way_(now - this->too_hard);
       } else if (!this->paused && now >= this->phase_ends) {
         this->next_phase_();
       } else if (!this->paused && now >= this->turn_ends && this->sub == 3) {
         this->set_sub(12);
       }
       if (this->turning() && this->sub == 3)
-        this->globe += GlobeTracker::direction(this->phase) * 3.54 * STEP / 1000;
+        this->globe += GlobeTracker::direction(this->phase) * (this->gives_way() ? -3.54 : 3.54) * STEP / 1000;
     }
+  }
+  bool gives_way() const { return sim::now_ms >= this->too_hard; }
+  // Over-torque, as recorded: back for 4.4 seconds, then the message, two seconds of rest, and on again.
+  void give_way_(uint64_t since) {
+    if (since == 4400) {
+      this->tell(0x35, 4);
+      this->set_sub(11);
+    } else if (since >= 6400) {
+      this->too_hard = NEVER;
+      this->phase_ends += 6400 + 4400;
+      this->turn_ends += 6400 + 4400;
+      this->tell(0x35, 0);
+      this->set_sub(3);
+    }
+  }
+  uint16_t motor_() const {
+    if (this->sub != 3)
+      return 0;
+    if (this->gives_way())
+      return pick(79, 142);
+    return this->too_hard != NEVER && this->too_hard - sim::now_ms < 1100 ? pick(420, 502) : pick(240, 360);
   }
   // The sensor for the globe's two magnets. The real one sees each for a second, seldom for two.
   uint16_t magnet() const {
@@ -389,6 +416,7 @@ struct Board {
       case REG_CYCLE_PHASE: return this->phase;
       case REG_CYCLE_SUB_STATUS: return this->sub;
       case REG_HALL: return this->magnet();
+      case REG_GLOBE_CURRENT: return this->motor_();
       case REG_SLEEP_DAY_MASK: return this->mask;
       case REG_SLEEPING: return this->sleeping;
       case REG_DRAWER_FULL: return this->since_full > 0;

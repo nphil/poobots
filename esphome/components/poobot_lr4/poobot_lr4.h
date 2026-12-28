@@ -45,6 +45,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   void set_drawer_cycles_left(sensor::Sensor *sensor) { this->drawer_cycles_left_ = sensor; }
   void set_hopper_level(sensor::Sensor *sensor) { this->hopper_level_ = sensor; }
   void set_globe_position(sensor::Sensor *sensor) { this->globe_position_ = sensor; }
+  void set_waste_pile(uint8_t spot, sensor::Sensor *sensor) { this->waste_piles_[spot] = sensor; }
   void set_drawer_days_left(sensor::Sensor *sensor) { this->drawer_days_left_ = sensor; }
 
   void set_scale_ready(binary_sensor::BinarySensor *sensor) { this->scale_ready_ = sensor; }
@@ -109,6 +110,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   void publish_hopper_();
   void publish_drawer_();
   void publish_globe_(uint32_t now);
+  void publish_piles_();
   void publish_numbers_();
   void publish_sleep_();
   void write_(uint8_t reg, uint16_t value);
@@ -130,7 +132,7 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   float sent_[READING_COUNT];
   sensor::Sensor *visit_duration_{nullptr}, *visit_weight_{nullptr}, *cycle_duration_{nullptr},
       *cycle_peak_current_{nullptr}, *drawer_cycles_left_{nullptr}, *drawer_days_left_{nullptr},
-      *globe_position_{nullptr}, *hopper_level_{nullptr};
+      *globe_position_{nullptr}, *hopper_level_{nullptr}, *waste_piles_[WastePiles::SPOTS]{};
   binary_sensor::BinarySensor *scale_ready_{nullptr}, *usb_fault_{nullptr}, *laser_dirty_{nullptr},
       *hopper_empty_{nullptr}, *cleaning_overdue_{nullptr}, *needs_cleaning_{nullptr}, *mainboard_link_{nullptr};
   text_sensor::TextSensor *hopper_status_{nullptr}, *last_visit_{nullptr}, *last_cycle_{nullptr},
@@ -144,9 +146,11 @@ class PoobotLr4 final : public Component, public Parented<litter_robot4::LitterR
   OverdueWatch overdue_;
   HopperMonitor hopper_;
   WasteDrawer drawer_;
+  WastePiles piles_;
   GlobeTracker globe_;
   SleepPlan sleep_plan_;
-  ESPPreferenceObject visit_pref_, queue_pref_, cycle_pref_, cleaning_pref_, hopper_pref_, drawer_pref_;
+  ESPPreferenceObject visit_pref_, queue_pref_, cycle_pref_, cleaning_pref_, hopper_pref_, drawer_pref_,
+      piles_pref_;
   VisitRecord last_visit_record_{0, 0, NAN, false};
   CycleRecord last_cycle_record_{};
   VisitQueue visit_queue_{};

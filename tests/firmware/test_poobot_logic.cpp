@@ -973,6 +973,54 @@ static void globe() {
   CHECK(std::fabs(emptying.position(30000) - 106.2f) < 0.1f);
   emptying.on_phase(7, 30000);
   CHECK(std::fabs(emptying.position(50000) - 35.4f) < 0.1f);
+  // Over-torque, twice recorded: seconds from the start to the last reading near the limit, the first after it, the
+  // message, and going on, and how long it then still turned to -186.
+  constexpr double STUCK[][5] = {{5.4, 6.5, 9.65, 11.65, 51.7}, {5.4, 6.4, 10.4, 12.2, 51.9}};
+  for (const auto &[high, low, told, on, rest] : STUCK) {
+    for (const bool noticed : {true, false}) {
+      GlobeTracker stuck;
+      stuck.on_sub_status(1, ms(-8));
+      stuck.on_phase(1, ms(-8));
+      stuck.on_sub_status(3, ms(0));
+      stuck.on_phase(2, ms(0));
+      stuck.on_motor_current(300, ms(high - 1));
+      if (noticed) {
+        stuck.on_motor_current(480, ms(high));
+        CHECK(std::fabs(stuck.position(ms(high)) + high * 3.54) < 0.1);
+        stuck.on_motor_current(83, ms(low));
+        const float turned = stuck.position(ms(low));
+        stuck.on_sub_status(3, ms(low + 0.5));  // it is asked every second
+        CHECK(stuck.position(ms(low + 1)) > turned);  // on its way back, before the robot says so
+        CHECK(!stuck.on_magnet(28, ms(told - 0.2)));
+        CHECK(stuck.position(ms(told)) > -14);
+      }
+      stuck.on_sub_status(11, ms(told));
+      const float start = stuck.position(ms(on));
+      CHECK(std::fabs(start - (-186 + rest * 3.54)) < 4 && !stuck.turning());
+      stuck.on_sub_status(3, ms(on));
+      CHECK(std::fabs(stuck.position(ms(on + rest)) + 186) < 4);
+    }
+  }
+  // A cat steps in while it turns back.
+  GlobeTracker both;
+  both.on_sub_status(1, 0);
+  both.on_phase(1, 0);
+  both.on_sub_status(3, 0);
+  both.on_phase(2, 0);
+  both.on_motor_current(480, 10000);
+  both.on_motor_current(90, 11000);
+  both.on_sub_status(4, 12000);
+  CHECK(std::fabs(both.position(90000) + 28.3f) < 0.1f);
+  // A strange reading without the message changes nothing for long.
+  GlobeTracker fine;
+  fine.on_sub_status(1, 0);
+  fine.on_phase(1, 0);
+  fine.on_sub_status(3, 0);
+  fine.on_phase(2, 0);
+  fine.on_motor_current(718, 10000);
+  fine.on_motor_current(0, 11000);
+  CHECK(fine.position(12000) > -30);
+  CHECK(std::fabs(fine.position(20000) + 70.8f) < 0.1f);
   // Restarted in the middle of a cycle: unknown until the first magnet.
   GlobeTracker restarted;
   restarted.on_phase(4, 0);
@@ -981,6 +1029,20 @@ static void globe() {
   CHECK(restarted.on_magnet(28, 19800) && std::isnan(restarted.position(19800)));
   CHECK(!restarted.on_magnet(28, 20000));
   CHECK(std::fabs(restarted.position(22000) - 1.08f) < 0.01f);
+}
+
+static void piles() {
+  WastePiles piles;
+  CHECK(!piles.on_pile(0x0146) && !piles.on_pile(0x0263));
+  CHECK(piles.on_pile(0x0347));
+  CHECK(piles.memory().percent[0] == 70 && piles.memory().percent[1] == 99 && piles.memory().percent[2] == 71);
+  // Lost ones: the old three stay, because half a measurement is none.
+  CHECK(!piles.on_pile(0x0110) && !piles.on_pile(0x0311));
+  CHECK(!piles.on_pile(0x0212) && !piles.on_pile(0x0313));
+  CHECK(piles.memory().percent[0] == 70 && piles.memory().percent[2] == 71);
+  CHECK(!piles.on_pile(0x0000) && !piles.on_pile(0x0410) && !piles.on_pile(0x01FF));
+  CHECK(!piles.on_pile(0x0101) && !piles.on_pile(0x0202) && piles.on_pile(0x0303));
+  CHECK(piles.memory().percent[2] == 3);
 }
 
 static void recovery() {
@@ -1002,6 +1064,7 @@ int main() {
   hopper();
   drawer();
   globe();
+  piles();
   commands();
   sleep_schedule();
   recovery();

@@ -126,6 +126,7 @@ void PoobotLr4::setup() {
   this->cleaning_pref_ = global_preferences->make_preference<CleaningMemory>(fnv1_hash("poobot_lr4_cleaning"));
   this->hopper_pref_ = global_preferences->make_preference<HopperMemory>(fnv1_hash("poobot_lr4_hopper"));
   this->drawer_pref_ = global_preferences->make_preference<DrawerMemory>(fnv1_hash("poobot_lr4_drawer"));
+  this->piles_pref_ = global_preferences->make_preference<PilesMemory>(fnv1_hash("poobot_lr4_piles"));
   const uint32_t now = millis();
   HopperMemory hopper{};
   if (this->hopper_pref_.load(&hopper))
@@ -133,6 +134,11 @@ void PoobotLr4::setup() {
   DrawerMemory drawer{};
   if (this->drawer_pref_.load(&drawer))
     this->drawer_.restore(drawer);
+  PilesMemory piles{};
+  if (this->piles_pref_.load(&piles)) {
+    this->piles_.restore(piles);
+    this->publish_piles_();
+  }
   CleaningMemory cleaning{};
   if (this->cleaning_pref_.load(&cleaning))
     this->overdue_.restore(cleaning, now);
@@ -311,6 +317,7 @@ void PoobotLr4::on_register_(uint8_t reg, uint16_t value) {
       break;
     case REG_GLOBE_CURRENT:
       this->cycles_.on_motor_current(value);
+      this->globe_.on_motor_current(value, now);
       break;
     case REG_HOPPER:
       this->on_hopper_(value);
@@ -334,6 +341,12 @@ void PoobotLr4::on_register_(uint8_t reg, uint16_t value) {
     case REG_DRAWER_FULL:
       this->drawer_.on_full(value != 0);
       this->publish_drawer_();
+      break;
+    case REG_WASTE_PILE:
+      if (this->piles_.on_pile(value)) {
+        this->piles_pref_.save(&this->piles_.memory());
+        this->publish_piles_();
+      }
       break;
     case REG_CYCLES_SINCE_FULL:
       if (!this->sure_since_full_.agree(value)) {
@@ -927,6 +940,13 @@ void PoobotLr4::publish_drawer_() {
   publish(this->drawer_cycles_left_, this->drawer_.cycles_left());
   if (const uint32_t epoch = this->epoch_(); epoch != 0)
     publish(this->drawer_days_left_, this->drawer_.days_left(epoch));
+}
+
+void PoobotLr4::publish_piles_() {
+  for (uint8_t i = 0; i < WastePiles::SPOTS; i++) {
+    if (this->waste_piles_[i] != nullptr)
+      this->waste_piles_[i]->publish_state(this->piles_.memory().percent[i]);
+  }
 }
 
 void PoobotLr4::publish_globe_(uint32_t now) {

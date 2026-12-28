@@ -52,6 +52,7 @@ enum Reg : uint8_t {
   REG_CURTAIN_LEFT = 0x58,
   REG_CURTAIN_CENTER = 0x59,
   REG_CURTAIN_RIGHT = 0x5A,
+  REG_WASTE_PILE = 0x67,
   REG_MAINBOARD_VERSION = 0x7F,
 };
 
@@ -933,12 +934,20 @@ class HopperMonitor {
 // zero clockwise (emptying). The mainboard does not tell. But every one of its steps turns one way, it says
 // when the motor runs, the speed is constant, and one magnet passes the sensor at home and one where the
 // waste drops. With that, recorded cycles end within two degrees of where they began.
+//
+// The one exception is over-torque. When the motor has to pull too hard, the mainboard turns the globe back
+// for a good four seconds, stops, and only then says so. The current gives it away at once: it falls from
+// near the limit of 500 mA to almost nothing, because now the litter helps.
 class GlobeTracker {
  public:
   static constexpr float SPEED = 3.54f;           // degrees a second
   static constexpr float HOME_MAGNET = -6.0f;     // coming back from the waste position; it rests just past it
   static constexpr float WASTE_MAGNET = -180.0f;  // or 180, when it came the other way
   static constexpr float LATE = 6.0f;  // a magnet is read once a second, so this much says nothing
+  static constexpr uint16_t OVER_TORQUE = 11;
+  static constexpr float LOST = 32.0f;  // by turning back instead of on, as in two recordings
+  static constexpr float STRUGGLES_MA = 400.0f, HELPED_MA = 150.0f;
+  static constexpr uint32_t TURNS_BACK_MS = 6000;  // at most; when no over-torque follows, it was something else
 
   // -1 counterclockwise, 1 clockwise, 0 for steps in which nothing turns.
   static int direction(uint8_t phase) {
@@ -956,13 +965,29 @@ class GlobeTracker {
   }
   void on_sub_status(uint16_t sub_status, uint32_t now) {
     this->advance_(now);
+    if (sub_status == this->sub_status_)
+      return;
+    // Stopped on the way back by a cat, it stays where it is.
+    if (this->turning())
+      this->position_ = sub_status == OVER_TORQUE ? this->position_ - direction(this->phase_) * LOST : this->position(now);
+    this->turning_back_ = false;
     this->sub_status_ = sub_status;
     this->rest_();
+  }
+  void on_motor_current(float milliamps, uint32_t now) {
+    if (this->turning() && this->current_ >= STRUGGLES_MA && milliamps < HELPED_MA) {
+      this->turning_back_ = true;
+      this->turned_back_at_ = this->current_at_;
+    }
+    this->current_ = milliamps;
+    this->current_at_ = now;
   }
   // Returns true to be read again at once: a single reading may be somebody else's answer, so two must agree
   // before the position gives way. A magnet stays in sight for about a second.
   bool on_magnet(float percent, uint32_t now) {
     this->advance_(now);
+    if (this->turning_back_)
+      return false;
     // It reads 48 to 50 between the magnets, 21 to 33 at home, and 60 to 78 where the waste drops.
     float magnet = NAN;
     if (this->turning() && percent >= 58.0f && percent <= 85.0f) {
@@ -983,7 +1008,9 @@ class GlobeTracker {
   // Unknown after a restart in the middle of a cycle, until a magnet passes.
   float position(uint32_t now) {
     this->advance_(now);
-    return this->position_;
+    const uint32_t back = now - this->turned_back_at_;
+    this->turning_back_ = this->turning_back_ && back <= TURNS_BACK_MS;
+    return this->turning_back_ ? this->position_ - direction(this->phase_) * SPEED * 2 * back / 1000.0f : this->position_;
   }
 
  protected:
@@ -999,7 +1026,9 @@ class GlobeTracker {
 
   float position_{NAN};
   float magnet_{NAN};  // the last reading's, if it was at one
-  uint32_t at_{0};
+  float current_{0.0f};
+  uint32_t at_{0}, current_at_{0}, turned_back_at_{0};
+  bool turning_back_{false};
   uint16_t sub_status_{0};
   uint8_t phase_{0};
 };
@@ -1007,6 +1036,42 @@ class GlobeTracker {
 // ---------------------------------------------------------------------------
 // Waste drawer
 // ---------------------------------------------------------------------------
+
+struct PilesMemory {
+  uint8_t percent[3];
+} __attribute__((packed));
+
+// How high the waste lies at the three spots that the middle laser looks at through the open globe, in percent
+// of the height at which the drawer counts as full. The mainboard sends them once, right after it has measured
+// the drawer, and nobody can ask for them again, so they are kept in flash.
+class WastePiles {
+ public:
+  static constexpr uint8_t SPOTS = 3, HIGHEST = 182;  // 255 mm
+
+  void restore(const PilesMemory &memory) { this->memory_ = memory; }
+  const PilesMemory &memory() const { return this->memory_; }
+
+  // The high byte says which spot it is, counted from one. Returns true when all three have come.
+  bool on_pile(uint16_t value) {
+    const uint8_t spot = value >> 8, height = value & 0xFF;
+    if (spot < 1 || spot > SPOTS || height > HIGHEST)
+      return false;
+    // One that got lost must not leave the height of an earlier measurement among the new ones.
+    this->next_ = spot == 1 ? 1 : spot == this->next_ ? this->next_ : 0;
+    if (this->next_ == 0)
+      return false;
+    this->coming_.percent[spot - 1] = height;
+    if (this->next_++ < SPOTS)
+      return false;
+    this->next_ = 0;
+    this->memory_ = this->coming_;
+    return true;
+  }
+
+ protected:
+  PilesMemory memory_{}, coming_{};
+  uint8_t next_{0};
+};
 
 struct DrawerMemory {
   uint32_t base_epoch;  // when counting started, normally the last time the drawer was emptied
