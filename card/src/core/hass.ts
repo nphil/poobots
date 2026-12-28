@@ -13,7 +13,7 @@ export interface Hass {
   states: States;
   entities?: Record<string, { entity_id: string; device_id?: string | null; platform?: string } | undefined>;
   devices?: Record<string, { name?: string | null; name_by_user?: string | null; sw_version?: string | null } | undefined>;
-  config?: { components?: string[] };
+  config?: { components?: string[]; time_zone?: string };
   locale?: { language?: string; time_format?: string };
   language?: string;
   themes?: { darkMode?: boolean };

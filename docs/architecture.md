@@ -36,7 +36,7 @@ flowchart LR
 
 ## Which cat was it, and alerts
 
-The robot reports weights, not cats. [`examples/cat_visits.yaml`](../examples/cat_visits.yaml) matches each visit to the nearer cat and ignores unclear ones; it triggers on the time of the visit so equal weights and restarts are handled. [`examples/alerts.yaml`](../examples/alerts.yaml) covers the alerts worth a phone notification.
+The robot reports weights, not cats. [`examples/cat_visits.yaml`](../examples/cat_visits.yaml) matches each visit to the nearer cat and ignores unclear ones; it triggers on the time of the visit so equal weights and restarts are handled. The scale is off by up to a pound when a cat leans on the rim, so cats of nearly the same weight need something that sees them, for example a camera; the card takes its word through `visits` ([card.md](card.md)). [`examples/alerts.yaml`](../examples/alerts.yaml) covers the alerts worth a phone notification.
 
 ## Pairing without the integration
 

@@ -5,6 +5,10 @@
 # It triggers on the time of the visit, not on the weight, so two visits with the same weight both
 # count. The firmware keeps the visits made while Home Assistant is away and hands them over one by
 # one; the helper remembers the last one handled, so none is counted twice.
+#
+# The scale is off by up to a pound when a cat leans on the rim, so cats less than about two pounds
+# apart get mixed up. Something that sees the cat does better: give each cat an input_datetime, set it
+# to the time of the visit, and name it as `visits` in the card (docs/card.md).
 input_number:
   cat_a_weight: { name: Cat A weight, min: 2, max: 30, step: 0.01, unit_of_measurement: lb }
   cat_b_weight: { name: Cat B weight, min: 2, max: 30, step: 0.01, unit_of_measurement: lb }
@@ -56,9 +60,13 @@ automation:
           - condition: template
             value_template: "{{ cat != '' }}"
         then:
-          - action: input_number.set_value
+          - alias: Follow the cat's weight slowly, so one odd visit cannot make it the other cat's
+            action: input_number.set_value
             target: { entity_id: "input_number.{{ cat }}_weight" }
-            data: { value: "{{ weight | round(2) }}" }
+            data:
+              value: >
+                {% set usual = states('input_number.' ~ cat ~ '_weight') | float %}
+                {{ (usual + (weight - usual) / 5) | round(2) }}
           - alias: A visit just before midnight, or during a long outage, was not today
             if:
               - condition: template

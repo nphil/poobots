@@ -85,7 +85,7 @@ async def test_every_visit_counts_once(hass: HomeAssistant, clock: Pass, visits:
     assert _count(hass) == (2, 0)
     await _visit(hass, clock, now + timedelta(minutes=20), "11.7")
     assert _count(hass) == (2, 1)
-    assert hass.states.get("input_number.cat_b_weight").state == "11.7"
+    assert hass.states.get("input_number.cat_b_weight").state == "11.94", "one visit moves it a little"
 
     last = hass.states.get("sensor.poobot_last_visit").state
     for _ in range(3):
@@ -124,7 +124,7 @@ async def test_kilograms(hass: HomeAssistant, clock: Pass, visits: None) -> None
     """A weight shown in kilograms still finds the right cat."""
     await _visit(hass, clock, dt_util.now(), "5.44", "kg")
     assert _count(hass) == (0, 1)
-    assert hass.states.get("input_number.cat_b_weight").state == "11.99"
+    assert hass.states.get("input_number.cat_b_weight").state == "12.0"
 
 
 async def test_visits_belong_to_their_day(

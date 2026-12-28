@@ -18,6 +18,7 @@ const SCHEMA = [
         fields: {
           name: { label: "Name", required: true, selector: { text: {} } },
           weight: { label: "Usual weight", selector: { entity: { filter: [{ domain: ["input_number", "number", "sensor"] }] } } },
+          visits: { label: "Last visit, when something else than the scale recognises this cat", selector: { entity: { filter: [{ domain: ["input_datetime", "sensor"] }] } } },
           picture: { label: "Picture", selector: { entity: { filter: [{ domain: ["image", "person", "camera"] }] } } },
           color: { label: "Colour, for example #3fa7a0", selector: { text: {} } },
         },
@@ -43,7 +44,7 @@ const SCHEMA = [
 const LABELS: Record<string, string> = { device_id: "Robot", name: "Name", shell: "Colour of the robot", cats: "Cats", links: "My own links in the settings", settings_hash: "Open my own pop-up for settings" };
 const HELP: Record<string, string> = {
   device_id: "Leave empty to find it automatically",
-  cats: "The visit's weight decides who it was",
+  cats: "The visit's weight decides who it was, unless each cat has its own record of visits",
   links: "A pop-up of this dashboard, or a path in Home Assistant",
   settings_hash: "For example #my-settings. Leave empty to use the built-in settings",
 };

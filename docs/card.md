@@ -11,7 +11,7 @@ All optional, and all but `prefix`, `preset` and `entities` are in the dashboard
 | `device_id` | found automatically | Which robot, when you have several |
 | `name` | the device's name | Title on the card |
 | `shell` | `white` | `black` for a black robot |
-| `cats` | none | A list of `name`, `weight` (an entity with that cat's usual weight), `picture` (an image, person or camera entity, or an address) and `color`. The visit's weight decides who it was |
+| `cats` | none | A list of `name`, `weight` (an entity with that cat's usual weight), `visits` (an entity with the time of that cat's latest visit, see below), `picture` (an image, person or camera entity, or an address) and `color`. The visit's weight decides who it was, unless there are `visits` |
 | `links` | none | Your own places at the end of the first settings page: a list of `name`, `detail` and `path`, a pop-up of the dashboard (`#my-alerts`) or a path in Home Assistant |
 | `settings_hash` | none | The gear opens your own pop-up (for example `#my-settings`) instead of the built-in settings |
 | `prefix` | none | Find entities by the start of their id, for setups without a device |
@@ -25,6 +25,10 @@ cats:
     weight: input_number.cat_a_weight
     picture: image.cat_a
 ```
+
+### When the scale cannot tell two cats apart
+
+Cats less than about two pounds apart get mixed up by weight. If something else recognises them, a camera for example, let it write down whose visit it was: give each cat a date and time helper, set it to the state of `Last Visit` when the visit was that cat's, and name it as `visits`. From the first record on only the records count, and a visit in none of them is "not sure who"; older visits still go by weight.
 
 ## How it finds entities
 
@@ -47,7 +51,7 @@ With `device_id` or `prefix` the card shows that robot or none; it never falls b
 - Believe **Ready** when the globe reports that it turns.
 - Say **Ready for a new filter** before the globe is parked (phase 15).
 - Claim success. Every press and every change is followed until the robot shows that it obeyed (`Ops` of the toolkit). If it does not within 8 seconds, the card says so and puts the old value back.
-- Guess a cat. A weight between two cats, or without a match within 1.2 lb, stays "not sure who".
+- Guess a cat. A visit nobody recorded, and without records a weight between two cats or without a match within 1.2 lb, stays "not sure who".
 
 Emptying the globe has to be held or confirmed. The firmware checks the same rules again before it acts.
 

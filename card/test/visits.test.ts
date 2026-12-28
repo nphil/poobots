@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { States } from "../src/core/hass.ts";
-import { cleanedAfter, readDiary, whose } from "../src/core/visits.ts";
+import { cleanedAfter, nameVisits, readDiary, whose } from "../src/core/visits.ts";
 import type { Change } from "../src/core/visits.ts";
 
 const MAP = { lastVisit: "sensor.last_visit", catWeight: "sensor.weight", visitDuration: "sensor.duration", lastCycle: "sensor.last_cycle", lastCycleResult: "sensor.result" };
@@ -41,10 +41,30 @@ test("nothing recorded, nothing claimed", () => {
 test("a visit gets a name only when the weight is clear", () => {
   const cats = [{ name: "Luna", weight: "a" }, { name: "Milo", weight: "b" }, { name: "Ghost" }];
   const states: States = { a: { entity_id: "a", state: "7.9", attributes: {} }, b: { entity_id: "b", state: "4", attributes: { unit_of_measurement: "kg" } } };
-  assert.equal(whose(7.7, cats, states), 0);
-  assert.equal(whose(8.9, cats, states), 1);
-  assert.equal(whose(8.35, cats, states), -1, "right between the two");
-  assert.equal(whose(12, cats, states), -1, "neither of them");
-  assert.equal(whose(null, cats, states), -1);
-  assert.equal(whose(7.9, [], states), -1);
+  assert.equal(whose({ weight: 7.7 }, cats, states), 0);
+  assert.equal(whose({ weight: 8.9 }, cats, states), 1);
+  assert.equal(whose({ weight: 8.35 }, cats, states), -1, "right between the two");
+  assert.equal(whose({ weight: 12 }, cats, states), -1, "neither of them");
+  assert.equal(whose({ weight: null }, cats, states), -1);
+  assert.equal(whose({ weight: 7.9 }, [], states), -1);
+});
+
+test("a recorded visit is that cat's, whatever the scale says", () => {
+  const cats = [{ name: "Luna", weight: "a", visits: "luna.visits" }, { name: "Milo", weight: "b", visits: "milo.visits" }];
+  const states: States = { a: { entity_id: "a", state: "7.9", attributes: {} }, b: { entity_id: "b", state: "9.6", attributes: {} } };
+  const { visits } = readDiary(NIGHT, MAP, {});
+  // One helper without a time zone, as Home Assistant's date and time helpers are, and one sensor with. Records began after the first visit.
+  const local = (time: string): string => new Date(at(time) - 5 * 3_600_000).toISOString().slice(0, 19).replace("T", " ");
+  const history = { "luna.visits": [{ at: at("05:20:00"), value: "unknown" }], "milo.visits": [{ at: at("05:20:00"), value: local("01:00:00") }, { at: at("05:33:37"), value: local("05:33:05") }] };
+  nameVisits(visits, cats, history, "Etc/GMT+5");
+  assert.deepEqual(visits.map((visit) => visit.cat), [undefined, 1, -1]);
+  assert.deepEqual(visits.map((visit) => whose(visit, cats, states)), [0, 1, -1], "by weight only before there were records");
+  nameVisits(visits, cats, { "luna.visits": [{ at: at("05:20:00"), value: new Date(at("05:44:00")).toISOString() }] }, "Etc/GMT+5");
+  assert.deepEqual(visits.map((visit) => visit.cat), [undefined, -1, 0]);
+});
+
+test("without records only the weight counts", () => {
+  const { visits } = readDiary(NIGHT, MAP, {});
+  nameVisits(visits, [{ name: "Luna", weight: "a" }], {});
+  assert.ok(visits.every((visit) => visit.cat === undefined));
 });

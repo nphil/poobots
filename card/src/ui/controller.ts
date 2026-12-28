@@ -6,7 +6,7 @@ import { readRobot } from "../core/robot.ts";
 import type { Robot } from "../core/robot.ts";
 import { findRobot } from "../core/roles.ts";
 import type { Found, RobotConfig, Role } from "../core/roles.ts";
-import { DIARY_ROLES, fetchHistory, readDiary, whose } from "../core/visits.ts";
+import { DIARY_ROLES, fetchHistory, nameVisits, readDiary, whose } from "../core/visits.ts";
 import type { CatConfig, Diary, Visit } from "../core/visits.ts";
 import { weighs } from "../core/words.ts";
 import type { Page, Press } from "../core/words.ts";
@@ -82,7 +82,7 @@ export class Controller {
     this.hass = hass;
     if (!before || before.entities !== hass.entities || !this.found.map.status) this.found = findRobot(hass, this.config);
     else {
-      const ids = [...Object.values(this.found.map), ...this.cats.flatMap((cat) => [cat.weight, cat.picture])];
+      const ids = [...Object.values(this.found.map), ...this.cats.flatMap((cat) => [cat.weight, cat.visits, cat.picture])];
       if (before.themes === hass.themes && before.locale === hass.locale && ids.every((id) => !id || before.states[id] === hass.states[id])) return;
     }
     this.look();
@@ -117,7 +117,7 @@ export class Controller {
     // A countdown moves every second; "20 min ago" only needs a look now and then.
     clearTimeout(this.clock);
     this.clock = window.setTimeout(() => this.look(), this.robot.secondsLeft === null ? 30_000 : 1000);
-    const marker = `${this.state("lastVisit")?.state} ${this.state("lastCycle")?.state}`;
+    const marker = [this.state("lastVisit"), this.state("lastCycle"), ...this.cats.map((cat) => this.hass!.states[cat.visits ?? ""])].map((one) => one?.state).join();
     if (this.found.map.lastVisit && marker !== this.diaryFor) {
       clearTimeout(this.reading);
       this.reading = window.setTimeout(() => void this.readDiary(), this.diaryFor ? RECORDED_MS : 0);
@@ -127,9 +127,13 @@ export class Controller {
 
   private async readDiary(): Promise<void> {
     const { map } = this.found;
-    const ids = DIARY_ROLES.map((role) => map[role]).filter((id) => id !== undefined);
+    const { cats, hass } = this;
+    const ids = [...DIARY_ROLES.map((role) => map[role]), ...cats.map((cat) => cat.visits)].filter((id): id is string => Boolean(id));
     try {
-      this.diary = readDiary(await fetchHistory(this.hass!, ids, Date.now() - WEEK_MS), map, this.hass!.states);
+      const history = await fetchHistory(hass!, ids, Date.now() - WEEK_MS);
+      const diary = readDiary(history, map, hass!.states);
+      nameVisits(diary.visits, cats, history, hass!.config?.time_zone);
+      this.diary = diary;
     } catch (error) {
       console.warn("Poobot: no history", error);
       this.reading = window.setTimeout(() => {
@@ -180,7 +184,7 @@ export class Controller {
   }
 
   catOf(visit: Visit): CatConfig | undefined {
-    return this.cats[whose(visit.weight, this.cats, this.hass!.states)];
+    return this.cats[whose(visit, this.cats, this.hass!.states)];
   }
 
   /** What a visitor weighed, in the owner's unit, or nothing. */

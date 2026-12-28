@@ -5,8 +5,10 @@ import type { Entities, Role } from "./roles.ts";
 
 export interface CatConfig {
   name: string;
-  /** An entity with this cat's usual weight: the visit's weight decides who it was. */
+  /** An entity with this cat's usual weight: decides who it was when nobody kept a record. */
   weight?: string;
+  /** An entity with the time of this cat's latest visit, set by whoever knows better than the scale, for example a camera. */
+  visits?: string;
   /** A person, image or camera entity, or a web address. */
   picture?: string;
   color?: string;
@@ -18,6 +20,8 @@ export interface Visit {
   /** In pounds. */
   weight: number | null;
   seconds: number | null;
+  /** Index of the cat it was recorded for, -1 when it was for none of them. Missing for a visit from before there were records. */
+  cat?: number;
 }
 
 export interface Clean {
@@ -79,13 +83,30 @@ export function readDiary(history: Record<string, Change[]>, map: Entities, stat
   return { visits: inOrder(visits.values()), cleans: inOrder(cleans.values()), since: of("lastVisit")[0]?.at ?? Infinity };
 }
 
+/** Fills in who the visits were recorded for. A record is the time of a visit, with a time zone or in the one Home Assistant runs in. */
+export function nameVisits(visits: readonly Visit[], cats: readonly CatConfig[], history: Record<string, Change[]>, timeZone?: string): void {
+  const records = cats.map((cat) => (cat.visits && history[cat.visits]) || []);
+  const since = Math.min(...records.map((record) => record[0]?.at ?? Infinity));
+  const local = new Intl.DateTimeFormat("sv-SE", { timeZone, dateStyle: "short", timeStyle: "medium" });
+  const times = records.map((record) => new Set(record.map(({ value }) => {
+    const time = /(Z|[+-]\d\d:?\d\d)$/.test(value) ? toTime(value) : null;
+    return time === null ? value : local.format(time);
+  })));
+  for (const visit of visits) {
+    if (visit.at < since) continue;
+    const when = local.format(visit.at);
+    visit.cat = times.findIndex((one) => one.has(when));
+  }
+}
+
 /** Further from every cat than this, it was somebody else, or two at once. */
 const STRANGER_LB = 1.2;
 /** Closer to call than this, nobody knows. */
 const TOSS_UP_LB = 0.15;
 
-/** Index of the cat a weight belongs to, or -1 when that is not clear. */
-export function whose(weight: number | null, cats: readonly CatConfig[], states: States): number {
+/** Index of the cat a visit belongs to, or -1 when that is not clear. */
+export function whose({ cat, weight }: Pick<Visit, "cat" | "weight">, cats: readonly CatConfig[], states: States): number {
+  if (cat !== undefined) return cat;
   if (weight === null) return -1;
   const distances = cats
     .map((cat, index) => {
