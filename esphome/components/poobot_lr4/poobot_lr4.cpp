@@ -362,6 +362,8 @@ void PoobotLr4::on_register_(uint8_t reg, uint16_t value) {
       }
       break;
     case litter_robot4::REG_CLEAN_CYCLE_COUNT:
+      if (value == 0)
+        break;  // nonsense: a robot that has never cleaned has nothing to count
       if (!this->sure_count_.agree(value)) {
         this->read_(reg);
         break;
