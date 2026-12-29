@@ -40,7 +40,7 @@ esphome compile tests/firmware/poobot-ci.yaml      # ESPHome 2026.12+
 
 1. Set one version everywhere: `manifest.json`, `card/package.json` (then `npm install --package-lock-only && npm run build` in `card/`), `poobots_version` and the example `ref:` in `esphome/stage2/poobot-base.yaml`. A test fails when they differ.
 2. Commit, tag `vX.Y.Z`, push, `gh release create`. The firmware packages fetch `poobot_lr4` from that tag, so tag before building the images.
-3. Build `poobot-improv.yaml` and Stage 1 Improv, attach the images, `SHA256SUMS.txt` and `poobot-improv-manifest.json`.
+3. Build `poobot-improv.yaml` and Stage 1 Improv, attach the images, `SHA256SUMS.txt` and `poobot-improv-manifest.json`. If nothing but the version changed under `esphome/`, attach the six files of the last release as they are: robots check the manifest of the latest release, and nobody should install the same firmware twice.
 4. Update the integration through the Home Assistant Marketplace and restart Home Assistant.
 
 ## Safety rules
