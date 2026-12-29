@@ -32,6 +32,12 @@ function behave(hass: FakeHass): void {
       later(3500, () => hass.set(`sensor.${P}_hopper_status`, "Ready"));
     } else if (id.endsWith("_reset")) {
       later(900, () => {
+        // With weight on the scale the first press only zeroes it.
+        if (hass.states[`binary_sensor.${P}_weight_detected`]?.state === "on") {
+          hass.set(`sensor.${P}_live_scale_weight`, "0.0");
+          hass.set(`binary_sensor.${P}_weight_detected`, "off");
+          return;
+        }
         hass.set(`binary_sensor.${P}_waste_drawer_full`, "off");
         hass.set(`sensor.${P}_cycles_since_drawer_full`, "0");
         hass.set(`sensor.${P}_waste_drawer_cycles`, "0");

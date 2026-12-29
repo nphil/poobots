@@ -22,7 +22,7 @@ export class PoobotHub extends Part {
       .headline { font: 600 24px/1.2 var(--lu-font); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-wrap: balance; }
       .detail { min-height: 1.4em; color: var(--lu-ink-2); font-size: var(--lu-type-body); line-height: 1.4; overflow-wrap: anywhere; }
       .act { display: flex; align-items: center; gap: 10px; min-height: 48px; }
-      .act > poobot-lu-button { flex: 1 1 0; min-width: 0; }
+      .act > poobot-lu-button, .act > poobot-lu-hold-button { flex: 1 1 0; min-width: 0; }
       .act > poobot-lu-button:first-child { flex-grow: 1.5; }
       .act .bar { flex: 1; height: 12px; --tone: var(--lu-accent); }
       .act .bar i { transition: width 1s linear; }
@@ -93,7 +93,7 @@ export class PoobotHub extends Part {
     const r = c.robot!;
     const buttons = acts(r);
     if (buttons.length) {
-      return buttons.map((act: Act, i) => html`<poobot-lu-button fill kind=${act.bright ? "primary" : "secondary"} icon=${i ? "" : act.icon} label=${act.label} ?loading=${c.ops.pending(act.press)} ?disabled=${!act.enabled && !c.ops.pending(act.press)} @click=${() => c.press(act.press)}></poobot-lu-button>`);
+      return buttons.map((act: Act, i) => act.hold ? html`<poobot-lu-hold-button icon=${act.icon} label=${act.label} confirm-label="Nobody is inside" ?busy=${c.ops.pending(act.press)} @lu-confirm=${() => c.press(act.press)}></poobot-lu-hold-button>` : html`<poobot-lu-button fill kind=${act.bright ? "primary" : "secondary"} icon=${i ? "" : act.icon} label=${act.label} ?loading=${c.ops.pending(act.press)} ?disabled=${!act.enabled && !c.ops.pending(act.press)} @click=${() => c.press(act.press)}></poobot-lu-button>`);
     }
     const share = r.progress ?? (r.secondsLeft !== null && r.waitMinutes ? 1 - r.secondsLeft / (r.waitMinutes * 60) : null);
     if (share === null) return nothing;

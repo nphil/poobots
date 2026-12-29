@@ -88,7 +88,7 @@ test("a prefix finds the whole robot, also entities that were renamed", () => {
 
 test("every scenario gets its own state, a headline and at most one bright button", () => {
   const expected: Record<Scenario, string> = {
-    ready: "ready", used: "ready", cat: "cat_detected", waiting: "waiting", cleaning: "cleaning", dispensing: "cleaning", paused: "paused", drawerFull: "drawer_full", drawerUneven: "drawer_full", retrying: "cleaning",
+    ready: "ready", used: "ready", cat: "cat_detected", waiting: "waiting", cleaning: "cleaning", dispensing: "cleaning", paused: "paused", drawerFull: "drawer_full", drawerUneven: "drawer_full", drawerBack: "loaded", retrying: "cleaning",
     stopped: "drawer_full", problems: "ready", bonnet: "bonnet_removed", fault: "fault", filter: "filter", sleeping: "sleep", off: "off", offline: "offline",
     hopperLow: "ready", hopperEmpty: "ready", hopperGone: "ready",
   };
@@ -182,6 +182,29 @@ test("a turning globe or a loaded scale blocks commands although the robot still
     if (status !== "paused") assert.equal(robot.canReset, false, sensor);
   }
   assert.equal(look("ready", { [box("sensor.live_scale_weight")]: "2.5" }).said.detail, "2.5\u00a0lb");
+});
+
+test("the drawer that goes back in is not a cat, and only a person may say so", () => {
+  /** Weight on the scale since `lies` seconds; the entrance last changed `beam` seconds ago. */
+  const weigh = (status: string, lies: number, beam: number, entrance = "off", change: Record<string, string> = {}) => {
+    const { hass } = look("drawerBack", { [box("sensor.status")]: status, [box("binary_sensor.curtain_detected")]: entrance, ...change });
+    hass.states[box("binary_sensor.weight_detected")]!.last_changed = new Date(NOW - lies * 1000).toISOString();
+    hass.states[box("binary_sensor.curtain_detected")]!.last_changed = new Date(NOW - beam * 1000).toISOString();
+    return describe(hass);
+  };
+  const { robot, said, acts: buttons } = weigh("Ready", 60, 250);
+  assert.deepEqual([said.headline, said.detail], ["Something on the scale", "2.9\u00a0lb"]);
+  assert.deepEqual(buttons.map((act) => [act.press, act.enabled, act.hold]), [["reset", true, true]]);
+  // It stays unsafe for everything that turns the globe.
+  assert.deepEqual([robot.canZero, robot.canReset, robot.canClean, robot.canDispense, robot.resting], [true, false, false, false, false]);
+  // Fresh litter: the robot itself takes it for a cat.
+  assert.equal(weigh("Cat detected", 1700, 2060).robot.canZero, true);
+  // Real cats: through the beam 3 seconds before, or at last 15 seconds after the scale felt them. Then there is nothing to zero, however long they stay.
+  for (const [lies, beam] of [[90, 93], [90, 75], [600, 601], [21, 40]] as const) {
+    for (const status of ["Ready", "Cat detected"]) assert.deepEqual([weigh(status, lies, beam).robot.status, weigh(status, lies, beam).robot.canZero], ["cat_detected", false], `${status}, ${lies}, ${beam}`);
+  }
+  // Too early to tell, somebody at the entrance, an entrance nobody knows about, or a globe that turns.
+  for (const one of [weigh("Ready", 10, 250), weigh("Ready", 60, 250, "on"), weigh("Ready", 60, 250, "unknown"), weigh("Ready", 60, 250, "off", { [box("sensor.cycle_phase")]: "2" }), weigh("Cycle interrupted", 60, 250)]) assert.equal(one.robot.canZero, false);
 });
 
 test("a sensor that Home Assistant has not restored yet does not count as clear", () => {

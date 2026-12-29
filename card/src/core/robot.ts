@@ -84,6 +84,8 @@ const RETRY_SECONDS = 30;
 /** The cycle that finds the drawer full and two more; then the robot ignores cats until Reset. */
 const LOCKOUT_CYCLES = 3;
 const SMALLEST_CAT_LB = 1.5;
+/** A cat breaks the entrance beam from 3 seconds before until 15 seconds after the scale feels it. Weight without that is the drawer going back in or new litter. */
+const BEAM_SECONDS = 20;
 
 export type Tone = "ok" | "warn" | "bad";
 
@@ -118,6 +120,8 @@ export interface Robot {
   canClean: boolean;
   canResume: boolean;
   canReset: boolean;
+  /** Something lies on the scale that did not come in through the entrance. A beam that was missed looks the same, so only a person may say that nobody is inside. */
+  canZero: boolean;
   canTurnOn: boolean;
   canDispense: boolean;
   /** Somebody used the box since the globe last emptied. Null when nobody knows. */
@@ -201,7 +205,10 @@ export function readRobot(states: States, { preset, map }: Found, now: number): 
   const moving = sub === 3 || (num("globeCurrent") ?? 0) > 15;
   const silent = get("mainboardLink") === "off";
   // Over-torque stops the globe for two seconds, then it goes on, up to three times. Only one that lasts needs a person.
+  const turnsNow = (phase !== null && phase >= 2 && phase <= 5) || moving;
   const retrying = /torque/i.test(faultText) && phase !== null && phase >= 2 && phase <= 5 && since("fault") < RETRY_SECONDS;
+  const lies = since(cat ? "catDetected" : "liveWeight");
+  const dropped = (cat || loaded) && !turnsNow && !paused && get("curtainDetected") === "off" && lies > BEAM_SECONDS && since("curtainDetected") - lies > BEAM_SECONDS;
 
   let status: Status = "offline";
   if (isKnown(raw) && !silent) {
@@ -213,13 +220,14 @@ export function readRobot(states: States, { preset, map }: Found, now: number): 
       else if (RESTING[status]) {
         // The globe itself knows best: a message about the start of a cycle can get lost.
         if (paused) status = "paused";
-        else if ((phase !== null && phase >= 2 && phase <= 5) || moving) status = "cleaning";
-        else if (cat) status = "cat_detected";
+        else if (turnsNow) status = "cleaning";
+        else if (cat) status = dropped ? "loaded" : "cat_detected";
         else if (on("curtainDetected")) status = "entrance";
         else if (loaded) status = "loaded";
         else if (drawerFull) status = "drawer_full";
         else if (on("sleeping")) status = "sleep";
-      } else if (status === "waiting" && cat) status = "cat_detected";
+      } else if (status === "cat_detected" && dropped) status = "loaded";
+      else if (status === "waiting" && cat) status = "cat_detected";
       // The robot keeps saying "cleaning" while the globe stands still for a cat.
       else if (status === "cleaning" && paused) status = "paused";
     }
@@ -294,6 +302,7 @@ export function readRobot(states: States, { preset, map }: Found, now: number): 
     canClean: resting && !stopped && Boolean(map.cleanCycle),
     canResume: status === "paused" && clear && presence.length > 0 && Boolean(map.cleanCycle),
     canReset: (RESTING[status] || STOPPED[status]) === true && clear && !(status === "paused" && !presence.length) && !(status === "filter" && !parked) && Boolean(map.reset),
+    canZero: status === "loaded" && dropped && preset === "esphome" && Boolean(map.reset),
     canTurnOn: status === "off" && clear && Boolean(map.power), // it starts with a cycle
     canDispense: resting && hopperHere && !hopperRuns,
     used,

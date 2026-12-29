@@ -109,7 +109,7 @@ The STM32H563 implements **83 active READ registers** (4-byte jump tables at `0x
 
 **Impossible answers happen.** A read is sometimes answered with another register's value (seen live: `0x2065`, a hopper event, returned for `0x4F`). Always range-check readings.
 
-**Reset (`0x01` = `0x0401`)** accepted while Ready zeroes the drawer registers (`0x42` to `0x46`) until the next cycle measures the drawer again. If it was not emptied, the old count comes back.
+**Reset (`0x01` = `0x0401`)** accepted while Ready zeroes the drawer registers (`0x42` to `0x46`) until the next cycle measures the drawer again. If it was not emptied, the old count comes back. With weight on the scale the first Reset only zeroes the scale and the next one the drawer (seen live). The scale also zeroes itself within half a minute while little is on it, so a drawer that is put back in counts as weight: `2.9 lb` after a change of the bag, with `Weight Detected` on and the status still Ready.
 
 *(Note: `0x06` (`0x0800A91C`) is a deprecated stub returning `0`.)*
 

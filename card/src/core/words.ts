@@ -72,7 +72,7 @@ export function say(r: Robot, now: number, locale: Locale, who = ""): Said {
   if (!r.found) return { headline: "No robot found", detail: "Check which robot this card is set to" };
   if (r.silent) return { headline: "Not responding", detail: "The robot does not answer its Wi-Fi module. Switch it off and on again" };
   // A cat that never leaves is not a cat.
-  if (r.overdue && ["cat_detected", "entrance", "loaded", "waiting", "paused"].includes(r.status)) {
+  if (r.overdue && ["cat_detected", "entrance", "waiting", "paused"].includes(r.status)) {
     return { headline: "Waiting for too long", detail: "Check that nothing blocks the entrance" };
   }
   switch (r.status) {
@@ -131,6 +131,8 @@ export interface Act {
   enabled: boolean;
   /** This is the thing to do now. */
   bright: boolean;
+  /** Only a long press does it. */
+  hold?: boolean;
 }
 
 /** The buttons under the headline: the one that makes sense now, and sometimes a second. While something runs there is nothing to press. */
@@ -152,6 +154,8 @@ export function acts(r: Robot): Act[] {
       const drawer: Act = { press: "drawer", label: "Empty the drawer", icon: "mdi:delete-empty-outline", enabled: true, bright: true };
       return r.drawer.stopped ? [drawer] : [drawer, { ...clean, bright: false }];
     }
+    case "loaded":
+      return r.canZero ? [{ ...reset, label: "Hold if nobody is inside", icon: "mdi:scale-balance", enabled: true, hold: true }] : [clean];
     case "waiting":
     case "cleaning":
     case "emptying":

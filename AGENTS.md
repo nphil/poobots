@@ -46,7 +46,7 @@ esphome compile tests/firmware/poobot-ci.yaml      # ESPHome 2026.12+
 ## Safety rules
 
 - Never send STM32 bootloader erase, write or unprotect commands (`0x44`, `0x31`, `0x73`, `0x92`), or the macros `0xA3`, `0xA4`, `0xAC`, `0xAD`. The mainboard holds every cat-safety stop.
-- Anything that moves litter or zeroes the scale must go through `safe_to_act()` in the firmware, and be locked in the card.
+- Anything that moves litter or zeroes the scale must go through `safe_to_act()` in the firmware, and be locked in the card. One exception: with weight on the scale that did not come in through the entrance (`canZero`), a person may hold the button to say that nobody is inside, and the card presses Reset. Never make that a plain tap or automatic.
 - `Smart Cat Detection` presses Reset by design; never add another automatic button press without a test for "cat still inside". The cycles we start ourselves (`clean_forgotten_`) go through the same checks as a command. Whatever counts as a visit must also reach it through `on_cat_confirmed`, or that visit is never cleaned.
 - Read the robot's status rarely (see `STATUS_RECHECK_MS`): each answer restarts upstream's 10 and 60 second timers.
 - Stage 1 must stay unable to confirm itself, to take an update or to erase settings before the backup is verified.

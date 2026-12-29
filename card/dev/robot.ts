@@ -128,6 +128,10 @@ export const SCENARIOS = {
     ...FULL, [s("waste_drawer_level")]: ["77", percent], [s("waste_drawer_cycles")]: "39", [s("drawer_highest_pile")]: "95.7",
     [s("waste_pile_left")]: "91", [s("waste_pile_middle")]: "95", [s("waste_pile_right")]: "47",
   },
+  // As measured on a real one: the scale zeroed itself while the drawer was out, so the drawer now counts as weight. Nobody came in.
+  drawerBack: {
+    ...FULL, [b("weight_detected")]: ["on", {}, 60], [b("curtain_detected")]: ["off", {}, 250], [s("live_scale_weight")]: ["2.9", { unit_of_measurement: "lb" }, 61],
+  },
   stopped: { ...FULL, [s("cycles_since_drawer_full")]: "3", [b("needs_cleaning")]: "on", [s("last_visit")]: { ago: 20 * 60 } },
   problems: {
     [b("cleaning_overdue")]: "on", [b("needs_cleaning")]: "on", [b("hopper_empty")]: "on", [s("hopper_status")]: "Needs refill", [s("hopper_level")]: "0",

@@ -26,8 +26,8 @@ const DAY_MS = 86_400_000;
 const WEEK_MS = 7 * DAY_MS;
 /** The recorder writes a few seconds after the change. */
 const RECORDED_MS = 6_000;
-/** Between the two presses on Reset after emptying the drawer: the first says so, the second zeroes the scale. */
-const SECOND_RESET_MS = 4_000;
+/** Between the presses on Reset after emptying the drawer: one says so, one zeroes the scale. With weight on the scale the robot takes them the other way round. */
+const NEXT_RESET_MS = 4_000;
 
 /** When the history does not answer, it is asked again after this. */
 const ASK_AGAIN_MS = 15_000;
@@ -114,9 +114,9 @@ export class Controller {
     this.ops.settle();
     this.changed();
     if (!this.active) return;
-    // A countdown moves every second; "20 min ago" only needs a look now and then.
+    // A countdown moves every second, and weight on the scale turns out to be no cat after a while; "20 min ago" only needs a look now and then.
     clearTimeout(this.clock);
-    this.clock = window.setTimeout(() => this.look(), this.robot.secondsLeft === null ? 30_000 : 1000);
+    this.clock = window.setTimeout(() => this.look(), this.robot.secondsLeft !== null ? 1000 : this.robot.onScale && !this.robot.canZero ? 5_000 : 30_000);
     const marker = [this.state("lastVisit"), this.state("lastCycle"), ...this.cats.map((cat) => this.hass!.states[cat.visits ?? ""])].map((one) => one?.state).join();
     if (this.found.map.lastVisit && marker !== this.diaryFor) {
       clearTimeout(this.reading);
@@ -263,17 +263,27 @@ export class Controller {
     }
   }
 
-  /** The drawer was emptied: tell the robot, and once it has noticed, zero its scale. */
+  /** The drawer was emptied: tell the robot until it has noticed, and zero its scale. */
   async emptied(): Promise<void> {
-    await this.ops.run("drawer", true, () => this.send("reset"), () => !this.robot!.drawer.full && !this.robot!.drawer.beforeStop);
+    const told = (): boolean => !this.robot!.drawer.full && !this.robot!.drawer.beforeStop && !(this.found.preset === "esphome" && this.robot!.drawer.percent);
+    const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+    const resets = this.robot!.canZero ? 3 : 1;
+    await this.ops.run("drawer", true, async () => {
+      await this.send("reset");
+      for (let press = 1; press < resets; press++) {
+        await wait(NEXT_RESET_MS);
+        if (told() || !(this.robot!.canReset || this.robot!.canZero)) return;
+        await this.send("reset");
+      }
+    }, told);
     if (this.found.preset !== "esphome") {
       this.toaster("The robot has been told");
       return;
     }
     const until = Date.now() + 15_000;
-    while (this.ops.pending("drawer") && Date.now() < until) await new Promise((done) => setTimeout(done, 250));
+    while (this.ops.pending("drawer") && Date.now() < until) await wait(250);
     if (this.ops.error("drawer")) return;
-    await new Promise((done) => setTimeout(done, SECOND_RESET_MS));
+    await wait(NEXT_RESET_MS);
     if (this.robot?.canReset) await this.send("reset").catch((error: unknown) => console.warn("Poobot: the scale was not zeroed", error));
     this.toaster(this.robot?.used ? "Drawer emptied. The robot cleans up in a few minutes" : "Drawer emptied");
     if (this.page === "drawer") this.close();

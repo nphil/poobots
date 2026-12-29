@@ -85,6 +85,8 @@ export class PoobotDrawerSheet extends LevelSheet {
       const { ops, robot, found } = c;
       const busy = ops.pending("drawer");
       const cloud = found.preset === "litterrobot";
+      // The drawer that went back in weighs something, and that must not be in the way. But only a person can tell it from a cat.
+      if (robot!.canZero && !busy) return html`${this.problem("drawer")}<poobot-lu-hold-button icon="mdi:check" label="Done, nobody is inside" confirm-label="Nobody is inside" @lu-confirm=${() => void c.emptied()}></poobot-lu-hold-button>`;
       return html`${this.problem("drawer")}
         ${robot!.canReset || busy ? (cloud ? html`<p class="quiet">Through the cloud this may start a clean.</p>` : nothing) : html`<p class="quiet">The robot has to stand still, with nobody near.</p>`}
         <poobot-lu-button fill kind="primary" icon="mdi:check" label=${busy ? "Telling the robot" : "Done, it is empty"} ?loading=${busy} ?disabled=${!robot!.canReset && !busy} @click=${() => void c.emptied()}></poobot-lu-button>`;
