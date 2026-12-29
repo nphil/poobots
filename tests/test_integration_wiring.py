@@ -44,6 +44,8 @@ ALL_INTEGRATION_MODULES = (
     "custom_components.poobots.roles",
     "custom_components.poobots.recognition",
     "custom_components.poobots.pictures",
+    "custom_components.poobots.shelf",
+    "custom_components.poobots.videos",
     "custom_components.poobots.media_source",
     "custom_components.poobots.subentry_flows",
 )

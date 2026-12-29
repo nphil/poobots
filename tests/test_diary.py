@@ -98,6 +98,7 @@ async def test_the_recorded_visits_are_written_once_and_named(
         "by": "weight",
         "cleaned": None,
         "picture": False,
+        "video": False,
     }
     assert int(second["id"], 36) == clock.ms("15:37:53") // 1000
 
@@ -389,8 +390,7 @@ async def test_old_visits_are_dropped(
     entry = await async_setup_diary(hass, LUNA, box(robot))
     diary = diary_of(entry)
     await until(hass, lambda: len(diary.visits["BOX1"]) == 2)
-    old, recent = diary.visits["BOX1"]
-    assert old.picture is False
+    _old, recent = diary.visits["BOX1"]
     # A removed cat's visits are nobody's in particular.
     assert (recent.cat, recent.by) == (None, None)
     everything = diary.everything(diary.boxes["BOX1"])
@@ -428,11 +428,11 @@ async def test_removing_a_cat_or_the_box_reloads_and_forgets(
     assert hass.states.get("sensor.luna_litter_box_visits_today") is None
     assert [visit.cat for visit in diary_of(entry).visits["BOX1"]] == [None]
 
-    pictures = diary_of(entry).pictures
-    await pictures.async_save("BOX1", "abc", b"picture")
+    shelf = diary_of(entry).shelf
+    await shelf.async_save_picture("BOX1", "abc", b"picture")
     hass.config_entries.async_remove_subentry(entry, "BOX1")
     await drain(hass)
-    assert not pictures.path("BOX1", "abc").exists()
+    assert not shelf.path("BOX1", "abc", ".jpg").exists()
 
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()

@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
+import tempfile
 import time
 from typing import Any
 
@@ -113,8 +114,13 @@ async def until(hass: HomeAssistant, done: Callable[[], object]) -> None:
 
 
 async def async_setup_diary(
-    hass: HomeAssistant, *subentries: dict[str, Any], cert_mode: str = "esphome_only"
+    hass: HomeAssistant,
+    *subentries: dict[str, Any],
+    cert_mode: str = "esphome_only",
+    media: bool = True,
 ) -> MockConfigEntry:
+    if media:  # a media folder of its own: the test config folder is shared
+        hass.config.media_dirs = {"local": tempfile.mkdtemp(prefix="poobots-media-")}
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=DOMAIN,

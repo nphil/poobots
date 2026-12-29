@@ -65,7 +65,7 @@ export function readVisits(history: Record<string, Change[]>, map: Entities, sta
     const weight = toNumber(at("catWeight", told));
     visits.set(left, {
       id: String(left), at: left, seconds: toNumber(at("visitDuration", told)), weight: weight !== null && weight > 1 ? inPounds(weight, states[map.catWeight!]) : null,
-      cat: null, by: null, cleaned: cleans.find((clean) => clean > left) ?? null, picture: false,
+      cat: null, by: null, cleaned: cleans.find((clean) => clean > left) ?? null, picture: false, video: false,
     });
   }
   const oldest = Date.now() - WEEK_MS;

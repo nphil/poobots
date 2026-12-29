@@ -36,10 +36,11 @@ export class PoobotVisitsSheet extends Sheet {
       .row strong { display: block; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; }
       .turn { display: grid; --lu-icon: 20px; color: var(--lu-ink-3); transition: rotate 180ms ease; }
       [aria-expanded="true"] .turn { rotate: 90deg; }
-      .thumb { width: 44px; height: 44px; border-radius: 12px; object-fit: cover; }
+      .thumb { position: relative; display: grid; place-items: center; width: 44px; height: 44px; overflow: hidden; border-radius: 12px; background: #0e1116; color: #fff; --lu-icon: 22px; }
+      .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      .thumb .icon { position: relative; filter: drop-shadow(0 0 3px rgb(0 0 0 / 0.8)); }
       .end { display: flex; align-items: center; gap: 8px; }
       .more { display: grid; gap: 10px; padding: 0 12px 12px; }
-      .photo { display: block; width: 100%; height: min(280px, 40dvh); border-radius: 14px; object-fit: cover; background: var(--lu-track-off); }
       .facts { display: grid; gap: 0; }
       .fact { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; min-height: 40px; padding: 8px 0; }
       .fact + .fact { border-top: 1px solid var(--lu-track-off); }
@@ -125,18 +126,19 @@ export class PoobotVisitsSheet extends Sheet {
     const { c } = this;
     const cat = c.catOf(visit);
     const kept = c.diary!.kept;
-    const asks = kept && !cat && c.cats.length > 0;
+    // Nobody can say who it was days ago when there is nothing to look at.
+    const asks = kept && !cat && c.cats.length > 0 && (visit.picture || visit.video || visit.at > c.now - DAY_MS);
     const open = asks || visit.id === this._visit;
     const face = cat && c.picture(cat);
     const facts = [one ? "" : cat?.name ?? (c.cats.length && !asks ? "Not sure who" : ""), visit.seconds ? duration(visit.seconds) : "", c.weighs(visit.weight)].filter(Boolean).join(", ");
     const inside = html`
       <span class="face" style=${`--cat:${cat?.color ?? "var(--lu-ink-3)"}`}>${face ? html`<img src=${face} alt="">` : renderIcon(cat ? "mdi:cat" : "mdi:help")}</span>
       <span><strong>${clock(visit.at, c.hass!)}</strong><span class="quiet">${facts}</span></span>
-      <span class="end">${visit.picture && !open ? html`<img class="thumb" alt="" src=${until(c.photo(visit).catch(() => nothing), nothing)}>` : nothing}${kept && !asks ? html`<span class="turn">${renderIcon("mdi:chevron-right")}</span>` : nothing}</span>`;
+      <span class="end">${(visit.picture || visit.video) && !open ? html`<span class="thumb">${visit.picture ? html`<img alt="" src=${until(c.kept(visit, "picture").catch(() => nothing), nothing)}>` : nothing}${visit.video ? renderIcon("mdi:play") : nothing}</span>` : nothing}${kept && !asks ? html`<span class="turn">${renderIcon("mdi:chevron-right")}</span>` : nothing}</span>`;
     return html`<div class="visit">
       ${kept && !asks ? html`<button class="row" aria-expanded=${open ? "true" : "false"} @click=${() => (this._visit = open ? null : visit.id)}>${inside}</button>` : html`<div class="row">${inside}</div>`}
       ${open ? html`<div class="more">
-        ${visit.picture ? html`<img class="photo" alt=${`${cat?.name ?? "A cat"} in the box`} src=${until(c.photo(visit).catch(() => nothing), nothing)}>` : nothing}
+        ${visit.picture || visit.video ? html`<poobot-clip .c=${c} .visit=${visit} label=${`${cat?.name ?? "A cat"} in the box`}></poobot-clip>` : nothing}
         ${c.cats.length ? this.who(visit) : nothing}
       </div>` : nothing}
     </div>`;

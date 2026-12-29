@@ -57,6 +57,10 @@ def camera() -> Generator[AsyncMock]:
         yield mock
 
 
+def _pictured(entry: Any, visit: Any) -> bool:
+    return diary_of(entry).shelf.has("BOX1", visit.id, ".jpg")
+
+
 async def _start(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, recogniser: str, **data: Any
 ) -> tuple[Clock, Robot, Any]:
@@ -117,7 +121,7 @@ async def test_the_camera_names_the_cat_and_its_picture_is_kept_two_weeks(
     # The weight says Milo; what was seen counts first.
     await _leave_and_tell(clock, robot, "12:00:40", "12:01:20", 11.0)
     visit = diary_of(entry).visits["BOX1"][0]
-    assert (visit.cat, visit.by, visit.picture) == ("LUNA", "camera", True)
+    assert (visit.cat, visit.by, _pictured(entry, visit)) == ("LUNA", "camera", True)
 
     path = f"/api/poobots/visit/BOX1/{visit.id}"
     client = await hass_client()
@@ -135,8 +139,8 @@ async def test_the_camera_names_the_cat_and_its_picture_is_kept_two_weeks(
     freezer.tick(timedelta(days=15))
     assert await hass.config_entries.async_reload(entry.entry_id)
     await drain(hass)
-    assert diary_of(entry).visits["BOX1"][0].picture is False
-    assert not diary_of(entry).pictures.path("BOX1", visit.id).exists()
+    assert not _pictured(entry, visit)
+    assert not diary_of(entry).shelf.path("BOX1", visit.id, ".jpg").exists()
 
 
 async def test_two_cats_seen_leave_the_weight_to_decide(
@@ -171,7 +175,7 @@ async def test_weak_answers_name_nobody(
     await _leave_and_tell(clock, robot, "12:00:15", "12:00:45")
     visit = diary_of(entry).visits["BOX1"][0]
     assert (visit.cat, visit.by) == (None, None)
-    assert visit.picture  # still worth a look by a person
+    assert _pictured(entry, visit)  # still worth a look by a person
 
 
 async def test_an_answer_that_comes_after_the_cat_left_does_not_count(
@@ -236,7 +240,7 @@ async def test_a_recogniser_that_fails_is_reported_and_the_weight_still_works(
     assert _issue(hass).translation_placeholders == {"name": "Poobot"}
     await _leave_and_tell(clock, robot, "12:00:20", "12:00:55", 8.0)
     visit = diary_of(entry).visits["BOX1"][0]
-    assert (visit.cat, visit.by, visit.picture) == ("LUNA", "weight", True)
+    assert (visit.cat, visit.by, _pictured(entry, visit)) == ("LUNA", "weight", True)
 
     # A kept report survives a reload, and goes with the next answer.
     assert await hass.config_entries.async_reload(entry.entry_id)
@@ -259,7 +263,7 @@ async def test_a_missing_recogniser_is_reported_at_once_but_pictures_are_kept(
     assert _issue(hass) is not None
     await _leave_and_tell(clock, robot, "12:00:20", "12:00:55", 8.0)
     visit = diary_of(entry).visits["BOX1"][0]
-    assert (visit.cat, visit.by, visit.picture) == ("LUNA", "weight", True)
+    assert (visit.cat, visit.by, _pictured(entry, visit)) == ("LUNA", "weight", True)
     assert camera.await_count == 2
 
     hass.config_entries.async_remove_subentry(entry, "BOX1")

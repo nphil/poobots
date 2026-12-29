@@ -580,6 +580,10 @@ def build_support_report(
         body.extend(["", f"#### Litter box diary {idx}", ""])
         body.append(f"- Recogniser: {box['recogniser']}")
         body.append(f"- Camera: {'yes' if box['camera'] else 'no'}")
+        if box["keeps_videos"]:
+            body.append(
+                f"- Videos kept: {box['videos']}, failed recordings: {box['failed_recordings']}"
+            )
         body.append(f"- Failed looks in a row: {box['failed_looks_in_a_row']}")
         body.append(f"- Robot entities found: {', '.join(box['robot_entities']) or 'none'}")
         body.append(f"- Visits by who named them: {visits or 'none yet'}")

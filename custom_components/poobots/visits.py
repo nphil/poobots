@@ -46,13 +46,12 @@ class Visit:
     cat: str | None  # a cat's subentry id, None when unclear, NOBODY when it was no cat
     by: str | None  # "camera", "entity", "weight", "automation", "person" or None
     cleaned: int | None = None
-    picture: bool = False
 
     @property
     def id(self) -> str:
         return visit_id(self.at)
 
-    def as_dict(self) -> dict[str, Any]:
+    def as_dict(self, *, picture: bool, video: bool) -> dict[str, Any]:
         return {
             "id": self.id,
             "at": self.at,
@@ -61,11 +60,12 @@ class Visit:
             "cat": self.cat,
             "by": self.by,
             "cleaned": self.cleaned,
-            "picture": self.picture,
+            "picture": picture,
+            "video": video,
         }
 
     def row(self) -> list[Any]:
-        return [self.at, self.seconds, self.weight, self.cat, self.by, self.cleaned, self.picture]
+        return [self.at, self.seconds, self.weight, self.cat, self.by, self.cleaned]
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +108,8 @@ class Box:
     who_entity: str | None
     hint: str | None
     keep_pictures: bool
+    keep_videos: bool
+    video_url: str | None  # typed in when the camera does not tell it
 
     @classmethod
     def from_subentry(cls, sub: ConfigSubentry) -> Box:
@@ -124,6 +126,8 @@ class Box:
             who_entity=data.get("who_entity"),
             hint=data.get("hint"),
             keep_pictures=bool(camera) and data.get("keep_pictures", True),
+            keep_videos=bool(camera) and data.get("keep_videos", False),
+            video_url=data.get("video_url"),
         )
 
 

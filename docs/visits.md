@@ -26,10 +26,35 @@ takes effect at once.
 
 1. Pick the litter robot, a camera that sees into the box (optional) and how to tell the cats
    apart.
-2. Answer what that choice needs, and whether to keep a picture of each visit.
+2. Answer what that choice needs, and whether to keep a picture and a video of each visit.
+   With videos, a camera whose video address Home Assistant does not know asks for it (see
+   [Videos](#videos)).
 3. With a camera: say where the box is in the picture, in percent from the left and top, and
    how wide and tall. The form shows the cut. Change the numbers to see it again, and save it
    unchanged to finish.
+
+## Videos
+
+Off by default, switched on per litter box. The card plays the video of a visit.
+
+**Setup.** The integration asks Home Assistant for the camera's video stream. Some cameras do
+not tell it (Scrypted's, for one); then the form asks for the address (rtsp, rtsps, rtmp,
+http or https). For a Scrypted camera it is "RTSP Rebroadcast Url" in the camera's Streams
+settings, with your server's address instead of localhost. The form goes on only when one
+picture of the video can be decoded within 15 seconds.
+
+**How it works.** When a cat steps in, ffmpeg starts copying the stream to a file, without
+decoding it. It stops 35 seconds after the box is empty again (a cat back within 30 seconds is
+the same visit). Once the visit is written, its part is cut out: from 5 seconds before to
+5 seconds after, at most 10 minutes, only the area of the litter box, at most 960 pixels,
+15 pictures a second, no sound. The card hears about the visit again when the video is there.
+The recording is deleted 3 minutes after it stopped. Encoding runs one video at a time per
+box, at low priority.
+
+**When there is no video:** ffmpeg is missing or fails, the stream cannot be opened, less than
+2 GB are free, the integration reloaded during the visit, or the visit was caught up after a
+restart. It is one line in the log (never with the address, which may hold a password); the
+support report counts the failures. Everything else about the visit is unaffected.
 
 ## Telling the cats apart
 
@@ -123,11 +148,16 @@ data:
 
 ## Privacy
 
-Pictures stay in Home Assistant, in `.storage/poobots/visits/`: at most 640 pixels, only the
-area you chose, deleted after 14 days (also with their litter box). Only signed-in users can
-open them. A cloud AI entity, if you choose one, receives the pictures it is asked about. The
+Pictures and videos stay in Home Assistant's media folder, in `poobots/<box id>/` (usually
+`/media/poobots/`), named by visit. Home Assistant's backups leave the media folder out unless
+you include it. They show only the area you chose, are deleted after 14 days, with their
+litter box and with the integration, and the card's addresses work for signed-in users only.
+Anything that can browse the media folder itself (a file share, an add-on) can see them.
+While a cat is in the box and for a few minutes after, the recording of the whole camera
+picture lies there too. A file you put there under a visit's name (`<visit id>.jpg` or
+`.mp4`) is shown after the next reload. A cloud AI entity, if you choose one, receives the pictures it is asked about. The
 diary keeps 400 days. Diagnostics and the support report contain counts, never names or
-pictures. Removing the integration deletes diary and pictures.
+pictures, nor the video address. Removing the integration deletes diary, pictures and videos.
 
 ## For developers
 
@@ -138,16 +168,20 @@ pictures. Removing the integration deletes diary and pictures.
 | `recognition.py` | One small class per way of telling, all with the same interface. |
 | `visits.py` | The visit, cat and box records; usual weight and the weight rule. |
 | `roles.py` | Which robot entity is which, by translation key, original name or id ending. |
-| `pictures.py` | Camera snapshot, crop, keep, prune, serve. |
+| `pictures.py` | Camera snapshot and crop; serves pictures and videos. |
+| `shelf.py` | The files of visits: list, save, prune, delete. |
+| `videos.py` | Records the camera's stream and cuts visits out of it with ffmpeg. |
 | `media_source.py` | Hands the picture being looked at to the AI entity, from memory. |
 | `subentry_flows.py` | The cat and litter box forms. |
 | `event.py` | The Visit event. |
 
 Storage is one document, `.storage/poobots.diary`:
-`{box id: {since, visits: [[at, seconds, weight, cat, by, cleaned, picture]]}}`. A document
+`{box id: {since, visits: [[at, seconds, weight, cat, by, cleaned]]}}`. Whether a visit has a
+picture or video is not stored: the files in the media folder say it. A document
 that cannot be read is logged and left as it is; nothing is written over it.
 
-Pictures are served at `/api/poobots/visit/{box}/{visit}` (the caller signs the path).
+Pictures are served at `/api/poobots/visit/{box}/{visit}`, videos (MP4, with range requests) at
+`/api/poobots/video/{box}/{visit}`; the caller signs the path.
 
 ### Websocket
 
@@ -169,11 +203,11 @@ fits). The subscription survives reloads of the integration, which send a new `a
  visits: [Visit],           // last 35 days, oldest first, without "nobody"
  weights: {cat id: [[ms of local midnight, median lb]]},   // up to 365 days
  inside: {since, cat: id|null}|null}
-{type: "visit", visit: Visit}     // new or changed, also when it gets cleaned
+{type: "visit", visit: Visit}     // new or changed, also when cleaned or its video is ready
 {type: "gone", id}                // it was nobody
 {type: "inside", inside}
 
-Visit = {id, at, seconds, weight, cat: id|null|"nobody", by, cleaned: ms|null, picture: bool}
+Visit = {id, at, seconds, weight, cat: id|null|"nobody", by, cleaned: ms|null, picture: bool, video: bool}
 ```
 
 `all` is sent again when a usual weight changes. To correct a visit:

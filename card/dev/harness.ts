@@ -1,7 +1,7 @@
 /** The test page: `npm run dev`. Besides the states of dev/robot.ts there is `cycle`, a recorded clean played in real time (`from=40` starts 40 seconds in).
  *  `page=drawer|litter|visits|cleaning|night|care|robot` opens a sheet, `shell=black`, `cats=0`, `refuse=1` lets the robot ignore every command.
  *  `diary=0` is a home without the integration's diary, `odd=more|less|absent|unsure|new|unnamed` changes the visits, `cat=luna` opens that cat's tab, `live=1` the camera.
- *  Without a diary `history=20` lets the history fail for the first 20 seconds, `history=never` for good. */
+ *  `film=broken` is a video that cannot be played. Without a diary `history=20` lets the history fail for the first 20 seconds, `history=never` for good. */
 import { mountHarness } from "lucent-ha/harness";
 import type { FakeHass } from "lucent-ha/harness";
 import "../src/main.ts";
@@ -57,6 +57,7 @@ function behave(hass: FakeHass): void {
   };
   hass.onWS = (message) => {
     if (message.type === "poobots/support_report") return { markdown: "report" };
+    if (message.type === "auth/sign_path" && String(message["path"]).includes("/video/")) return film.then((path) => ({ path }));
     if (message.type === "auth/sign_path") return { path: room(Number.parseInt(String(message["path"]).split("/").at(-1)!, 36) % 2 ? "#a7abaf" : "#47494c") };
     if (message.type === "poobots/visit/name") {
       if (asked.get("refuse") === "1") throw new Error("The integration did not answer");
@@ -80,6 +81,34 @@ function behave(hass: FakeHass): void {
     return pretendWeek(hass.states as unknown as Parameters<typeof pretendWeek>[0], now);
   };
 }
+
+/** Two seconds of a cat that turns around, as a real video file. `film=broken` is one that cannot be played. */
+const film = (async () => {
+  if (asked.get("film") === "broken") return "data:video/mp4;base64,AAAA";
+  const canvas = Object.assign(document.createElement("canvas"), { width: 420, height: 490 });
+  const pen = canvas.getContext("2d")!;
+  const recorder = new MediaRecorder(canvas.captureStream(15));
+  const parts: Blob[] = [];
+  recorder.ondataavailable = ({ data }) => parts.push(data);
+  const done = new Promise((ready) => (recorder.onstop = ready));
+  recorder.start();
+  for (let i = 0; i < 30; i++) {
+    pen.fillStyle = "#8b8f93";
+    pen.fillRect(0, 0, 420, 490);
+    pen.fillStyle = "#3a3d41";
+    pen.beginPath();
+    pen.arc(210, 200, 150, 0, 7);
+    pen.fill();
+    pen.fillStyle = "#6b6f78";
+    pen.beginPath();
+    pen.ellipse(210 + 40 * Math.sin(i / 5), 260, 80, 55, 0, 0, 7);
+    pen.fill();
+    await new Promise((next) => setTimeout(next, 66));
+  }
+  recorder.stop();
+  await done;
+  return URL.createObjectURL(new Blob(parts, { type: recorder.mimeType }));
+})();
 
 let pretended: Extract<DiaryMessage, { type: "all" }>;
 let tell: (message: DiaryMessage) => void = () => undefined;

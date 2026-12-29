@@ -76,7 +76,7 @@ test("a name written down a moment ago counts, although the recorder has not sav
 
 // ---- The integration's diary ------------------------------------------------------------------------------------------------------------------
 
-const visit = (id: string, when: number, extra: Partial<Visit> = {}): Visit => ({ id, at: when, seconds: 80, weight: 7.9, cat: "a", by: "camera", cleaned: null, picture: false, ...extra });
+const visit = (id: string, when: number, extra: Partial<Visit> = {}): Visit => ({ id, at: when, seconds: 80, weight: 7.9, cat: "a", by: "camera", cleaned: null, picture: false, video: false, ...extra });
 const ALL: DiaryMessage = {
   type: "all", box: "box", since: 1, weights: {}, inside: null, camera: null, visits: [visit("1", 1000), visit("2", 2000, { cat: null, by: null })],
   cats: [{ id: "a", name: "Luna", color: null, picture: null, weight: 7.9, looks: null }, { id: "b", name: "Milo", color: "#123456", picture: null, weight: null, looks: null }],
@@ -192,9 +192,14 @@ test("days begin at midnight here, also when the clocks change", () => {
 });
 
 test("two visits within minutes stay two marks, inside the day", () => {
-  assert.deepEqual(spread([10, 50]), [10, 50]);
-  assert.deepEqual(spread([50, 50.2, 50.3]), [50, 53, 56]);
-  assert.deepEqual(spread([98, 99, 99.5]), [92.5, 95.5, 98.5]);
-  const crowd = spread(Array.from({ length: 30 }, () => 99));
-  assert.ok(crowd.every((place, i) => i === 0 || place - crowd[i - 1]! >= 2.99));
+  const near = (got: number[], want: number[]): void => assert.deepEqual(got.map((place) => Math.round(place * 100) / 100), want);
+  near(spread([10, 50]), [10, 50]);
+  // Around their middle: neither earlier nor later than they were.
+  near(spread([50, 50, 50]), [48.3, 50, 51.7]);
+  near(spread([20, 50, 50.3, 80]), [20, 49.3, 51, 80]);
+  near(spread([0, 0.1, 99.9, 100]), [1.5, 3.2, 96.8, 98.5]);
+  // Nobody was there later than now.
+  near(spread([69, 70, 70], 70), [66.6, 68.3, 70]);
+  const crowd = spread(Array.from({ length: 50 }, () => 99));
+  assert.ok(crowd.every((place, i) => i === 0 || place - crowd[i - 1]! >= 1.69));
 });

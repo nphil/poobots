@@ -54,7 +54,8 @@ Add your cats and, if you have one, a camera that sees the robot under **Setting
 - **Recognised where you want it.** By any AI model in Home Assistant that can look at pictures, for example a local one through Ollama; by [KibbleOS](https://github.com/nphil/kibble); by a sensor that already knows, such as Frigate's; or by an automation of yours. Without a camera the scale decides, when it can.
 - **How each cat is doing.** Its week at a glance, compared with itself: as usual, more often, less often, or not for too long. How long it stays, and its weight over time.
 - **Entities for your own automations.** Last visit, visits today and weight for every cat, and an event for every visit.
-- **Private.** Everything stays in Home Assistant, with one small picture per visit for 14 days, if you like.
+- **See for yourself.** A picture and a short video of every visit, cut to the litter box, for 14 days, if you like.
+- **Private.** Everything stays in Home Assistant.
 
 [docs/visits.md](docs/visits.md) explains all of it.
 

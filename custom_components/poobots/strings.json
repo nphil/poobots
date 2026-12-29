@@ -717,13 +717,24 @@
             "ai_task_entity": "AI",
             "who_entity": "Sensor that knows the cat",
             "hint": "About the place",
-            "keep_pictures": "Keep a picture of each visit"
+            "keep_pictures": "Keep a picture of each visit",
+            "keep_videos": "Keep a video of each visit"
           },
           "data_description": {
             "ai_task_entity": "An AI entity that can look at pictures, on your own computer or in the cloud.",
             "who_entity": "It counts when a cat's name appears in it while a cat is in the box, or just before.",
             "hint": "Optional. Words that help, for example: the box is dark inside and the floor is grey.",
-            "keep_pictures": "Pictures stay in Home Assistant and are deleted after two weeks."
+            "keep_pictures": "Pictures stay in Home Assistant and are deleted after two weeks.",
+            "keep_videos": "Only the part of the picture you choose next, without sound, deleted after two weeks."
+          }
+        },
+        "video": {
+          "title": "The camera's video",
+          "data": {
+            "video_url": "Video address"
+          },
+          "data_description": {
+            "video_url": "Home Assistant does not know this camera's video, so enter its address. For a Scrypted camera it is \"RTSP Rebroadcast Url\" in the camera's Streams settings, with your server's address instead of localhost."
           }
         },
         "area": {
@@ -743,7 +754,9 @@
         "camera_required": "This way of telling needs a camera. Pick a camera, or choose a sensor or the scale.",
         "no_pictures": "This AI cannot look at pictures. Pick one that can.",
         "area_outside": "The area reaches past the edge of the picture. Left plus width, and top plus height, can be at most 100.",
-        "no_picture": "The camera gave no picture. You can still save and check the area later."
+        "no_picture": "The camera gave no picture. You can still save and check the area later.",
+        "bad_address": "Enter an rtsp, rtsps, rtmp, http or https address.",
+        "no_video": "The video could not be opened. Check the address and the camera, or switch videos off."
       },
       "abort": {
         "reconfigure_successful": "Saved."

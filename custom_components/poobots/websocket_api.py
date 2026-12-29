@@ -18,7 +18,7 @@ from .ota_manager import (
     generate_stage2_yaml,
     verify_backup_gate,
 )
-from .pictures import PreviewView, VisitPictureView
+from .pictures import PreviewView, VisitPictureView, VisitVideoView
 from .support_report import async_esphome_device_facts
 from .visits import Box
 
@@ -337,4 +337,5 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_visit_name)
     hass.http.register_view(PoobotsBackupDownloadView())
     hass.http.register_view(VisitPictureView())
+    hass.http.register_view(VisitVideoView())
     hass.http.register_view(PreviewView())

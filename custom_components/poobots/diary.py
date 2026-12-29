@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 import itertools
 import logging
+from pathlib import Path
 from statistics import median
 from typing import TYPE_CHECKING, Any
 
@@ -34,8 +35,8 @@ from .const import (
     SUBENTRY_CAT,
     WHOLE_PICTURE,
 )
-from .pictures import PICTURE_DAYS, PictureShelf
 from .roles import find_roles, number, pounds, timestamp
+from .shelf import KEEP_DAYS, PICTURE, VIDEO, Shelf
 from .visits import (
     Box,
     Cat,
@@ -91,7 +92,7 @@ class Diary:
         }
         self.visits: dict[str, list[Visit]] = {box_id: [] for box_id in self.boxes}
         self.watchers: dict[str, Watcher] = {}
-        self.pictures = PictureShelf(hass)
+        self.shelf = Shelf(hass)
         self.usual: dict[str, float | None] = usual_weights(self.cats.values(), ())
         self._since: dict[str, int] = {}
         self._new_boxes: set[str] = set()
@@ -106,13 +107,15 @@ class Diary:
 
     async def async_load(self) -> None:
         """Read the stored visits. A diary that cannot be read is left alone, not replaced."""
+        await self.shelf.async_load(self.boxes)
         try:
             data = await self._store.async_load() or {}
             for box_id in self.boxes:
                 if (saved := data.get(box_id)) is None:
                     self._new_boxes.add(box_id)
                     continue
-                visits = [Visit(*row) for row in saved["visits"]]
+                # 0.7.0 rows had a 7th value: whether there was a picture.
+                visits = [Visit(*row[:6]) for row in saved["visits"]]
                 for visit in visits:
                     if visit.cat not in (None, NOBODY) and visit.cat not in self.cats:
                         visit.cat = visit.by = None  # that cat was removed
@@ -125,7 +128,7 @@ class Diary:
         self._persist = True
         async_delete_issues(self.hass, keep=self.boxes)
         for box_id in data.keys() - self.boxes.keys():
-            await self.pictures.async_delete_box(box_id)
+            await self.shelf.async_delete_box(box_id)
             self._changed_on_load = True
         self.usual = self._work_out_usual()
 
@@ -183,22 +186,17 @@ class Diary:
             self._store.async_delay_save(self._data, SAVE_DELAY_S)
 
     async def _async_tidy(self, _now: datetime | None = None) -> None:
-        """Drop what is too old: visits after 400 days, pictures after two weeks."""
+        """Drop what is too old: visits after 400 days, pictures and videos after two weeks."""
         now = dt_util.utcnow()
         oldest = int((now - timedelta(days=DIARY_DAYS)).timestamp() * 1000)
-        oldest_picture = int((now - timedelta(days=PICTURE_DAYS)).timestamp() * 1000)
+        oldest_file = int((now - timedelta(days=KEEP_DAYS)).timestamp())
         changed = False
         for box_id, visits in self.visits.items():
             if visits and visits[0].at < oldest:
                 del visits[: bisect.bisect_left(visits, oldest, key=lambda visit: visit.at)]
                 self._since[box_id] = max(self._since.get(box_id, oldest), oldest)
                 changed = True
-            for visit in visits:
-                if visit.picture and visit.at < oldest_picture:
-                    visit.picture = False
-                    changed = True
-        await self.pictures.async_prune(oldest_picture // 1000)
-        if changed:
+        if await self.shelf.async_prune(oldest_file) or changed:
             self.usual = self._work_out_usual()
             self._schedule_save()
             self.publish_all()
@@ -262,6 +260,18 @@ class Diary:
         self.name(box_id, visit, cat, by)
         return True
 
+    def _visit_dict(self, box_id: str, visit: Visit) -> dict[str, Any]:
+        return visit.as_dict(
+            picture=self.shelf.has(box_id, visit.id, PICTURE),
+            video=self.shelf.has(box_id, visit.id, VIDEO),
+        )
+
+    @callback
+    def video_added(self, box_id: str, visit: Visit, video: Path) -> None:
+        self.shelf.added(box_id, video)
+        if visit.cat != NOBODY:
+            self.publish(box_id, {"type": "visit", "visit": self._visit_dict(box_id, visit)})
+
     @callback
     def cleaned(self, box_id: str, at: int) -> None:
         """A clean ended: every visit before it has been cleaned away."""
@@ -274,7 +284,7 @@ class Diary:
         oldest = now_ms() - CARD_DAYS * 86_400_000
         for visit in changed:
             if visit.cat != NOBODY and visit.at >= oldest:
-                self.publish(box_id, {"type": "visit", "visit": visit.as_dict()})
+                self.publish(box_id, {"type": "visit", "visit": self._visit_dict(box_id, visit)})
 
     def _work_out_usual(self) -> dict[str, float | None]:
         every = sorted(
@@ -290,7 +300,7 @@ class Diary:
             if visit.cat == NOBODY:
                 self.publish(box_id, {"type": "gone", "id": visit.id})
             else:
-                self.publish(box_id, {"type": "visit", "visit": visit.as_dict()})
+                self.publish(box_id, {"type": "visit", "visit": self._visit_dict(box_id, visit)})
         if self.usual != before:
             self.publish_all()
         for listener in list(self._listeners):
@@ -361,7 +371,7 @@ class Diary:
                 for cat in self.cats.values()
             ],
             "visits": [
-                visit.as_dict()
+                self._visit_dict(box.id, visit)
                 for visit in self.visits[box.id]
                 if visit.at >= oldest and visit.cat != NOBODY
             ],
@@ -426,6 +436,9 @@ class Diary:
                     "recogniser": box.recogniser,
                     "camera": box.camera is not None,
                     "keeps_pictures": box.keep_pictures,
+                    "keeps_videos": box.keep_videos,
+                    "videos": self.shelf.videos(box_id),
+                    "failed_recordings": watcher.videos.failures if watcher and watcher.videos else 0,
                     "failed_looks_in_a_row": watcher.failures if watcher else 0,
                     "robot_entities": sorted(watcher.roles) if watcher else [],
                     "visits_named_by": named,

@@ -146,7 +146,7 @@ async def test_adding_a_litter_box_with_a_camera_and_checking_its_area(
         {"device_id": robot.device_id, "camera": CAMERA, "recogniser": "kibble"},
     )
     assert result["step_id"] == "details"
-    assert _fields(result) == ["hint", "keep_pictures"]
+    assert _fields(result) == ["hint", "keep_pictures", "keep_videos"]
     result = await _step(hass, result, {"hint": "grey floor", "keep_pictures": True})
     assert result["step_id"] == "area"
     assert _suggested(result) == WHOLE
@@ -173,6 +173,7 @@ async def test_adding_a_litter_box_with_a_camera_and_checking_its_area(
         "recogniser": "kibble",
         "hint": "grey floor",
         "keep_pictures": True,
+        "keep_videos": False,
         "area": area,
     }
     assert hass.states.get("event.poobot_visit") is not None
@@ -199,7 +200,7 @@ async def test_changing_a_litter_box(hass: HomeAssistant, camera: AsyncMock) -> 
     result = await _step(
         hass, result, {"device_id": robot.device_id, "camera": CAMERA, "recogniser": "entity"}
     )
-    assert _fields(result) == ["who_entity", "keep_pictures"]
+    assert _fields(result) == ["who_entity", "keep_pictures", "keep_videos"]
     assert _suggested(result) == {"keep_pictures": False}
     result = await _step(hass, result, {"who_entity": "sensor.who", "keep_pictures": False})
     camera.return_value = None  # the camera is off
@@ -243,7 +244,7 @@ async def test_an_ai_that_cannot_look_at_pictures_is_refused(
         await _start(hass, entry, "litter_box"),
         {"device_id": robot.device_id, "camera": CAMERA, "recogniser": "ai_task"},
     )
-    assert _fields(result) == ["ai_task_entity", "hint", "keep_pictures"]
+    assert _fields(result) == ["ai_task_entity", "hint", "keep_pictures", "keep_videos"]
     result = await _step(hass, result, {"ai_task_entity": "ai_task.text_only"})
     assert result["errors"] == {"ai_task_entity": "no_pictures"}
     result = await _step(hass, result, {"ai_task_entity": "ai_task.sees"})

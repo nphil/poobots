@@ -67,7 +67,7 @@ export class Controller {
   /** Ends the integration's diary messages. Null while it is not asked, or does not keep one. */
   private leaveDiary: Promise<(() => unknown) | null> | null = null;
   private diaryOf = "";
-  private readonly pictures = new Map<string, { path: string; until: number }>();
+  private readonly signed = new Map<string, { path: string; until: number }>();
   private compared: { diary: Diary; minute: number; habits: Habits } | null = null;
   private hopperRanAt = 0;
 
@@ -267,12 +267,13 @@ export class Controller {
     return Math.max(1, Math.min(4, this.diary?.visits.filter((visit) => visit.cleaned === null && visit.at > this.now - DAY_MS).length ?? 1));
   }
 
-  /** The address of the picture the camera kept of a visit. */
-  async photo(visit: Visit): Promise<string> {
-    const known = this.pictures.get(visit.id);
+  /** The address of what the camera kept of a visit. */
+  async kept(visit: Visit, what: "picture" | "video"): Promise<string> {
+    const plain = `/api/poobots/${what === "picture" ? "visit" : "video"}/${this.diary!.box}/${visit.id}`;
+    const known = this.signed.get(plain);
     if (known && known.until > Date.now()) return known.path;
-    const { path } = await this.hass!.callWS<{ path: string }>({ type: "auth/sign_path", path: `/api/poobots/visit/${this.diary!.box}/${visit.id}`, expires: SIGNED_S });
-    this.pictures.set(visit.id, { path, until: Date.now() + (SIGNED_S - 60) * 1000 });
+    const { path } = await this.hass!.callWS<{ path: string }>({ type: "auth/sign_path", path: plain, expires: SIGNED_S });
+    this.signed.set(plain, { path, until: Date.now() + (SIGNED_S - 60) * 1000 });
     return path;
   }
 

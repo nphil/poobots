@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.config_entries import (
@@ -47,6 +48,7 @@ from .const import (
 )
 from .pictures import PREVIEWS, async_camera_image, crop_jpeg
 from .roles import find_roles
+from .videos import SCHEMES, async_camera_source, async_video_opens
 
 if TYPE_CHECKING:
     import probatio as vol
@@ -246,6 +248,7 @@ class BoxFlow(ConfigSubentryFlow):
             fields[vol.Optional("hint")] = _multiline()
         if camera:
             fields[vol.Optional("keep_pictures", default=True)] = BooleanSelector()
+            fields[vol.Optional("keep_videos", default=False)] = BooleanSelector()
 
         errors: dict[str, str] = {}
         if user_input is not None and "ai_task_entity" in user_input:
@@ -253,6 +256,12 @@ class BoxFlow(ConfigSubentryFlow):
             features = state.attributes.get("supported_features", 0) if state else 0
             if not features & _SUPPORTS_ATTACHMENTS:
                 errors["ai_task_entity"] = "no_pictures"
+        if camera and user_input and user_input.get("keep_videos") and not errors:
+            if not (source := await async_camera_source(self.hass, camera)):
+                self._data |= user_input
+                return await self.async_step_video()
+            if not await async_video_opens(self.hass, source):
+                errors["keep_videos"] = "no_video"
         if not fields or (user_input is not None and not errors):
             self._data |= user_input or {}
             return await self.async_step_area() if camera else self._finish()
@@ -262,6 +271,30 @@ class BoxFlow(ConfigSubentryFlow):
             step_id="details",
             data_schema=self.add_suggested_values_to_schema(
                 vol.Schema(fields), user_input or (dict(current.data) if current else {})
+            ),
+            errors=errors,
+        )
+
+    async def async_step_video(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """The address of the camera's video, for a camera that does not tell it."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            url = user_input["video_url"].strip()
+            if urlsplit(url).scheme.lower() not in SCHEMES:
+                errors["video_url"] = "bad_address"
+            elif not await async_video_opens(self.hass, url):
+                errors["video_url"] = "no_video"
+            else:
+                self._data["video_url"] = url
+                return await self.async_step_area()
+        current = self._current()
+        return self.async_show_form(
+            step_id="video",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema({vol.Required("video_url"): TextSelector()}),
+                user_input or (dict(current.data) if current else {}),
             ),
             errors=errors,
         )

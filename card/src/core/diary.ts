@@ -29,6 +29,8 @@ export interface Visit {
   cleaned: number | null;
   /** The camera kept a picture of it. */
   picture: boolean;
+  /** And a video. It takes a moment after the visit. */
+  video: boolean;
 }
 
 /** In percent of the camera's picture. */

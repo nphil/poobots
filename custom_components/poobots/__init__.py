@@ -36,7 +36,7 @@ from .const import (
 )
 from .diary import async_delete_issues
 from .hub import CERT_ISSUES, ISSUE_CA_CORRUPT, PoobotsConfigEntry, PoobotsHub
-from .pictures import PictureShelf
+from .shelf import Shelf
 from .support_report import async_esphome_device_facts, install_report_log
 
 if TYPE_CHECKING:  # Home Assistant 2026.12 types its schemas with probatio,
@@ -263,12 +263,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: PoobotsConfigEntry) -> 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: PoobotsConfigEntry) -> None:
-    """Drop repair issues that no longer apply, the diary and its pictures."""
+    """Drop repair issues that no longer apply, the diary, its pictures and videos."""
     for issue_id in (*CERT_ISSUES, ISSUE_CA_CORRUPT):
         ir.async_delete_issue(hass, DOMAIN, issue_id)
     async_delete_issues(hass)
     await Store(hass, STORAGE_VERSION, STORAGE_DIARY_KEY).async_remove()
-    await PictureShelf(hass).async_delete_all()
+    await Shelf(hass).async_delete_all()
 
 
 async def async_remove_config_entry_device(

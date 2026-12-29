@@ -32,6 +32,7 @@ from .const import DOMAIN, NOBODY, RECOGNISER_ENTITY, RECOGNISER_WEIGHT
 from .pictures import async_camera_image, crop_jpeg
 from .recognition import RECOGNISERS, Listener
 from .roles import find_roles, known, number, pounds, timestamp
+from .videos import BoxVideos
 from .visits import Box, Visit, cat_by_weight, visit_id
 
 if TYPE_CHECKING:
@@ -104,6 +105,7 @@ class Watcher:
         self.recogniser = RECOGNISERS.get(box.recogniser, RECOGNISERS[RECOGNISER_WEIGHT])(
             self.hass, box, diary.cats
         )
+        self.videos = BoxVideos(diary, box) if box.keep_videos else None
         self.roles: dict[str, str] = {}
         self.stay: Stay | None = None
         self.sightings: list[Sighting] = []
@@ -181,6 +183,8 @@ class Watcher:
                 unsubscribe()
         self._unsubscribe.clear()
         self._unwatch = self._ready_later = None
+        if self.videos:
+            await self.videos.async_stop()
         for task in list(self._tasks):
             task.cancel()
         if self._finish_later:
@@ -242,6 +246,8 @@ class Watcher:
             # Unavailable: whoever was there, this is no visit.
             if self.stay and self.stay.present:
                 self.stay = None
+                if self.videos:
+                    self.videos.async_left()
                 self._publish_inside()
         elif now and (was is False or (was is None and "last_visit" in self.roles)):
             # Back from a lost connection with somebody inside: where the robot itself tells the
@@ -262,6 +268,8 @@ class Watcher:
             self.overrides = [o for o in self.overrides if o.at > since - 3600]
         stay = self.stay
         stay.present = True
+        if self.videos:
+            self.videos.async_entered()
         if self.box.recogniser == RECOGNISER_ENTITY:
             self._hear_what_was_said()
         if (self.recogniser.names_cats or self.box.keep_pictures) and (
@@ -273,6 +281,8 @@ class Watcher:
     @callback
     def _left(self) -> None:
         self._occupied = _now()
+        if self.videos:
+            self.videos.async_left()
         if (stay := self.stay) is None:
             return
         stay.present = False
@@ -374,10 +384,10 @@ class Watcher:
             or next((s.picture for s in pictures), None)
         )
         if picture:
-            visit.picture = await self.diary.pictures.async_save(
-                self.box.id, visit_id(at), picture
-            )
+            await self.diary.shelf.async_save_picture(self.box.id, visit_id(at), picture)
         self.diary.record(self.box.id, visit, announce=announce)
+        if self.videos:
+            self.videos.async_cut(visit)
 
     @staticmethod
     def _counts(sightings: list[Sighting]) -> Counter[str]:

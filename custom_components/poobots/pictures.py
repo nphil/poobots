@@ -1,13 +1,10 @@
-"""Camera pictures of visits: take, crop, keep, prune and serve."""
+"""Camera pictures: take and crop them; serve the pictures and videos of visits."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from io import BytesIO
 import logging
-import os
-from pathlib import Path
-import shutil
 
 from aiohttp import web
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
@@ -16,10 +13,10 @@ from homeassistant.util.hass_dict import HassKey
 from PIL import Image
 
 from .const import DOMAIN
+from .shelf import PICTURE, VIDEO, Shelf
 
 _LOGGER = logging.getLogger(__name__)
 
-PICTURE_DAYS = 14
 MAX_SIDE = 640
 JPEG_QUALITY = 82
 SNAPSHOT_TIMEOUT_S = 10
@@ -57,62 +54,32 @@ def crop_jpeg(content: bytes, area: Mapping[str, float]) -> bytes | None:
     return out.getvalue()
 
 
-class PictureShelf:
-    """`.storage/poobots/visits/<box>/<visit id>.jpg`; the visit id tells when it was."""
+class _VisitFileView(HomeAssistantView):
+    """A kept file of a visit, for signed-in users (the card signs the path)."""
 
-    def __init__(self, hass: HomeAssistant) -> None:
-        self.hass = hass
-        self.root = Path(hass.config.path(".storage", DOMAIN, "visits"))
-
-    def path(self, box_id: str, visit_id: str) -> Path:
-        return self.root / box_id / f"{visit_id}.jpg"
-
-    async def async_save(self, box_id: str, visit_id: str, content: bytes) -> bool:
-        path = self.path(box_id, visit_id)
-
-        def _write() -> None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            partial = path.with_suffix(".tmp")
-            partial.write_bytes(content)
-            os.replace(partial, path)
-
-        try:
-            await self.hass.async_add_executor_job(_write)
-        except OSError:
-            _LOGGER.exception("A visit's picture could not be saved")
-            return False
-        return True
-
-    async def async_prune(self, older_than_s: int) -> None:
-        def _prune() -> None:
-            for path in self.root.glob("*/*"):
-                if int(path.stem, 36) < older_than_s:
-                    path.unlink(missing_ok=True)
-
-        await self.hass.async_add_executor_job(_prune)
-
-    async def async_delete_box(self, box_id: str) -> None:
-        await self.hass.async_add_executor_job(shutil.rmtree, self.root / box_id, True)
-
-    async def async_delete_all(self) -> None:
-        await self.hass.async_add_executor_job(shutil.rmtree, self.root, True)
-
-
-class VisitPictureView(HomeAssistantView):
-    """A kept picture, for signed-in users (the card signs the path)."""
-
-    url = "/api/poobots/visit/{box}/{visit}"
-    name = "api:poobots:visit"
     requires_auth = True
+    kind: str
 
     async def get(self, request: web.Request, box: str, visit: str) -> web.StreamResponse:
         if not (box.isalnum() and visit.isalnum()):
             return web.Response(status=404)
-        path = PictureShelf(request.app[KEY_HASS]).path(box, visit)
-        # FileResponse answers 404 by itself for a picture that is gone.
+        path = Shelf(request.app[KEY_HASS]).path(box, visit, self.kind)
+        # FileResponse answers range requests, and 404 for a file that is gone.
         return web.FileResponse(
             path, headers={"Cache-Control": "private, max-age=1209600, immutable"}
         )
+
+
+class VisitPictureView(_VisitFileView):
+    url = "/api/poobots/visit/{box}/{visit}"
+    name = "api:poobots:visit"
+    kind = PICTURE
+
+
+class VisitVideoView(_VisitFileView):
+    url = "/api/poobots/video/{box}/{visit}"
+    name = "api:poobots:video"
+    kind = VIDEO
 
 
 class PreviewView(HomeAssistantView):

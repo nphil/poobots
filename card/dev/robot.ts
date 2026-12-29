@@ -244,7 +244,7 @@ export function pretendDiary(states: Record<string, HassState>, odd: Oddity = "n
     const luna = cat === "luna";
     visits.push({
       id: Math.round(at / 1000).toString(36), at, seconds: Math.round((luna ? 82 : 105) + wobble(seed) * 60), weight: seed % 9 === 4 ? null : (luna ? 7.9 : 9.9 - (now - at) / DAY_MS / 60) + wobble(seed + 7) * 0.12,
-      cat, by: seed % 13 === 5 ? "weight" : "camera", cleaned: at + 9 * 60_000, picture: now - at < 14 * DAY_MS && seed % 13 !== 5, ...extra,
+      cat, by: seed % 13 === 5 ? "weight" : "camera", cleaned: at + 9 * 60_000, picture: now - at < 14 * DAY_MS && seed % 13 !== 5, video: now - at < 14 * DAY_MS && seed % 5 !== 0, ...extra,
     });
   };
   for (let day = odd === "new" ? 1 : 34; day >= 0; day--) {
@@ -257,11 +257,11 @@ export function pretendDiary(states: Record<string, HassState>, odd: Oddity = "n
       }
     }
   }
-  if (odd === "unnamed") for (const visit of visits) if (visit.at < midnight - DAY_MS) Object.assign(visit, { cat: null, by: null, picture: false });
+  if (odd === "unnamed") for (const visit of visits) if (visit.at < midnight - DAY_MS) Object.assign(visit, { cat: null, by: null, picture: false, video: false });
   if (odd === "more" || odd === "unnamed") for (let i = 1; i <= 6; i++) add(last - i * 2_400_000, "milo", i * 3, { seconds: 24 });
   if (odd === "absent") visits.splice(0, visits.length, ...visits.filter((visit) => visit.cat !== "milo" || visit.at < now - 1.4 * DAY_MS));
   visits.sort((x, y) => x.at - y.at);
-  add(last, "luna", 1, { cleaned: cleanedLast ? Math.min(now, last + 9 * 60_000) : null, picture: true, ...(odd === "unsure" ? { cat: null, by: null, weight: 8.7 } : {}) });
+  add(last, "luna", 1, { cleaned: cleanedLast ? Math.min(now, last + 9 * 60_000) : null, picture: true, video: true, ...(odd === "unsure" ? { cat: null, by: null, weight: 8.7 } : {}) });
   const weights: Record<string, Array<[number, number]>> = { luna: [], milo: [] };
   for (const { at, cat, weight } of visits) {
     const day = new Date(at).setHours(0, 0, 0, 0);
