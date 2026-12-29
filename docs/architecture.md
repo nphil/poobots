@@ -36,7 +36,20 @@ flowchart LR
 
 ## Which cat was it, and alerts
 
-The robot reports weights, not cats. [`examples/cat_visits.yaml`](../examples/cat_visits.yaml) matches each visit to the nearer cat and ignores unclear ones; it triggers on the time of the visit so equal weights and restarts are handled. The scale is off by up to a pound when a cat leans on the rim, so cats of nearly the same weight need something that sees them, for example a camera; the card takes its word through `visits` ([card.md](card.md)). [`examples/alerts.yaml`](../examples/alerts.yaml) covers the alerts worth a phone notification.
+The robot reports weights, not cats, and its scale is off by up to a pound when a cat leans on the rim. So the integration looks while the cat is inside, in the way its owner chose, and keeps a diary:
+
+```mermaid
+flowchart LR
+    Robot[The robot's entities] --> W[watcher.py: visits, and who is inside]
+    See[KibbleOS, an AI entity or a sensor] --> W
+    W --> D[diary.py: stored visits]
+    D -->|websocket, as it happens| Card[Poobot card]
+    D --> E[Entities of each cat, and the Visit event]
+    Card -->|a corrected name| D
+    A[Your automation: poobots.name_visit] --> D
+```
+
+This is decided in one place, once, and told to everybody. The card never works it out from the recorder's history when there is a diary: history lags behind by some seconds, and an answer read too early would stay on the screen. Details: [visits.md](visits.md). [`examples/alerts.yaml`](../examples/alerts.yaml) covers the alerts worth a phone notification.
 
 ## Pairing without the integration
 

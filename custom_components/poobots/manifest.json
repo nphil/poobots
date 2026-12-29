@@ -2,8 +2,13 @@
   "domain": "poobots",
   "name": "Poobots (Litter-Robot 4)",
   "after_dependencies": [
+    "ai_task",
+    "camera",
     "frontend",
-    "lovelace"
+    "kibble",
+    "lovelace",
+    "media_source",
+    "recorder"
   ],
   "bluetooth": [
     {
@@ -24,5 +29,5 @@
   "issue_tracker": "https://github.com/nphil/poobots/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.6.1"
+  "version": "0.7.0"
 }

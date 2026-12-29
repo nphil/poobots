@@ -364,7 +364,7 @@ test("health flags what is unusual", () => {
   const facts = health(good.hass.states, good.found, good.robot, NOW);
   assert.ok(facts.length >= 7);
   assert.ok(facts.every((fact) => !fact.warn));
-  assert.equal(facts[0]!.value, "Completed in 2 min 6 s, 1 h ago");
+  assert.equal(facts[0]!.value, "Completed in 2\u00a0min 6\u00a0s, 1 h ago");
   const bad = look("problems");
   assert.deepEqual(health(bad.hass.states, bad.found, bad.robot, NOW).filter((fact) => fact.warn).map((fact) => fact.label), ["Last clean cycle", "Globe motor", "Entrance lasers"]);
   const fault = look("fault");

@@ -13,7 +13,7 @@
 
 - Keep the litter box working when the internet or Whisker's cloud is down.
 - Know when the drawer is full, the litter is low or the hopper is empty, and act on it in automations.
-- Follow each cat's visits and weight ([`examples/cat_visits.yaml`](../examples/cat_visits.yaml)).
+- Follow each cat's visits and weight, with the name of who it was ([visits.md](visits.md), [`examples/cat_visits.yaml`](../examples/cat_visits.yaml)).
 - Get told when something is wrong ([`examples/alerts.yaml`](../examples/alerts.yaml)).
 
 ## Setup settings
@@ -39,6 +39,10 @@ After Quick setup or your own domain, add one DNS record on your router that poi
 | Copy a support report | Text with private details removed, for a GitHub issue |
 | Certificate status and renewal | Expiry and a button to renew now |
 
+## Cats and litter boxes
+
+**Add cat** and **Add litter box** on the integration's page set up who lives here, which camera sees the box and how the cats are told apart. They work in every mode and add entities for each cat and an event for each visit: [visits.md](visits.md).
+
 ## Entities (stock firmware)
 
 Status, waste drawer level, litter level, last cat weight, clean cycles, hopper level and status; drawer full, cat detected, bonnet removed, motor fault, sleeping, laser dirty, hopper connected and empty; buttons for clean cycle, reset and empty cycle; switches for control lock, sleep mode, hopper and USB port; night light mode and brightness; panel brightness for bright and dark rooms; clean cycle wait time. Technical ones start disabled.
@@ -52,6 +56,7 @@ With the ESPHome firmware the entities come from the ESPHome integration instead
 | `poobots.refresh_state` | `serial` (optional) | Ask one robot, or all, for its full state now. Fails with a clear message when a robot is offline |
 | `poobots.renew_certificate` | none | Renew the server certificate now. Not for certificates you added by hand |
 | `poobots.generate_support_report` | `note`, `device_id` (both optional) | Returns the redacted report. Give the ESPHome device to include its health |
+| `poobots.name_visit` | `cat`, `visit` and `device_id` (both optional) | Says which cat a visit was, for example from an automation of yours |
 
 ## How data is updated
 
@@ -79,4 +84,4 @@ The robot pushes changes as they happen; nothing is polled. After a dropped conn
 
 1. To give a stock robot back to the Whisker app: hold **Connect** 3 seconds and set it up there. ESPHome robots: see [esphome-flashing.md](esphome-flashing.md).
 2. **Settings > Devices & services > Poobots > Delete**, then remove the download in the Marketplace and restart. This also takes the card away.
-3. Home Assistant keeps `.storage/poobots.certs`, `.storage/poobots.certs_identity` and any firmware backups in `.storage/poobots/`. Paired robots depend on the first two and your way back to stock on the last, so they are never deleted for you.
+3. Home Assistant keeps `.storage/poobots.certs`, `.storage/poobots.certs_identity` and any firmware backups in `.storage/poobots/`. Paired robots depend on the first two and your way back to stock on the last, so they are never deleted for you. The diary of visits and its pictures are deleted.

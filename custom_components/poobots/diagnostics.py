@@ -52,7 +52,7 @@ async def async_get_config_entry_diagnostics(
     """Return strictly redacted diagnostics for the hub entry."""
     hub: PoobotsHub = entry.runtime_data
 
-    private_names: dict[str, str] = {}
+    private_names = hub.diary.private_names()
     if host := entry.data.get(CONF_BROKER_HOST):
         private_names[str(host)] = "[host]"
     relay_url = entry.data.get(CONF_RELAY_URL)
@@ -80,6 +80,7 @@ async def async_get_config_entry_diagnostics(
             },
         },
         "devices": [_device_snapshot(serial, dev) for serial, dev in devices.items()],
+        "diary": {"cats": len(hub.diary.cats), "litter_boxes": hub.diary.summary()},
         "recent_logs": [
             f"{time.strftime('%m-%d %H:%M:%S', time.gmtime(created))} {level} {module}: "
             f"{redactor(message)[:500]}"

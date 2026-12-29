@@ -1,13 +1,17 @@
 /** The card's one place for state and actions. The parts of the screen read from it, call it, and redraw when it says something changed. */
 import { Ops } from "lucent-ha";
+import { colourOf, told } from "../core/diary.ts";
+import type { Cat, Diary, DiaryMessage, Visit } from "../core/diary.ts";
 import { LB_PER_KG, isKnown, toNumber } from "../core/hass.ts";
 import type { Hass, HassState } from "../core/hass.ts";
 import { readRobot } from "../core/robot.ts";
 import type { Robot } from "../core/robot.ts";
 import { findRobot } from "../core/roles.ts";
 import type { Found, RobotConfig, Role } from "../core/roles.ts";
-import { DIARY_ROLES, fetchHistory, nameVisits, readDiary, whose } from "../core/visits.ts";
-import type { CatConfig, Diary, Visit } from "../core/visits.ts";
+import { fetchHistory, lookBack } from "../core/visits.ts";
+import type { CatConfig } from "../core/visits.ts";
+import { habitsOf } from "../core/habits.ts";
+import type { Habits } from "../core/habits.ts";
 import { weighs } from "../core/words.ts";
 import type { Page, Press } from "../core/words.ts";
 
@@ -19,7 +23,10 @@ export interface PoobotConfig extends RobotConfig {
   links?: Array<{ name: string; detail?: string; path: string }>;
   /** The colour of the robot in the picture. */
   shell?: "white" | "black";
+  /** Only for robots whose visits the Poobots integration does not keep. */
   cats?: CatConfig[];
+  /** A camera that sees the robot, instead of the one in the integration's settings. */
+  camera?: string;
 }
 
 const DAY_MS = 86_400_000;
@@ -32,7 +39,8 @@ const NEXT_RESET_MS = 4_000;
 /** When the history does not answer, it is asked again after this. */
 const ASK_AGAIN_MS = 15_000;
 
-const CAT_COLOURS = ["#3fa7a0", "#9a5b9e", "#d08a3c", "#4b7fc4", "#b8566b"];
+/** A signed address works this long. */
+const SIGNED_S = 3600;
 
 export class Controller {
   config: PoobotConfig = {};
@@ -40,10 +48,14 @@ export class Controller {
   found: Found = { preset: "esphome", map: {} };
   robot: Robot | null = null;
   now = Date.now();
-  /** Null until the history has answered: then nobody knows how many visits there were, which is not the same as none. */
+  /** Null until it has arrived: then nobody knows how many visits there were, which is not the same as none. */
   diary: Diary | null = null;
   /** The sheet that is open. */
   page: Page | null = null;
+  /** The cat the visits sheet is about, or everybody. */
+  cat: string | null = null;
+  /** The camera stands where the robot is drawn. */
+  watching = false;
 
   readonly ops = new Ops({ changed: () => this.changed(), echoMs: 8_000, refused: "The robot did not react. Try again." });
   private readonly listeners = new Set<() => void>();
@@ -52,6 +64,11 @@ export class Controller {
   private clock = 0;
   private reading = 0;
   private diaryFor = "";
+  /** Ends the integration's diary messages. Null while it is not asked, or does not keep one. */
+  private leaveDiary: Promise<(() => unknown) | null> | null = null;
+  private diaryOf = "";
+  private readonly pictures = new Map<string, { path: string; until: number }>();
+  private compared: { diary: Diary; minute: number; habits: Habits } | null = null;
   private hopperRanAt = 0;
 
   constructor(toaster: (message: string) => void) {
@@ -71,9 +88,16 @@ export class Controller {
     this.config = { ...config };
     if (!this.hass) return;
     this.found = findRobot(this.hass, this.config);
+    this.unfollow();
     this.diary = null;
-    this.diaryFor = "";
     this.look();
+  }
+
+  private unfollow(): void {
+    void this.leaveDiary?.then((leave) => leave?.());
+    this.leaveDiary = null;
+    this.diaryFor = "";
+    clearTimeout(this.reading);
   }
 
   /** Home Assistant hands over a new object several times a second. There is only something to do when the robot, a cat or the look changed. */
@@ -82,8 +106,8 @@ export class Controller {
     this.hass = hass;
     if (!before || before.entities !== hass.entities || !this.found.map.status) this.found = findRobot(hass, this.config);
     else {
-      const ids = [...Object.values(this.found.map), ...this.cats.flatMap((cat) => [cat.weight, cat.visits, cat.picture])];
-      if (before.themes === hass.themes && before.locale === hass.locale && ids.every((id) => !id || before.states[id] === hass.states[id])) return;
+      const ids = [...Object.values(this.found.map), ...this.cats.map((cat) => cat.picture), ...(this.config.cats ?? []).flatMap((cat) => [cat.weight, cat.visits]), this.camera];
+      if (before.themes === hass.themes && before.locale === hass.locale && before.config === hass.config && ids.every((id) => !id || before.states[id] === hass.states[id])) return;
     }
     this.look();
   }
@@ -98,8 +122,9 @@ export class Controller {
 
   dispose(): void {
     this.active = false;
+    this.watching = false;
     clearTimeout(this.clock);
-    clearTimeout(this.reading);
+    this.unfollow();
     this.ops.dispose();
   }
 
@@ -117,23 +142,40 @@ export class Controller {
     // A countdown moves every second, and weight on the scale turns out to be no cat after a while; "20 min ago" only needs a look now and then.
     clearTimeout(this.clock);
     this.clock = window.setTimeout(() => this.look(), this.robot.secondsLeft !== null ? 1000 : this.robot.onScale && !this.robot.canZero ? 5_000 : 30_000);
-    const marker = [this.state("lastVisit"), this.state("lastCycle"), ...this.cats.map((cat) => this.hass!.states[cat.visits ?? ""])].map((one) => one?.state).join();
-    if (this.found.map.lastVisit && marker !== this.diaryFor) {
-      clearTimeout(this.reading);
-      this.reading = window.setTimeout(() => void this.readDiary(), this.diaryFor ? RECORDED_MS : 0);
-      this.diaryFor = marker;
-    }
+    this.keepDiary();
   }
 
-  private async readDiary(): Promise<void> {
-    const { map } = this.found;
-    const { cats, hass } = this;
-    const ids = [...DIARY_ROLES.map((role) => map[role]), ...cats.map((cat) => cat.visits)].filter((id): id is string => Boolean(id));
+  /** The integration tells about every visit as it happens. Where it keeps no diary, the recorder is asked after every change. */
+  private keepDiary(): void {
+    const { connection, config } = this.hass!;
+    // While Home Assistant starts, the integration may not be there to answer yet: ask again when it is up.
+    const asks = `${this.deviceId} ${config?.state ?? ""} ${config?.components?.includes("poobots") === true}`;
+    if (!this.leaveDiary || this.diaryOf !== asks) {
+      this.unfollow();
+      this.diaryOf = asks;
+      const mine: Promise<(() => unknown) | null> = connection && this.found.map.status && asks.endsWith("true")
+        ? connection.subscribeMessage<DiaryMessage>((message) => {
+            if (this.leaveDiary !== mine) return;
+            this.diary = told(this.diary, message);
+            this.changed();
+          }, { type: "poobots/diary", ...(this.deviceId ? { device_id: this.deviceId } : {}) }).catch(() => null)
+        : Promise.resolve(null);
+      this.leaveDiary = mine;
+    }
+    void this.leaveDiary.then((leave) => leave ?? this.recall());
+  }
+
+  private recall(): void {
+    const marker = [this.state("lastVisit"), this.state("lastCycle"), ...(this.config.cats ?? []).map((cat) => this.hass!.states[cat.visits ?? ""])].map((one) => one?.state).join();
+    if (!this.active || !this.found.map.lastVisit || marker === this.diaryFor) return;
+    clearTimeout(this.reading);
+    this.reading = window.setTimeout(() => void this.readBack(), this.diaryFor ? RECORDED_MS : 0);
+    this.diaryFor = marker;
+  }
+
+  private async readBack(): Promise<void> {
     try {
-      const history = await fetchHistory(hass!, ids, Date.now() - WEEK_MS);
-      const diary = readDiary(history, map, hass!.states);
-      nameVisits(diary.visits, cats, history, hass!.config?.time_zone);
-      this.diary = diary;
+      this.diary = await lookBack(this.hass!, this.found.map, (this.config.cats ?? []).filter((cat) => cat.name));
     } catch (error) {
       console.warn("Poobot: no history", error);
       this.reading = window.setTimeout(() => {
@@ -172,45 +214,92 @@ export class Controller {
     return this.config.device_id || (this.found.map.status && this.hass?.entities?.[this.found.map.status]?.device_id) || "";
   }
 
-  get cats(): CatConfig[] {
-    return (this.config.cats ?? []).filter((cat) => cat.name).map((cat, i) => ({ ...cat, color: cat.color ?? CAT_COLOURS[i % CAT_COLOURS.length]! }));
+  /** Before the diary has arrived the owner's own list already says who lives here. */
+  get cats(): Cat[] {
+    return this.diary?.cats ?? (this.config.cats ?? []).filter((cat) => cat.name).map((cat, i) => ({ id: cat.name, name: cat.name, color: colourOf(cat.color, i), picture: cat.picture ?? null, weight: null, looks: null }));
   }
 
   /** The address of a cat's picture, or nothing. */
-  picture(cat: CatConfig): string {
-    if (!cat.picture) return "";
-    if (/^(https?:|\/)/.test(cat.picture)) return cat.picture;
-    return String(this.hass?.states[cat.picture]?.attributes["entity_picture"] ?? "");
+  picture({ picture }: Cat): string {
+    if (!picture) return "";
+    if (/^(https?:|\/)/.test(picture)) return picture;
+    return String(this.hass?.states[picture]?.attributes["entity_picture"] ?? "");
   }
 
-  catOf(visit: Visit): CatConfig | undefined {
-    return this.cats[whose(visit, this.cats, this.hass!.states)];
+  catOf(visit: Visit): Cat | undefined {
+    return this.cats.find(({ id }) => id === visit.cat);
   }
 
-  /** What a visitor weighed, in the owner's unit, or nothing. */
-  weightOf({ weight }: Visit): string {
+  /** A weight in pounds, in the owner's unit, or nothing. */
+  weighs(pounds: number | null): string {
     const { unit } = this.robot!.visit;
-    return weight === null ? "" : weighs(unit === "kg" ? weight / LB_PER_KG : weight, unit);
+    return pounds === null ? "" : weighs(unit === "kg" ? pounds / LB_PER_KG : pounds, unit);
   }
 
-  /** What a cat usually weighs, or nothing. */
-  usualWeight(cat: CatConfig): string {
-    const entity = cat.weight ? this.hass!.states[cat.weight] : undefined;
-    const weight = toNumber(entity?.state);
-    return weight === null ? "" : weighs(weight, String(entity!.attributes["unit_of_measurement"] ?? this.robot!.visit.unit));
+  /** Somebody keeps count of the visits: the integration, or the robot. */
+  get countsVisits(): boolean {
+    return this.diary?.kept === true || this.found.map.lastVisit !== undefined;
+  }
+
+  /** How everybody uses the box, compared with what is usual. Worked out again after a visit and once a minute. */
+  get habits(): Habits | null {
+    const { diary, now } = this;
+    if (!diary) return null;
+    const minute = Math.floor(now / 60_000);
+    if (this.compared?.diary !== diary || this.compared.minute !== minute) this.compared = { diary, minute, habits: habitsOf(diary, now) };
+    return this.compared.habits;
   }
 
   /** The name of whoever was there last, when that is clear. */
   get lastGuest(): string {
     const last = this.diary?.visits.at(-1);
-    return (last && last.at === this.robot?.visit.at && this.catOf(last)?.name) || "";
+    return (last && Math.abs(last.at - (this.robot?.visit.at ?? last.at)) < 1500 && this.catOf(last)?.name) || "";
+  }
+
+  /** Who is in there now, when the camera has seen it. */
+  get guest(): Cat | undefined {
+    return this.robot?.catInside ? this.cats.find(({ id }) => id === this.diary?.inside?.cat) : undefined;
   }
 
   /** Visits the globe has not emptied after, for the picture. */
   get uncleaned(): number {
     if (!this.robot?.used) return 0;
-    const cleaned = this.diary?.cleans.findLast((clean) => clean.completed)?.at ?? this.robot.cleanedAt ?? Infinity;
-    return Math.max(1, Math.min(4, this.diary?.visits.filter((visit) => visit.at > cleaned).length ?? 1));
+    return Math.max(1, Math.min(4, this.diary?.visits.filter((visit) => visit.cleaned === null && visit.at > this.now - DAY_MS).length ?? 1));
+  }
+
+  /** The address of the picture the camera kept of a visit. */
+  async photo(visit: Visit): Promise<string> {
+    const known = this.pictures.get(visit.id);
+    if (known && known.until > Date.now()) return known.path;
+    const { path } = await this.hass!.callWS<{ path: string }>({ type: "auth/sign_path", path: `/api/poobots/visit/${this.diary!.box}/${visit.id}`, expires: SIGNED_S });
+    this.pictures.set(visit.id, { path, until: Date.now() + (SIGNED_S - 60) * 1000 });
+    return path;
+  }
+
+  /** A person says who it was: a cat, "nobody", or null for unknown after all. */
+  async nameVisit(visit: Visit, cat: string | null): Promise<void> {
+    await this.ops.run(`name ${visit.id}`, cat, () => this.hass!.callWS({ type: "poobots/visit/name", visit: visit.id, cat, ...(this.deviceId ? { device_id: this.deviceId } : {}) }), () => {
+      const now = this.diary?.visits.find(({ id }) => id === visit.id);
+      return now ? now.cat : "nobody";
+    });
+  }
+
+  /** Where the integration's cats and cameras are set up. */
+  setUpCats(): void {
+    this.leave("/config/integrations/integration/poobots");
+  }
+
+  // ---- The camera ---------------------------------------------------------------------------------------------------------------------------
+
+  /** The camera that sees the robot, when Home Assistant still has it. */
+  get camera(): string {
+    const id = this.config.camera ?? this.diary?.camera?.entity_id ?? "";
+    return this.hass?.states[id] ? id : "";
+  }
+
+  watch(on: boolean): void {
+    this.watching = on;
+    this.changed();
   }
 
   get update(): "none" | "ready" | "running" {
@@ -233,6 +322,12 @@ export class Controller {
     this.close();
     history.pushState(null, "", path);
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  /** Everybody's visits, or one cat's. */
+  openVisits(cat: string | null): void {
+    this.cat = cat;
+    this.open("visits");
   }
 
   close(): void {

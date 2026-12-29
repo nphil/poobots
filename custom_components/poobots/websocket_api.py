@@ -9,7 +9,8 @@ from homeassistant.components import websocket_api
 from homeassistant.components.http import KEY_HASS, KEY_HASS_USER, HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
 
-from .const import DOMAIN
+from .const import DOMAIN, NOBODY
+from .diary import SUBSCRIBERS, Diary, Subscriber
 from .hub import PoobotsHub
 from .ota_manager import (
     OtaSafetyAbortError,
@@ -17,7 +18,9 @@ from .ota_manager import (
     generate_stage2_yaml,
     verify_backup_gate,
 )
+from .pictures import PreviewView, VisitPictureView
 from .support_report import async_esphome_device_facts
+from .visits import Box
 
 if TYPE_CHECKING:  # Home Assistant 2026.12 types its schemas with probatio,
     import probatio as vol  # which serves `voluptuous` at runtime.
@@ -255,11 +258,83 @@ async def ws_stage2_yaml(
     )
 
 
+def _require_box(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> tuple[Diary, Box] | None:
+    """The litter box of `device_id` (or the first); sends the error when there is none."""
+    for hub in _loaded_hubs(hass):
+        if box := hub.diary.box_for(msg.get("device_id")):
+            return hub.diary, box
+    connection.send_error(msg["id"], "not_set_up", "No litter box is set up for this.")
+    return None
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/diary", vol.Optional("device_id"): str}
+)
+@callback
+def ws_diary(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Subscribe to a litter box's visits; stays subscribed when the integration reloads."""
+    if (found := _require_box(hass, connection, msg)) is None:
+        return
+    diary, box = found
+
+    @callback
+    def _send(message: dict[str, Any]) -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], message))
+
+    subscriber = Subscriber(msg.get("device_id"), _send)
+    subscribers = hass.data.setdefault(SUBSCRIBERS, set())
+    subscribers.add(subscriber)
+    connection.subscriptions[msg["id"]] = callback(lambda: subscribers.discard(subscriber))
+    connection.send_result(msg["id"])
+    _send(diary.everything(box))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/visit/name",
+        vol.Required("visit"): str,
+        vol.Required("cat"): vol.Any(str, None),
+        vol.Optional("device_id"): str,
+    }
+)
+@callback
+def ws_visit_name(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """A person says who a visit was: a cat, nobody, or not known."""
+    if (found := _require_box(hass, connection, msg)) is None:
+        return
+    diary, box = found
+    if msg["cat"] not in (None, NOBODY) and msg["cat"] not in diary.cats:
+        connection.send_error(msg["id"], "unknown_cat", "That cat does not exist.")
+        return
+    visit = next((v for v in diary.visits[box.id] if v.id == msg["visit"]), None)
+    if visit is None:
+        connection.send_error(msg["id"], "no_visit", "That visit does not exist.")
+        return
+    diary.name(box.id, visit, msg["cat"], "person")
+    connection.send_result(msg["id"])
+
+
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    """Register the WebSocket commands and the backup download view (once, at setup)."""
+    """Register the WebSocket commands and the views (once, at setup)."""
     websocket_api.async_register_command(hass, ws_status)
     websocket_api.async_register_command(hass, ws_support_report)
     websocket_api.async_register_command(hass, ws_ota_preflight)
     websocket_api.async_register_command(hass, ws_stage2_yaml)
+    websocket_api.async_register_command(hass, ws_diary)
+    websocket_api.async_register_command(hass, ws_visit_name)
     hass.http.register_view(PoobotsBackupDownloadView())
+    hass.http.register_view(VisitPictureView())
+    hass.http.register_view(PreviewView())

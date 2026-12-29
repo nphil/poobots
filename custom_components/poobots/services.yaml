@@ -15,3 +15,21 @@ generate_support_report:
       selector:
         device:
           integration: esphome
+
+name_visit:
+  fields:
+    cat:
+      required: true
+      selector:
+        text:
+    visit:
+      selector:
+        datetime:
+    device_id:
+      selector:
+        device:
+          filter:
+            - integration: esphome
+            - integration: poobots
+            - integration: whiskerless
+            - integration: litterrobot

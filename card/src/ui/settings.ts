@@ -22,7 +22,7 @@ export class PoobotSettings extends Part {
   static styles = [
     shared,
     css`
-      .tabs { position: sticky; top: 0; z-index: 1; margin: 0 -4px; padding: 0 4px 12px; background: linear-gradient(var(--lu-sheet) 80%, transparent); }
+      .tabs { margin: 0 -4px; }
       /* Every page fills the sheet to its limit, so the tabs stay under the finger. */
       .list { display: flex; flex-direction: column; gap: 8px; min-height: calc(90dvh - 180px); }
       @media (min-width: 680px) { .list { min-height: calc(min(90dvh, 820px) - 180px); } }

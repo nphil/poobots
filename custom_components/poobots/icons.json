@@ -28,6 +28,15 @@
       },
       "mainboard_firmware": {
         "default": "mdi:memory"
+      },
+      "cat_last_visit": {
+        "default": "mdi:clock-outline"
+      },
+      "cat_visits_today": {
+        "default": "mdi:counter"
+      },
+      "cat_weight": {
+        "default": "mdi:scale"
       }
     },
     "binary_sensor": {
@@ -108,6 +117,11 @@
       "clean_cycle_wait_time": {
         "default": "mdi:timer-outline"
       }
+    },
+    "event": {
+      "visit": {
+        "default": "mdi:cat"
+      }
     }
   },
   "services": {
@@ -119,6 +133,9 @@
     },
     "generate_support_report": {
       "service": "mdi:bug-outline"
+    },
+    "name_visit": {
+      "service": "mdi:tag-outline"
     }
   }
 }

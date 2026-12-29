@@ -2,6 +2,7 @@
 import { LitElement, css, html } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
+import { furOf } from "../core/diary.ts";
 import { GlobeFollower } from "../core/globe.ts";
 import { CX, CY, RADIUS, bed, clumpsAt, layClumps, settle } from "../core/litter.ts";
 import type { Clump } from "../core/litter.ts";
@@ -23,9 +24,10 @@ export class PoobotPicture extends LitElement {
     shell: { type: String, reflect: true },
     dark: { type: Boolean, reflect: true },
     active: { type: Boolean },
+    looks: { type: String },
   };
   static styles = [shell, tank, waste, css`
-    :host { display: block; min-width: 0; --clump: #857b6c; --clump-light: #a89d8c; --fur: #d2c9bd; --fur-low: #a69c8f; --fur-high: #efe9e0; --light: transparent; }
+    :host { display: block; min-width: 0; --clump: #857b6c; --clump-light: #a89d8c; --fur: #d2c9bd; --fur-low: #a69c8f; --fur-high: #efe9e0; --eyes: #20262e; --light: transparent; }
     svg { display: block; width: 100%; height: 100%; overflow: visible; transition: opacity var(--lu-motion-layer, 220ms) ease; }
     svg[data-asleep] { opacity: 0.55; }
     [data-part="globe"] { visibility: hidden; }
@@ -36,6 +38,8 @@ export class PoobotPicture extends LitElement {
     [data-hopper="gone"] [data-part="hopper"] { visibility: hidden; }
     [data-part="cat"] { opacity: 0; transition: opacity 260ms ease; }
     [data-cat] [data-part="cat"] { opacity: 1; }
+    .pupils, .stripes { visibility: hidden; }
+    [data-coat="light-eyed"] .pupils, [data-stripes] .stripes { visibility: visible; }
     [data-part="light"] { transition: stroke 260ms ease; }
     [data-part="drops"], [data-part="pour"] { visibility: hidden; }
     [data-pouring] [data-part="pour"] { visibility: visible; }
@@ -56,10 +60,13 @@ export class PoobotPicture extends LitElement {
   declare dark: boolean;
   /** On screen. */
   declare active: boolean;
+  /** What the cat inside looks like, in its owner's words. */
+  declare looks: string;
 
   private readonly globe = new GlobeFollower();
   private lying: Clump[] = [];
   private seen = "";
+  private wears = "";
   private raf = 0;
   private drawnAt = 0;
   private parts: Record<string, SVGElement[]> = {};
@@ -72,6 +79,7 @@ export class PoobotPicture extends LitElement {
     this.shell = "white";
     this.dark = false;
     this.active = false;
+    this.looks = "";
   }
 
   disconnectedCallback(): void {
@@ -94,6 +102,17 @@ export class PoobotPicture extends LitElement {
     const svg = this.renderRoot.querySelector("svg")!;
     const light = lightOf(r);
     svg.toggleAttribute("data-cat", r.catInside);
+    // Whoever leaves keeps its coat until it has faded.
+    if (r.catInside && this.wears !== this.looks) {
+      this.wears = this.looks;
+      const coat = furOf(this.looks);
+      svg.toggleAttribute("data-stripes", coat?.stripes === true);
+      svg.dataset["coat"] = coat && coat.eyes !== "#20262e" ? "light-eyed" : "";
+      for (const [name, colour] of [["--fur", coat?.fur], ["--fur-low", coat?.low], ["--fur-high", coat?.high], ["--eyes", coat?.eyes]] as const) {
+        if (colour) this.style.setProperty(name, colour);
+        else this.style.removeProperty(name);
+      }
+    }
     svg.toggleAttribute("data-asleep", light.color === "off");
     svg.toggleAttribute("data-open", r.status === "bonnet_removed");
     svg.toggleAttribute("data-blink", light.blink);

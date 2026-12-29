@@ -302,6 +302,14 @@
         "yaml": "Create the ESPHome configuration",
         "return_to_stock": "Return to the stock firmware"
       }
+    },
+    "recogniser": {
+      "options": {
+        "kibble": "KibbleOS",
+        "ai_task": "An AI entity",
+        "entity": "A sensor that knows the cat",
+        "weight": "Only the scale"
+      }
     }
   },
   "entity": {
@@ -358,6 +366,15 @@
       },
       "mainboard_firmware": {
         "name": "Mainboard firmware"
+      },
+      "cat_last_visit": {
+        "name": "Last litter box visit"
+      },
+      "cat_visits_today": {
+        "name": "Litter box visits today"
+      },
+      "cat_weight": {
+        "name": "Weight"
       }
     },
     "binary_sensor": {
@@ -437,6 +454,36 @@
       "clean_cycle_wait_time": {
         "name": "Clean cycle wait time"
       }
+    },
+    "event": {
+      "visit": {
+        "name": "Visit",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "visit": "Visit"
+            }
+          },
+          "cat": {
+            "name": "Cat"
+          },
+          "weight": {
+            "name": "Weight"
+          },
+          "duration": {
+            "name": "Duration"
+          },
+          "recognised_by": {
+            "name": "Recognised by"
+          },
+          "visit_id": {
+            "name": "Visit ID"
+          },
+          "ended_at": {
+            "name": "Ended at"
+          }
+        }
+      }
     }
   },
   "exceptions": {
@@ -481,6 +528,21 @@
     },
     "device_ca_corrupt": {
       "message": "The stored robot certificate authority is damaged. See Repairs."
+    },
+    "no_litter_box": {
+      "message": "No litter box is set up yet. Add one on the Poobots integration page."
+    },
+    "which_litter_box": {
+      "message": "There are several litter boxes; say which robot with the device field."
+    },
+    "unknown_litter_box": {
+      "message": "That device is not set up as a litter box."
+    },
+    "unknown_cat": {
+      "message": "There is no cat called {cat}. Use a cat's name, \"nobody\" or \"unknown\"."
+    },
+    "no_visit": {
+      "message": "There is no visit at that time."
     }
   },
   "issues": {
@@ -507,6 +569,10 @@
     "device_ca_corrupt": {
       "title": "The robot certificate authority is damaged",
       "description": "Poobots did not start, and will not create a new authority because paired robots would stop connecting. Restore `.storage/poobots.certs` and `.storage/poobots.certs_identity` from a Home Assistant backup, then reload Poobots."
+    },
+    "recogniser_unavailable": {
+      "title": "{name}: cats cannot be recognised",
+      "description": "The way of telling the cats apart that is set for this litter box is not answering. Until it does, only the scale names visits. Check that it is set up and working; this message goes away by itself with the next answer."
     }
   },
   "services": {
@@ -536,6 +602,151 @@
           "name": "ESPHome device",
           "description": "Include the diagnostics of this ESPHome device."
         }
+      }
+    },
+    "name_visit": {
+      "name": "Name a litter box visit",
+      "description": "Say which cat a visit was, for example from your own automation.",
+      "fields": {
+        "cat": {
+          "name": "Cat",
+          "description": "The cat's name, or \"nobody\" (it was no cat) or \"unknown\"."
+        },
+        "visit": {
+          "name": "Visit ended at",
+          "description": "Leave empty for the cat in the box now, or else the latest visit."
+        },
+        "device_id": {
+          "name": "Litter robot",
+          "description": "Only needed with several litter boxes."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "cat": {
+      "initiate_flow": {
+        "user": "Add cat",
+        "reconfigure": "Change cat"
+      },
+      "entry_type": "Cat",
+      "step": {
+        "user": {
+          "title": "Cat",
+          "data": {
+            "name": "Name",
+            "picture": "Picture",
+            "color": "Color",
+            "weight": "Usual weight",
+            "looks": "What the cat looks like",
+            "fur_at_night": "Fur brightness at night"
+          },
+          "data_description": {
+            "name": "Also the word a sensor or an automation uses for this cat.",
+            "picture": "Shown on the card. A picture, person or camera from Home Assistant.",
+            "color": "The cat's color on the card.",
+            "weight": "About what the cat weighs. It improves by itself as visits are recognised.",
+            "looks": "A few words for an AI, for example: black, short hair.",
+            "fur_at_night": "For KibbleOS: how light the fur looks in the night picture, from 0 (black) to 255 (white)."
+          }
+        },
+        "reconfigure": {
+          "title": "Cat",
+          "data": {
+            "name": "Name",
+            "picture": "Picture",
+            "color": "Color",
+            "weight": "Usual weight",
+            "looks": "What the cat looks like",
+            "fur_at_night": "Fur brightness at night"
+          },
+          "data_description": {
+            "name": "Also the word a sensor or an automation uses for this cat.",
+            "picture": "Shown on the card. A picture, person or camera from Home Assistant.",
+            "color": "The cat's color on the card.",
+            "weight": "About what the cat weighs. It improves by itself as visits are recognised.",
+            "looks": "A few words for an AI, for example: black, short hair.",
+            "fur_at_night": "For KibbleOS: how light the fur looks in the night picture, from 0 (black) to 255 (white)."
+          }
+        }
+      },
+      "error": {
+        "name_taken": "Another cat already has this name.",
+        "name_reserved": "Pick another name: this word means something else here."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "litter_box": {
+      "initiate_flow": {
+        "user": "Add litter box",
+        "reconfigure": "Change litter box"
+      },
+      "entry_type": "Litter box",
+      "step": {
+        "user": {
+          "title": "Litter box",
+          "description": "Poobots keeps a diary of this robot's visits and works out which cat each one was.",
+          "data": {
+            "device_id": "Litter robot",
+            "camera": "Camera",
+            "recogniser": "How to tell the cats apart"
+          },
+          "data_description": {
+            "camera": "Optional. A camera that sees into the litter box: it keeps a picture of each visit.",
+            "recogniser": "The scale always helps out when the cats' weights are clearly different."
+          }
+        },
+        "reconfigure": {
+          "title": "Litter box",
+          "description": "Poobots keeps a diary of this robot's visits and works out which cat each one was.",
+          "data": {
+            "device_id": "Litter robot",
+            "camera": "Camera",
+            "recogniser": "How to tell the cats apart"
+          },
+          "data_description": {
+            "camera": "Optional. A camera that sees into the litter box: it keeps a picture of each visit.",
+            "recogniser": "The scale always helps out when the cats' weights are clearly different."
+          }
+        },
+        "details": {
+          "title": "Telling the cats apart",
+          "data": {
+            "ai_task_entity": "AI",
+            "who_entity": "Sensor that knows the cat",
+            "hint": "About the place",
+            "keep_pictures": "Keep a picture of each visit"
+          },
+          "data_description": {
+            "ai_task_entity": "An AI entity that can look at pictures, on your own computer or in the cloud.",
+            "who_entity": "It counts when a cat's name appears in it while a cat is in the box, or just before.",
+            "hint": "Optional. Words that help, for example: the box is dark inside and the floor is grey.",
+            "keep_pictures": "Pictures stay in Home Assistant and are deleted after two weeks."
+          }
+        },
+        "area": {
+          "title": "Where the box is in the picture",
+          "description": "Only this part of the camera picture is used. All numbers are percent of the picture. Change them to see the new cut; save unchanged to finish.\n\n{preview}",
+          "data": {
+            "left": "From the left",
+            "top": "From the top",
+            "width": "Width",
+            "height": "Height"
+          }
+        }
+      },
+      "error": {
+        "not_a_litter_box": "This device does not tell when a cat is in it or when a visit ended. Pick the litter robot.",
+        "already_added": "This robot is already set up as a litter box.",
+        "camera_required": "This way of telling needs a camera. Pick a camera, or choose a sensor or the scale.",
+        "no_pictures": "This AI cannot look at pictures. Pick one that can.",
+        "area_outside": "The area reaches past the edge of the picture. Left plus width, and top plus height, can be at most 100.",
+        "no_picture": "The camera gave no picture. You can still save and check the area later."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
       }
     }
   }

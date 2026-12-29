@@ -1,5 +1,5 @@
-# A complete dashboard is one card. It finds the robot by itself; the cats are optional.
-# The two weights come from cat_visits.yaml: the card names a visitor by weight, as that automation does.
+# A complete dashboard is one card. It finds the robot by itself, and your cats and the camera come from
+# the integration (Settings > Devices & services > Poobots).
 views:
   - title: Litter box
     path: litter-box
@@ -13,8 +13,3 @@ views:
           - type: custom:poobot-card
             grid_options:
               columns: full
-            cats:
-              - name: Cat A
-                weight: input_number.cat_a_weight
-              - name: Cat B
-                weight: input_number.cat_b_weight

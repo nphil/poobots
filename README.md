@@ -45,7 +45,18 @@ Local control of the **Whisker Litter-Robot 4** in Home Assistant: no Whisker cl
 type: custom:poobot-card
 ```
 
-The robot in the picture is yours: its globe turns exactly as the real one does, the litter leans and runs through the sieve, and the clumps drop into the drawer. Below it one line says what the robot is doing, and the one button that makes sense right now. Tap a level to empty the drawer or add litter, drag through the last 24 hours to see who was there, and open the gear for every setting. Tell it your cats' weights and it knows them by name. See [docs/card.md](docs/card.md).
+The robot in the picture is yours: its globe turns exactly as the real one does, the litter leans and runs through the sieve, and the clumps drop into the drawer. Below it one line says what the robot is doing, and the one button that makes sense right now. Tap a level to empty the drawer or add litter, tap a cat to see how it has been using the box, open the camera in the robot's place, and find every setting behind the gear. See [docs/card.md](docs/card.md).
+
+## Your cats, by name
+
+Add your cats and, if you have one, a camera that sees the robot under **Settings > Devices & services > Poobots**. From then on every visit has a name, also with cats of the same weight:
+
+- **Recognised where you want it.** By any AI model in Home Assistant that can look at pictures, for example a local one through Ollama; by [KibbleOS](https://github.com/nphil/kibble); by a sensor that already knows, such as Frigate's; or by an automation of yours. Without a camera the scale decides, when it can.
+- **How each cat is doing.** Its week at a glance, compared with itself: as usual, more often, less often, or not for too long. How long it stays, and its weight over time.
+- **Entities for your own automations.** Last visit, visits today and weight for every cat, and an event for every visit.
+- **Private.** Everything stays in Home Assistant, with one small picture per visit for 14 days, if you like.
+
+[docs/visits.md](docs/visits.md) explains all of it.
 
 ## Install
 
@@ -54,7 +65,9 @@ The robot in the picture is yours: its globe turns exactly as the real one does,
 3. Stock firmware: open **Configure > Pair a Litter-Robot 4**, hold **Connect** on the robot for 3 seconds and follow the steps.
 4. Optional: **Configure > Upgrade to ESPHome wirelessly**. It checks the robot, saves and verifies a full backup, and only then lets you continue. Read [docs/esphome-flashing.md](docs/esphome-flashing.md) first.
 
-Example dashboards and automations (which cat was it, alerts on your phone) are in [examples/](examples/).
+5. **Add your cats and a camera** (see above).
+
+Example dashboards and automations (a message for each visit, a cat that has not been for too long, alerts on your phone) are in [examples/](examples/).
 
 ## Problems
 
@@ -78,6 +91,7 @@ Use **Copy report** in the card's settings, or **Configure > Copy a support repo
 | | |
 |---|---|
 | [docs/integration.md](docs/integration.md) | Settings, entities, actions, limits, troubleshooting, removal |
+| [docs/visits.md](docs/visits.md) | Cats, the camera, recognising who it was, and what you can build on it |
 | [docs/card.md](docs/card.md) | Card options and how it finds entities |
 | [docs/firmware.md](docs/firmware.md) | What the ESPHome firmware does, every entity, building and updating |
 | [docs/esphome-flashing.md](docs/esphome-flashing.md) | Wireless and wired installation, going back to stock |
@@ -90,6 +104,6 @@ No Whisker firmware, keys or telemetry are in this repository.
 ## Credits & License
 
 - **MIT License** — see [`LICENSE`](LICENSE).
-- The built card contains [Lit](https://lit.dev) (BSD-3-Clause, Google LLC) and [`lucent-ha`](https://github.com/nphil/lucent-ha) (MIT, with parts derived from Music Assistant under Apache-2.0, see its [notices](https://github.com/nphil/lucent-ha/blob/main/THIRD_PARTY_NOTICES.md)).
+- The built card contains [Lit](https://lit.dev) (BSD-3-Clause, Google LLC) and [`lucent-ha`](https://github.com/nphil/lucent-ha) (MIT, with parts derived from Music Assistant under Apache-2.0, see its [notices](https://github.com/nphil/lucent-ha/blob/main/THIRD_PARTY_NOTICES.md)). Its second file for live video contains [`@scrypted/client`](https://github.com/koush/scrypted) (ISC) and [`engine.io-client`](https://github.com/socketio/socket.io) (MIT).
 - Core protocol reverse engineering, PKI tooling, BLE Protocomm library, and Home Assistant integration by [`SisyphusMD/whiskerless`](https://github.com/SisyphusMD/whiskerless) (MIT License, Copyright (c) 2026 Cody Bryant).
 - Custom ESPHome LR4 firmware schema & entity conventions aligned with Joseph DiGiovanni's `esphome-litter-robot` ([Codeberg](https://codeberg.org/Joseph-DiGiovanni/esphome-litter-robot)) and the [`davidcoulson/esphome-litter-robot`](https://github.com/davidcoulson/esphome-litter-robot) fork.

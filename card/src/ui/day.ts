@@ -2,9 +2,8 @@
 import { css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { renderIcon } from "lucent-ha";
-import type { Visit } from "../core/visits.ts";
-import { cleanedAfter } from "../core/visits.ts";
-import { clock, duration, plural } from "../core/words.ts";
+import type { Visit } from "../core/diary.ts";
+import { clock, duration, plural, unusual } from "../core/words.ts";
 import { Part, shared } from "./base.ts";
 
 const DAY_MS = 86_400_000;
@@ -35,7 +34,8 @@ export class PoobotDay extends Part {
       .cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(156px, 1fr)); gap: 8px; }
       .cat { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 60px; padding: 8px 12px; border-radius: var(--lu-radius-row); background: var(--lu-tile); }
       .cat div { min-width: 0; overflow-wrap: anywhere; }
-      .cat strong { display: block; font-weight: 600; line-height: 1.3; }
+      .cat strong { display: flex; align-items: center; gap: 6px; font-weight: 600; line-height: 1.3; }
+      .odd { --lu-icon: 18px; color: var(--lu-warning); }
       @media (hover: hover) and (pointer: fine) { header button:hover, .cat:hover { background: var(--lu-material-hover-wash); } .cat:hover { background: var(--lu-glass-raised); } }
     `,
   ];
@@ -84,27 +84,31 @@ export class PoobotDay extends Part {
   private tell(visit: Visit): string {
     const { c } = this;
     const cat = c.catOf(visit);
-    return [clock(visit.at, c.hass!), cat?.name ?? (c.cats.length ? "not sure who" : ""), c.weightOf(visit), visit.seconds ? duration(visit.seconds) : ""].filter(Boolean).join(", ");
+    return [clock(visit.at, c.hass!), cat?.name ?? (c.cats.length ? "not sure who" : ""), c.weighs(visit.weight), visit.seconds ? duration(visit.seconds) : ""].filter(Boolean).join(", ");
   }
 
   protected render(): TemplateResult | typeof nothing {
     const { c, visits } = this;
-    if (!c.found.map.lastVisit || !c.robot) return nothing;
+    if (!c.countsVisits || !c.robot) return nothing;
     const { cats } = c;
     const left = (at: number): number => ((at - (c.now - DAY_MS)) / DAY_MS) * 100;
     const shown = visits.find((visit) => visit.at === this._chosen) ?? visits.at(-1);
     const told = shown ? this.tell(shown) : c.diary ? "Nobody in the last 24 hours" : "";
     const midnight = new Date(c.now).setHours(0, 0, 0, 0);
     const hours = [-3, -2, -1, 0, 1, 2, 3].map((i) => midnight + i * SIX_HOURS_MS).filter((at) => left(at) > 5 && left(at) < 95);
+    const alert = renderIcon("mdi:alert-circle-outline", "icon odd");
+    const odd = new Map(cats.map((cat) => [cat.id, unusual(c.habits?.cats[cat.id], c.now)]));
+    // Where nobody knows whose visits they were, all of them together may still be unusual.
+    const together = [...odd.values()].some(Boolean) ? "" : unusual(c.habits?.all, c.now);
     return html`
-      <header><h3>Last 24 hours</h3><button aria-label=${c.diary ? nothing : "Visits"} @click=${() => c.open("visits")}>${c.diary ? plural(visits.length, "visit") : nothing}${renderIcon("mdi:chevron-right")}</button></header>
+      <header><h3>Last 24 hours</h3><button aria-label=${c.diary ? together || nothing : "Visits"} @click=${() => c.openVisits(null)}>${together ? alert : nothing}${c.diary ? plural(visits.length, "visit") : nothing}${renderIcon("mdi:chevron-right")}</button></header>
       <div class="track ${this._chosen === null ? "" : "looking"}" role="slider" tabindex="0" aria-label="Visits in the last 24 hours" aria-valuemin="0" aria-valuemax=${visits.length} aria-valuenow=${shown ? visits.indexOf(shown) + 1 : 0} aria-valuetext=${told}
         @pointerdown=${this.look} @pointermove=${this.look} @keydown=${this.step}>
         <span class="axis"></span>
         ${hours.map((at) => html`<span class="hour" style=${`left:${left(at).toFixed(2)}%`}>${new Intl.DateTimeFormat(c.hass!.locale?.language ?? c.hass!.language, { hour: "numeric", ...(c.hass!.locale?.time_format === "24" ? { hour12: false } : {}) }).format(at)}</span>`)}
         ${visits.map((visit) => {
           const height = 13 + 17 * Math.min(1, (visit.seconds ?? 60) / 240);
-          const open = c.robot!.used !== false && !cleanedAfter(visit, c.diary!.cleans);
+          const open = c.robot!.used !== false && visit.cleaned === null;
           return html`<span class="visit ${open ? "open" : ""} ${visit === shown && this._chosen !== null ? "chosen" : ""}" style=${`left:${left(visit.at).toFixed(2)}%;height:${height.toFixed(0)}px;--cat:${c.catOf(visit)?.color ?? "var(--lu-ink-2)"}`}></span>`;
         })}
       </div>
@@ -112,11 +116,11 @@ export class PoobotDay extends Part {
       ${cats.length
         ? html`<div class="cats">
             ${cats.map((cat) => {
-              const count = visits.filter((visit) => c.catOf(visit) === undefined ? false : c.catOf(visit)!.name === cat.name).length;
+              const count = visits.filter((visit) => visit.cat === cat.id).length;
               const picture = c.picture(cat);
-              return html`<button class="cat" style=${`--cat:${cat.color}`} @click=${() => c.open("visits")}>
+              return html`<button class="cat" style=${`--cat:${cat.color}`} @click=${() => c.openVisits(cat.id)}>
                 <span class="face">${picture ? html`<img src=${picture} alt="" loading="lazy">` : renderIcon("mdi:cat")}</span>
-                <div><strong>${cat.name}</strong><span class="quiet">${[c.diary ? plural(count, "visit") : "", c.usualWeight(cat)].filter(Boolean).join(", ")}</span></div>
+                <div><strong>${cat.name}${odd.get(cat.id) ? alert : nothing}</strong><span class="quiet">${odd.get(cat.id) || [c.diary ? plural(count, "visit") : "", c.weighs(cat.weight)].filter(Boolean).join(", ")}</span></div>
               </button>`;
             })}
           </div>`

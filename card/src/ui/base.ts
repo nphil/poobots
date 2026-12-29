@@ -70,6 +70,8 @@ export const shared = css`
   .bad { --tone: var(--lu-danger); }
   .face { flex: none; display: grid; place-items: center; width: var(--face, 40px); aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: color-mix(in srgb, var(--cat) 22%, transparent); color: color-mix(in srgb, var(--cat) 75%, var(--lu-ink)); box-shadow: 0 0 0 2px var(--cat); }
   .face img { width: 100%; height: 100%; object-fit: cover; }
+  /* A glass sheet lets the page through. Three layers of it do not, so nothing is read through the tabs. */
+  .tabs { --veil: linear-gradient(var(--lu-sheet) 80%, transparent); position: sticky; top: 0; z-index: 1; padding: 0 4px 12px; background: var(--veil), var(--veil), var(--veil); }
   .sheet { display: flex; flex-direction: column; gap: 24px; padding: 10px 0 8px; }
   .sheet section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }

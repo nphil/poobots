@@ -17,6 +17,7 @@ from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryFlow,
     OptionsFlow,
 )
 from homeassistant.core import callback
@@ -68,6 +69,8 @@ from .const import (
     DOMAIN,
     ISSUES_URL,
     OTA_MAX_IMAGE_SIZE_BYTES,
+    SUBENTRY_BOX,
+    SUBENTRY_CAT,
 )
 from .hub import PoobotsHub
 from .ota_manager import (
@@ -79,6 +82,7 @@ from .ota_manager import (
     generate_stage2_yaml,
     verify_backup_gate,
 )
+from .subentry_flows import BoxFlow, CatFlow
 
 if TYPE_CHECKING:  # Home Assistant 2026.12 types its schemas with probatio,
     import probatio as vol  # which serves `voluptuous` at runtime.
@@ -147,6 +151,13 @@ class PoobotsConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
         return PoobotsOptionsFlow()
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        return {SUBENTRY_CAT: CatFlow, SUBENTRY_BOX: BoxFlow}
 
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfoBleak
@@ -218,11 +229,15 @@ class PoobotsConfigFlow(ConfigFlow, domain=DOMAIN):
         }
         if self._cert_mode != CERT_MODE_ESPHOME_ONLY:
             data[CONF_RELAY_URL] = self._relay_url
-        if self.source == SOURCE_RECONFIGURE:
-            return self.async_update_reload_and_abort(
-                self._get_reconfigure_entry(), title=title, data=data, options={}
-            )
-        return self.async_create_entry(title=title, data=data)
+        if self.source != SOURCE_RECONFIGURE:
+            return self.async_create_entry(title=title, data=data)
+        entry = self._get_reconfigure_entry()
+        if not entry.update_listeners:
+            return self.async_update_reload_and_abort(entry, title=title, data=data, options={})
+        # A loaded entry reloads itself when it changes; reload also when nothing did.
+        if entry.title == title and entry.data == data and not entry.options:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_update_and_abort(entry, title=title, data=data, options={})
 
     async def _async_provision(
         self, provisioning: Awaitable[str], errors: dict[str, str]

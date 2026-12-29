@@ -1,19 +1,27 @@
 /** The test page: `npm run dev`. Besides the states of dev/robot.ts there is `cycle`, a recorded clean played in real time (`from=40` starts 40 seconds in).
  *  `page=drawer|litter|visits|cleaning|night|care|robot` opens a sheet, `shell=black`, `cats=0`, `refuse=1` lets the robot ignore every command.
- *  `history=20` lets the history fail for the first 20 seconds, `history=never` for good. */
+ *  `diary=0` is a home without the integration's diary, `odd=more|less|absent|unsure|new|unnamed` changes the visits, `cat=luna` opens that cat's tab, `live=1` the camera.
+ *  Without a diary `history=20` lets the history fail for the first 20 seconds, `history=never` for good. */
 import { mountHarness } from "lucent-ha/harness";
 import type { FakeHass } from "lucent-ha/harness";
 import "../src/main.ts";
 import type { PoobotCard } from "../src/card.ts";
 import type { Page } from "../src/core/words.ts";
-import { CATS, CAT_STATES, DEVICE, P, RECORDED, SCENARIOS, pretend, pretendWeek } from "./robot.ts";
-import type { Scenario } from "./robot.ts";
+import { CATS, CAT_STATES, DEVICE, P, RECORDED, SCENARIOS, pretend, pretendDiary, pretendWeek } from "./robot.ts";
+import type { Oddity, Scenario } from "./robot.ts";
+import type { DiaryMessage } from "../src/core/diary.ts";
 
 const asked = new URLSearchParams(location.search);
 
 /** Draws a cat's face for the picture entities. */
 function face(fur: string, eyes: string): string {
   return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="#cfd8dc"/><path d="M14 80c0-22 10-34 26-34s26 12 26 34z" fill="${fur}"/><path d="M18 40 20 12l14 12h12l14-12 2 28c0 14-10 22-22 22S18 54 18 40z" fill="${fur}"/><circle cx="31" cy="38" r="4.500" fill="${eyes}"/><circle cx="49" cy="38" r="4.500" fill="${eyes}"/><circle cx="31" cy="38" r="2" fill="#111"/><circle cx="49" cy="38" r="2" fill="#111"/><path d="M37 47h6l-3 3.500z" fill="#d98880"/></svg>`)}`;
+}
+
+/** The room as its camera sees it at night, without and with a cat. */
+function room(fur = ""): string {
+  const cat = fur ? `<path d="M610 640c0-60 30-92 76-92s76 32 76 92v44H610z" fill="${fur}"/><path d="M640 560l6-46 30 22h22l30-22 6 46c0 28-20 44-47 44s-47-16-47-44z" fill="${fur}"/>` : "";
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><rect width="1600" height="900" fill="#8b8f93"/><rect y="820" width="1600" height="80" fill="#55585b"/><rect x="170" y="470" width="260" height="370" fill="#34373a"/><path d="M1120 0h480v430h-480z" fill="#6d7175"/><ellipse cx="630" cy="600" rx="190" ry="185" fill="#d8dadc"/><circle cx="630" cy="600" r="138" fill="#3a3d41"/><path d="M500 640a138 138 0 0 0 260 0z" fill="#767268"/>${cat}<path d="M500 760h260l-20 120H520z" fill="#c4c7ca"/></svg>`)}`;
 }
 
 /** The robot answers as the real one does: after a moment, and only when it can. */
@@ -49,6 +57,16 @@ function behave(hass: FakeHass): void {
   };
   hass.onWS = (message) => {
     if (message.type === "poobots/support_report") return { markdown: "report" };
+    if (message.type === "auth/sign_path") return { path: room(Number.parseInt(String(message["path"]).split("/").at(-1)!, 36) % 2 ? "#a7abaf" : "#47494c") };
+    if (message.type === "poobots/visit/name") {
+      if (asked.get("refuse") === "1") throw new Error("The integration did not answer");
+      const { visits } = pretended;
+      const visit = visits.find((one) => one.id === message["visit"])!;
+      const cat = message["cat"] as string | null;
+      Object.assign(visit, { cat, by: "person" });
+      setTimeout(() => tell(cat === "nobody" ? { type: "gone", id: visit.id } : { type: "visit", visit: { ...visit } }), 300);
+      return null;
+    }
     if (message.type !== "history/history_during_period") throw new Error(`unknown ${message.type}`);
     const [first] = message["entity_ids"] as string[];
     const now = Date.now();
@@ -62,6 +80,9 @@ function behave(hass: FakeHass): void {
     return pretendWeek(hass.states as unknown as Parameters<typeof pretendWeek>[0], now);
   };
 }
+
+let pretended: Extract<DiaryMessage, { type: "all" }>;
+let tell: (message: DiaryMessage) => void = () => undefined;
 
 /** Plays the recorded clean, one message a second. */
 function play(hass: FakeHass, from: number): void {
@@ -97,7 +118,14 @@ function scene(scenario: Scenario): (hass: FakeHass) => void {
     hass.set("image.luna", "2026-01-01T00:00:00+00:00", { entity_picture: face("#6b6f78", "#c5d86d") });
     hass.set("image.milo", "2026-01-01T00:00:00+00:00", { entity_picture: face("#d9a066", "#7fb069") });
     hass.devices[DEVICE] = { name: "Poobot" };
+    hass.set("camera.room", "idle", { entity_picture: room(scenario === "cat" ? "#47494c" : ""), supported_features: 0 });
     behave(hass);
+    pretended = pretendDiary(states, (asked.get("odd") ?? "none") as Oddity);
+    hass.onSubscribe = (message, send) => {
+      if (message.type !== "poobots/diary") return;
+      tell = send;
+      setTimeout(() => send(pretended), Number(asked.get("wait") ?? 0.05) * 1000);
+    };
   };
 }
 
@@ -112,9 +140,13 @@ mountHarness({
   create: (hass, params) => {
     const card = document.createElement("poobot-card") as PoobotCard;
     card.setConfig({ links: [{ name: "Phone alerts", detail: "Who gets them, and about what", path: "#my-alerts" }], ...(params.get("shell") === "black" ? { shell: "black" as const } : {}), ...(params.get("cats") === "0" ? {} : { cats: CATS.map((cat) => ({ ...cat, picture: `image.${cat.name.toLowerCase()}` })) }) });
-    card.hass = Object.assign(hass.view(), { config: { components: ["poobots"] } }) as unknown as PoobotCard["hass"];
+    const config = { components: params.get("diary") === "0" ? [] : ["poobots"] };
+    const view = hass.view.bind(hass);
+    hass.view = () => Object.assign(view(), { config });
+    card.hass = hass.view() as unknown as PoobotCard["hass"];
     const page = params.get("page") as Page | null;
-    if (page) setTimeout(() => card.controller.open(page), 60);
+    if (page) setTimeout(() => (page === "visits" ? card.controller.openVisits(params.get("cat")) : card.controller.open(page)), 120);
+    if (params.get("live") === "1") setTimeout(() => card.controller.watch(true), 200);
     return card as unknown as HTMLElement;
   },
 });

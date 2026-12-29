@@ -1,18 +1,16 @@
-/** The sheets behind the levels and the last 24 hours: emptying the drawer, the litter, and who was there. */
+/** The sheets behind the levels: emptying the drawer, and the litter. */
 import { css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
-import { renderIcon } from "lucent-ha";
 import { toNumber } from "../core/hass.ts";
 import type { Role } from "../core/roles.ts";
-import type { CatConfig, Visit } from "../core/visits.ts";
-import { ago, clock, duration, hopperWords, levels, plural } from "../core/words.ts";
+import { hopperWords, levels, plural } from "../core/words.ts";
 import type { Page } from "../core/words.ts";
 import { Part, shared } from "./base.ts";
 import type { Point } from "./trend.ts";
 
 /** A sheet that belongs to one page of the controller. */
-abstract class Sheet extends Part {
+export abstract class Sheet extends Part {
   protected abstract readonly page: Page;
 
   protected get open(): boolean {
@@ -139,84 +137,5 @@ export class PoobotLitterSheet extends LevelSheet {
         ${c.robot!.canDispense || busy ? nothing : html`<p class="quiet">${hopper ? "The robot has to stand still, with nobody near." : "The hopper is not there."}</p>`}
         <poobot-lu-button fill icon="mdi:tray-arrow-down" label="Add litter now" ?loading=${busy} ?disabled=${!c.robot!.canDispense && !busy} @click=${() => c.addLitter()}></poobot-lu-button>`;
     } : undefined);
-  }
-}
-
-const DAY_MS = 86_400_000;
-
-export class PoobotVisitsSheet extends Sheet {
-  static properties = { ...Part.properties, _all: { state: true } };
-  static styles = [
-    shared,
-    css`
-      .cat { display: flex; align-items: center; gap: 14px; --face: 48px; }
-      .cat div { min-width: 0; }
-      .cat strong { display: block; font-size: var(--lu-type-title); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
-      .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
-      .day { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px; height: 104px; font-size: var(--lu-type-caption); color: var(--lu-ink-2); font-variant-numeric: tabular-nums; }
-      .day i { width: 100%; max-width: 34px; min-height: 3px; border-radius: 6px; background: var(--cat); }
-      .day.now { color: var(--lu-ink); font-weight: 600; }
-      .day:not(.now) i { opacity: 0.55; }
-      .day.before { opacity: 0.6; }
-      .day.before i { visibility: hidden; }
-      .list { display: flex; flex-direction: column; }
-      .row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 48px; padding: 6px 4px; border-bottom: 1px solid var(--lu-track-off); }
-      .row:last-of-type { border-bottom: 0; }
-      .row i { width: 12px; height: 12px; border-radius: 50%; background: var(--cat); }
-      .row span { font-variant-numeric: tabular-nums; }
-      .row .quiet { text-align: end; }
-    `,
-  ];
-  declare _all: boolean;
-  protected readonly page = "visits";
-
-  constructor() {
-    super();
-    this._all = false;
-  }
-
-  /** One cat's week: the visits of each day, and how the weight went. */
-  private week(visits: Visit[], cat: CatConfig | null): TemplateResult {
-    const { c } = this;
-    const midnight = new Date(c.now).setHours(0, 0, 0, 0);
-    const days = Array.from({ length: 7 }, (_, i) => {
-      const from = new Date(midnight).setDate(new Date(midnight).getDate() - 6 + i);
-      return { from, count: visits.filter((visit) => visit.at >= from && visit.at < from + DAY_MS).length, before: from + DAY_MS <= (c.diary?.since ?? Infinity) };
-    });
-    const most = Math.max(4, ...days.map((day) => day.count));
-    const weekday = new Intl.DateTimeFormat(c.hass!.locale?.language ?? c.hass!.language, { weekday: "short" });
-    const stays = visits.map((visit) => visit.seconds).filter((seconds) => seconds !== null).sort((a, b) => a - b);
-    const usual = stays[Math.floor(stays.length / 2)];
-    const picture = cat ? c.picture(cat) : "";
-    const facts = [cat ? c.usualWeight(cat) : "", usual ? `usually stays ${duration(usual)}` : ""].filter(Boolean).join(", ");
-    return html`<section style=${`--cat:${cat?.color ?? "var(--lu-ink-2)"}`}>
-      ${cat ? html`<div class="cat"><span class="face">${picture ? html`<img src=${picture} alt="">` : renderIcon("mdi:cat")}</span><div><strong>${cat.name}</strong><span class="quiet">${facts}</span></div></div>` : html`<h3>Visits a day</h3>`}
-      <div class="days">${days.map(({ from, count, before }) => html`<div class="day ${from === midnight ? "now" : ""} ${before ? "before" : ""}"><span>${count || ""}</span><i style=${`height:${(count / most) * 58}px`}></i><span>${weekday.format(from)}</span></div>`)}</div>
-    </section>`;
-  }
-
-  protected render(): TemplateResult {
-    const { c } = this;
-    const visits = c.diary?.visits ?? [];
-    const cats = c.cats;
-    const last = visits.at(-1);
-    const since = c.diary && c.now - c.diary.since < 6 * DAY_MS ? `counted since ${new Intl.DateTimeFormat(c.hass?.locale?.language ?? c.hass?.language, { weekday: "long" }).format(c.diary.since)}` : "";
-    return this.sheet("Visits", last ? [`Last one ${ago(last.at, c.now)}`, since].filter(Boolean).join(", ") : "", () => {
-      const latest = visits.toReversed().slice(0, this._all ? 100 : 8);
-      const language = c.hass!.locale?.language ?? c.hass!.language;
-      return html`
-        ${cats.length ? cats.map((cat) => this.week(visits.filter((visit) => c.catOf(visit)?.name === cat.name), cat)) : this.week(visits, null)}
-        ${latest.length
-          ? html`<section><h3>Latest</h3><div class="list">
-              ${latest.map((visit) => {
-                const cat = c.catOf(visit);
-                const today = c.now - visit.at < DAY_MS && new Date(visit.at).getDate() === new Date(c.now).getDate();
-                return html`<div class="row" style=${`--cat:${cat?.color ?? "var(--lu-ink-3)"}`}><i></i><span>${today ? "" : `${new Intl.DateTimeFormat(language, { weekday: "short" }).format(visit.at)} `}${clock(visit.at, c.hass!)}${cat ? `, ${cat.name}` : cats.length ? ", not sure who" : ""}</span><span class="quiet">${[c.weightOf(visit), visit.seconds ? duration(visit.seconds) : ""].filter(Boolean).join(", ")}</span></div>`;
-              })}
-            </div>
-            ${visits.length > latest.length ? html`<poobot-lu-button fill label=${`All ${visits.length} of this week`} @click=${() => (this._all = true)}></poobot-lu-button>` : nothing}</section>`
-          : html`<p class="quiet">${c.diary ? "No visits yet. They appear here as soon as a cat was there." : "Looking up the last visits…"}</p>`}
-      `;
-    });
   }
 }

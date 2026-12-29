@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Final
 
+from homeassistant.util.hass_dict import HassKey
+
 DOMAIN: Final = "poobots"
 # manifest.json is the only place the version is written; the card carries a copy
 # that a test keeps in step.
@@ -153,6 +155,20 @@ MODE_ESPHOME = "esphome"
 STORAGE_VERSION = 1
 STORAGE_CERTS_KEY = f"{DOMAIN}.certs"
 STORAGE_STATE_KEY = f"{DOMAIN}.state"
+
+# The diary of litter box visits: its two kinds of subentries and how a cat is recognised
+SUBENTRY_CAT: Final = "cat"
+SUBENTRY_BOX: Final = "litter_box"
+RECOGNISER_KIBBLE: Final = "kibble"
+RECOGNISER_AI_TASK: Final = "ai_task"
+RECOGNISER_ENTITY: Final = "entity"
+RECOGNISER_WEIGHT: Final = "weight"
+NOBODY: Final = "nobody"  # a person said a visit was no cat
+STORAGE_DIARY_KEY: Final = f"{DOMAIN}.diary"
+# Percent of the camera picture
+WHOLE_PICTURE: Final[dict[str, float]] = {"left": 0, "top": 0, "width": 100, "height": 100}
+# Pictures an AI is looking at right now, served by our media source without writing a file
+LOOKS: HassKey[dict[str, bytes]] = HassKey(f"{DOMAIN}_looks")
 
 # Upstream ESPHome package defaults
 ESPHOME_UPSTREAM_REPO = "https://codeberg.org/Joseph-DiGiovanni/esphome-litter-robot.git"

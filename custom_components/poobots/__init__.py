@@ -17,7 +17,9 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceEntry
 from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
 from . import websocket_api
 from .acme import CertProvisionError
@@ -27,9 +29,14 @@ from .const import (
     CARD_STATIC_URL_PATH,
     CERT_MODE_MANUAL,
     DOMAIN,
+    NOBODY,
     REFRESH_COMMANDS,
+    STORAGE_DIARY_KEY,
+    STORAGE_VERSION,
 )
+from .diary import async_delete_issues
 from .hub import CERT_ISSUES, ISSUE_CA_CORRUPT, PoobotsConfigEntry, PoobotsHub
+from .pictures import PictureShelf
 from .support_report import async_esphome_device_facts, install_report_log
 
 if TYPE_CHECKING:  # Home Assistant 2026.12 types its schemas with probatio,
@@ -42,6 +49,7 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
+    Platform.EVENT,
     Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
@@ -170,6 +178,38 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 raise _error("unknown_device") from err
         return hub.build_support_report(extra_note=call.data["note"], device=device)
 
+    async def _name_visit(call: ServiceCall) -> None:
+        diary = _loaded_hub(hass).diary
+        if not diary.boxes:
+            raise _error("no_litter_box")
+        device_id = call.data.get("device_id")
+        if not device_id and len(diary.boxes) > 1:
+            raise _error("which_litter_box")
+        if (box := diary.box_for(device_id)) is None:
+            raise _error("unknown_litter_box")
+        names: dict[str, str | None] = {cat.name.casefold(): cat.id for cat in diary.cats.values()}
+        names |= {NOBODY: NOBODY, "unknown": None}
+        wanted = call.data["cat"].strip()
+        if wanted.casefold() not in names:
+            raise _error("unknown_cat", cat=wanted)
+        at = None
+        if visit := call.data.get("visit"):
+            at = int(dt_util.as_utc(visit).timestamp() * 1000)
+        if not diary.name_visit(box.id, names[wanted.casefold()], "automation", at):
+            raise _error("no_visit")
+
+    hass.services.async_register(
+        DOMAIN,
+        "name_visit",
+        _name_visit,
+        schema=vol.Schema(
+            {
+                vol.Required("cat"): cv.string,
+                vol.Optional("visit"): cv.datetime,
+                vol.Optional("device_id"): cv.string,
+            }
+        ),
+    )
     hass.services.async_register(
         DOMAIN, "refresh_state", _refresh_state, schema=vol.Schema({vol.Optional("serial"): str})
     )
@@ -199,11 +239,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: PoobotsConfigEntry) -> b
     hub = PoobotsHub(hass, entry)
     await hub.async_start()
     entry.runtime_data = hub
+    await hub.diary.async_load()
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, hub.async_stop)
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await hub.diary.async_start()  # after the entities listen: nothing gets lost
+    # Adding, changing or removing a cat or a litter box takes effect by reloading.
+    entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
+
+
+async def _async_reload(hass: HomeAssistant, entry: PoobotsConfigEntry) -> None:
+    hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: PoobotsConfigEntry) -> bool:
@@ -215,16 +263,24 @@ async def async_unload_entry(hass: HomeAssistant, entry: PoobotsConfigEntry) -> 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: PoobotsConfigEntry) -> None:
-    """Drop repair issues that no longer apply."""
+    """Drop repair issues that no longer apply, the diary and its pictures."""
     for issue_id in (*CERT_ISSUES, ISSUE_CA_CORRUPT):
         ir.async_delete_issue(hass, DOMAIN, issue_id)
+    async_delete_issues(hass)
+    await Store(hass, STORAGE_VERSION, STORAGE_DIARY_KEY).async_remove()
+    await PictureShelf(hass).async_delete_all()
 
 
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: PoobotsConfigEntry, device: DeviceEntry
 ) -> bool:
-    """Allow removing a robot that is offline and holds no recovery data."""
+    """Allow removing a robot that is offline and holds no recovery data.
+
+    A cat's device goes away by removing the cat.
+    """
     for domain, serial in device.identifiers:
-        if domain == DOMAIN and not await entry.runtime_data.async_forget_robot(serial):
+        if domain == DOMAIN and (
+            serial.startswith("cat_") or not await entry.runtime_data.async_forget_robot(serial)
+        ):
             return False
     return True

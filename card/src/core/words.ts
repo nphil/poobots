@@ -1,5 +1,6 @@
 /** What the card says. Every state gets one headline and one short line, and at most one button that makes sense now. */
 import { isKnown, toNumber, toTime } from "./hass.ts";
+import type { Habit } from "./habits.ts";
 import type { Hass, States } from "./hass.ts";
 import type { Robot, Status, Tone } from "./robot.ts";
 import type { Found, Role } from "./roles.ts";
@@ -25,12 +26,14 @@ export function countdown(seconds: number): string {
 
 export function duration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return `${s} s`;
+  // A number never parts from its unit.
+  const of = (value: number, unit: string): string => `${value}\u00a0${unit}`;
+  if (s < 60) return of(s, "s");
   const m = Math.floor(s / 60);
-  if (m < 60) return s % 60 && m < 5 ? `${m} min ${s % 60} s` : `${m} min`;
+  if (m < 60) return s % 60 && m < 5 ? `${of(m, "min")} ${of(s % 60, "s")}` : of(m, "min");
   const h = Math.floor(m / 60);
-  if (h < 48) return m % 60 && h < 10 ? `${h} h ${m % 60} min` : `${h} h`;
-  return `${Math.floor(h / 24)} days`;
+  if (h < 48) return m % 60 && h < 10 ? `${of(h, "h")} ${of(m % 60, "min")}` : of(h, "h");
+  return of(Math.floor(h / 24), "days");
 }
 
 export function ago(time: number, now: number): string {
@@ -57,6 +60,33 @@ export interface Said {
   detail: string;
 }
 
+const usually = ({ usual }: Habit): string => (usual ? `, usually ${usual.low === usual.high ? usual.low : `${usual.low} to ${usual.high}`}` : "");
+
+const missed = ({ last }: Habit, now: number): string => duration((now - last!.at) / 1000);
+
+/** What is unusual about somebody, in a few words, or nothing. */
+export function unusual(habit: Habit | undefined, now: number): string {
+  if (!habit?.verdict || habit.verdict === "usual") return "";
+  return habit.verdict === "absent" ? `Not for ${missed(habit, now)}` : `${plural(habit.count, "visit")}${usually(habit)}`;
+}
+
+/** One plain sentence that compares each cat with itself. Where the cats are not told apart well enough for that, it compares everybody together (`all`; null when only one cat is asked about). */
+export function compare(cats: ReadonlyArray<{ name: string; habit: Habit }>, all: Habit | null, now: number): Said & { odd: boolean } {
+  const counted = (habit: Habit): string => `${plural(habit.count, "visit")} in 24 hours${usually(habit)}`;
+  const one = cats.length === 1;
+  const odd = cats.find(({ habit }) => unusual(habit, now));
+  if (odd) {
+    const { name, habit } = odd;
+    return { odd: true, headline: habit.verdict === "absent" ? `${name} has not been for ${missed(habit, now)}` : `${name} goes ${habit.verdict} often than usual`, detail: `${one ? "" : `${name}: `}${counted(habit)}` };
+  }
+  if (cats.length && cats.every(({ habit }) => habit.verdict)) {
+    return { odd: false, headline: `${one ? `${cats[0]!.name} goes` : cats.length === 2 ? "Both go" : "All cats go"} as usual`, detail: one ? counted(cats[0]!.habit) : `${cats.map(({ name, habit }) => `${name} ${habit.count}`).join(", ")} in 24 hours` };
+  }
+  if (!all?.verdict) return { odd: false, headline: `${plural((all ?? cats[0]!.habit).count, "visit")} in 24 hours`, detail: "" };
+  if (all.verdict === "absent") return { odd: true, headline: `Nobody has been there for ${missed(all, now)}`, detail: counted(all) };
+  return { odd: all.verdict !== "usual", headline: { usual: "As many visits as usual", more: "More visits than usual", less: "Fewer visits than usual" }[all.verdict], detail: counted(all) };
+}
+
 /** What the globe is doing in a clean cycle, by the mainboard's phase. */
 const STEP_WORDS: Readonly<Record<number, string>> = {
   2: "Sifting the litter",
@@ -65,8 +95,8 @@ const STEP_WORDS: Readonly<Record<number, string>> = {
   5: "Levelling the litter",
 };
 
-/** `who`: whose visit the last one was, when that is clear. */
-export function say(r: Robot, now: number, locale: Locale, who = ""): Said {
+/** `who`: whose visit the last one was, and `guest`: who is in there now, when that is clear. */
+export function say(r: Robot, now: number, locale: Locale, who = "", guest = ""): Said {
   const visit = r.visit.at === null ? (r.visit.weight === null ? "" : `Last visitor ${weighs(r.visit.weight, r.visit.unit)}`) : `Last visit ${ago(r.visit.at, now)}${who ? `, ${who}` : r.visit.weight === null ? "" : `, ${weighs(r.visit.weight, r.visit.unit)}`}`;
   const scale = r.onScale ? weighs(r.onScale.value, r.onScale.unit) : "";
   if (!r.found) return { headline: "No robot found", detail: "Check which robot this card is set to" };
@@ -88,7 +118,7 @@ export function say(r: Robot, now: number, locale: Locale, who = ""): Said {
       if (!r.drawer.over) return { headline: "The drawer is nearly full", detail: r.drawer.levelled ? `Level the pile for about ${r.drawer.levelled} more cleans` : "Empty it soon" };
       return { headline: "The drawer is full", detail: r.drawer.beforeStop ? `Cleans ${r.drawer.beforeStop === 1 ? "once" : `${r.drawer.beforeStop} times`} more, then it stops` : "Empty it soon" };
     case "cat_detected":
-      return { headline: scale ? `Cat inside, ${scale}` : "Cat inside", detail: r.automatic && r.waitMinutes ? `Cleans ${r.waitMinutes} min after the visit` : "" };
+      return { headline: guest ? `${guest} is inside` : scale ? `Cat inside, ${scale}` : "Cat inside", detail: r.automatic && r.waitMinutes ? `Cleans ${r.waitMinutes} min after the visit` : "" };
     case "entrance":
       return { headline: "Something at the entrance", detail: "The robot waits until it is gone" };
     case "loaded":
@@ -98,7 +128,7 @@ export function say(r: Robot, now: number, locale: Locale, who = ""): Said {
     case "cleaning":
       return { headline: r.secondsLeft === null ? "Cleaning" : `Cleaning, ${countdown(r.secondsLeft)} left`, detail: r.retrying ? "Hard to turn, trying again" : r.hopper?.running ? "Adding litter" : (STEP_WORDS[r.globe.phase ?? 0] ?? "") };
     case "paused":
-      if (r.catInside) return { headline: scale ? `Paused, cat inside, ${scale}` : "Paused, cat inside", detail: "Goes on when the cat has left" };
+      if (r.catInside) return { headline: guest ? `Paused, ${guest} is inside` : scale ? `Paused, cat inside, ${scale}` : "Paused, cat inside", detail: "Goes on when the cat has left" };
       return r.canResume ? { headline: "Paused", detail: "Goes on by itself in a moment" } : { headline: "Paused", detail: "Something is in the way" };
     case "emptying":
       return { headline: "Emptying the globe", detail: "All litter goes into the drawer" };

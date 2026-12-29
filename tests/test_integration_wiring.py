@@ -37,6 +37,15 @@ ALL_INTEGRATION_MODULES = (
     "custom_components.poobots.switch",
     "custom_components.poobots.select",
     "custom_components.poobots.number",
+    "custom_components.poobots.event",
+    "custom_components.poobots.diary",
+    "custom_components.poobots.visits",
+    "custom_components.poobots.watcher",
+    "custom_components.poobots.roles",
+    "custom_components.poobots.recognition",
+    "custom_components.poobots.pictures",
+    "custom_components.poobots.media_source",
+    "custom_components.poobots.subentry_flows",
 )
 
 
@@ -78,15 +87,12 @@ def test_manifest_hacs_translations_services_icons_valid() -> None:
     assert isinstance(icons, dict) and icons
 
 
-def test_lovelace_card_assets_byte_identical() -> None:
-    """www/poobot-card.js == dist/poobot-card.js == custom_components/poobots/www/poobot-card.js."""
-    www_card = (REPO_ROOT / "www" / "poobot-card.js").read_bytes()
-    dist_card = (REPO_ROOT / "dist" / "poobot-card.js").read_bytes()
-    bundled_card = (INTEGRATION_DIR / "www" / "poobot-card.js").read_bytes()
-
-    assert len(www_card) > 0
-    assert www_card == dist_card
-    assert www_card == bundled_card
+@pytest.mark.parametrize("name", ["poobot-card.js", "poobot-scrypted.js"])
+def test_the_built_files_are_the_same_in_all_three_places(name: str) -> None:
+    built = (REPO_ROOT / "www" / name).read_bytes()
+    assert built
+    assert built == (REPO_ROOT / "dist" / name).read_bytes()
+    assert built == (INTEGRATION_DIR / "www" / name).read_bytes()
 
 
 def test_manifest_version_matches_the_card() -> None:

@@ -1,39 +1,20 @@
-/** Who was there, when, and when it was cleaned: read back from Home Assistant's history. */
+/** The diary without the integration's help: visits and cleans read back from the recorder, and the cat worked out from its weight or from a record somebody
+ *  else keeps. */
+import { colourOf } from "./diary.ts";
+import type { Cat, Diary, Visit } from "./diary.ts";
 import { LB_PER_KG, toNumber, toTime } from "./hass.ts";
-import type { Hass, States } from "./hass.ts";
+import type { Hass, HassState, States } from "./hass.ts";
 import type { Entities, Role } from "./roles.ts";
 
 export interface CatConfig {
   name: string;
   /** An entity with this cat's usual weight: decides who it was when nobody kept a record. */
   weight?: string;
-  /** An entity with the time of this cat's latest visit, set by whoever knows better than the scale, for example a camera. */
+  /** An entity with the time of this cat's latest visit, set by whoever knows better than the scale. */
   visits?: string;
   /** A person, image or camera entity, or a web address. */
   picture?: string;
   color?: string;
-}
-
-export interface Visit {
-  /** When the cat left, in milliseconds. */
-  at: number;
-  /** In pounds. */
-  weight: number | null;
-  seconds: number | null;
-  /** Index of the cat it was recorded for, -1 when it was for none of them. Missing for a visit from before there were records. */
-  cat?: number;
-}
-
-export interface Clean {
-  at: number;
-  completed: boolean;
-}
-
-export interface Diary {
-  visits: Visit[];
-  cleans: Clean[];
-  /** Nothing is known about the time before. */
-  since: number;
 }
 
 /** One state change of an entity, oldest first. */
@@ -60,43 +41,35 @@ export async function fetchHistory(hass: Hass, ids: readonly string[], since: nu
   return Object.fromEntries(ids.map((id) => [id, (recorded[id] ?? []).map(({ s, lc, lu }) => ({ value: s, at: (lc ?? lu) * 1000 }))]));
 }
 
-/** The visits and cleans in a week of history. Last Visit and Last Cycle change last, so what the other sensors say at that moment belongs to them. */
-export function readDiary(history: Record<string, Change[]>, map: Entities, states: States): Diary {
+/** The recorder writes a few seconds behind. What an entity says right now belongs to its history too, or the newest visit misses its name for good. */
+export function upToNow(history: Record<string, Change[]>, states: States): Record<string, Change[]> {
+  return Object.fromEntries(Object.entries(history).map(([id, changes]) => {
+    const state = states[id];
+    const at = toTime(state?.last_changed);
+    return [id, state && at !== null && state.state !== changes.at(-1)?.value ? [...changes.filter((change) => change.at < at), { value: state.state, at }] : changes];
+  }));
+}
+
+const inPounds = (value: number, state: HassState | undefined): number => value * (state?.attributes["unit_of_measurement"] === "kg" ? LB_PER_KG : 1);
+
+/** The visits in a week of history, with nobody's name yet. Last Visit and Last Cycle change last, so what the other sensors say at that moment belongs to them. */
+export function readVisits(history: Record<string, Change[]>, map: Entities, states: States): { visits: Visit[]; since: number | null } {
   const of = (role: Role): Change[] => (map[role] && history[map[role]]) || [];
   const at = (role: Role, time: number): string | undefined => of(role).findLast((change) => change.at <= time + 500)?.value;
-  const perUnit = map.catWeight && states[map.catWeight]?.attributes["unit_of_measurement"] === "kg" ? LB_PER_KG : 1;
+  const cleans = of("lastCycle").flatMap(({ value, at: told }) => (at("lastCycleResult", told) === "Stopped early" ? [] : toTime(value) ?? [])).sort((a, b) => a - b);
   const visits = new Map<number, Visit>();
   for (const { value, at: told } of of("lastVisit")) {
     const left = toTime(value);
     // After a restart the last one is told again, by then without knowing better.
     if (left === null || visits.has(left)) continue;
     const weight = toNumber(at("catWeight", told));
-    visits.set(left, { at: left, weight: weight !== null && weight > 1 ? weight * perUnit : null, seconds: toNumber(at("visitDuration", told)) });
-  }
-  const cleans = new Map<number, Clean>();
-  for (const { value, at: told } of of("lastCycle")) {
-    const ended = toTime(value);
-    if (ended !== null && !cleans.has(ended)) cleans.set(ended, { at: ended, completed: at("lastCycleResult", told) !== "Stopped early" });
+    visits.set(left, {
+      id: String(left), at: left, seconds: toNumber(at("visitDuration", told)), weight: weight !== null && weight > 1 ? inPounds(weight, states[map.catWeight!]) : null,
+      cat: null, by: null, cleaned: cleans.find((clean) => clean > left) ?? null, picture: false,
+    });
   }
   const oldest = Date.now() - WEEK_MS;
-  const inOrder = <T extends { at: number }>(all: Iterable<T>): T[] => [...all].filter((one) => one.at >= oldest).sort((a, b) => a.at - b.at);
-  return { visits: inOrder(visits.values()), cleans: inOrder(cleans.values()), since: of("lastVisit")[0]?.at ?? Infinity };
-}
-
-/** Fills in who the visits were recorded for. A record is the time of a visit, with a time zone or in the one Home Assistant runs in. */
-export function nameVisits(visits: readonly Visit[], cats: readonly CatConfig[], history: Record<string, Change[]>, timeZone?: string): void {
-  const records = cats.map((cat) => (cat.visits && history[cat.visits]) || []);
-  const since = Math.min(...records.map((record) => record[0]?.at ?? Infinity));
-  const local = new Intl.DateTimeFormat("sv-SE", { timeZone, dateStyle: "short", timeStyle: "medium" });
-  const times = records.map((record) => new Set(record.map(({ value }) => {
-    const time = /(Z|[+-]\d\d:?\d\d)$/.test(value) ? toTime(value) : null;
-    return time === null ? value : local.format(time);
-  })));
-  for (const visit of visits) {
-    if (visit.at < since) continue;
-    const when = local.format(visit.at);
-    visit.cat = times.findIndex((one) => one.has(when));
-  }
+  return { visits: [...visits.values()].filter((visit) => visit.at >= oldest).sort((a, b) => a.at - b.at), since: of("lastVisit")[0]?.at ?? null };
 }
 
 /** Further from every cat than this, it was somebody else, or two at once. */
@@ -104,23 +77,39 @@ const STRANGER_LB = 1.2;
 /** Closer to call than this, nobody knows. */
 const TOSS_UP_LB = 0.15;
 
-/** Index of the cat a visit belongs to, or -1 when that is not clear. */
-export function whose({ cat, weight }: Pick<Visit, "cat" | "weight">, cats: readonly CatConfig[], states: States): number {
-  if (cat !== undefined) return cat;
-  if (weight === null) return -1;
-  const distances = cats
-    .map((cat, index) => {
-      const entity = cat.weight ? states[cat.weight] : undefined;
-      const usual = toNumber(entity?.state);
-      return { index, off: usual === null ? Infinity : Math.abs(weight - usual * (entity?.attributes["unit_of_measurement"] === "kg" ? LB_PER_KG : 1)) };
-    })
-    .sort((a, b) => a.off - b.off);
-  const [first, second] = distances;
-  if (!first || first.off > STRANGER_LB || (second && second.off - first.off < TOSS_UP_LB)) return -1;
-  return first.index;
+/** The cat of a weight, or null when that is not clear. */
+export function whose(weight: number | null, cats: readonly Cat[]): string | null {
+  if (weight === null) return null;
+  const [first, second] = cats.map(({ id, weight: usual }) => ({ id, off: usual === null ? Infinity : Math.abs(weight - usual) })).sort((a, b) => a.off - b.off);
+  return !first || first.off > STRANGER_LB || (second && second.off - first.off < TOSS_UP_LB) ? null : first.id;
 }
 
-/** The first completed clean after a visit, if the box was cleaned before the next one mattered. */
-export function cleanedAfter(visit: Visit, cleans: readonly Clean[]): Clean | undefined {
-  return cleans.find((clean) => clean.completed && clean.at > visit.at);
+/** Says who the visits were. From the first record on only the records count, before that the weight. A record is the time of a visit, with a time zone or in the
+ *  one Home Assistant runs in. */
+export function nameVisits(visits: readonly Visit[], cats: readonly Cat[], records: ReadonlyArray<readonly Change[]>, timeZone?: string): Visit[] {
+  const since = Math.min(...records.map((record) => record[0]?.at ?? Infinity));
+  const local = new Intl.DateTimeFormat("sv-SE", { timeZone, dateStyle: "short", timeStyle: "medium" });
+  const times = records.map((record) => new Set(record.map(({ value }) => {
+    const time = /(Z|[+-]\d\d:?\d\d)$/.test(value) ? toTime(value) : null;
+    return time === null ? value : local.format(time);
+  })));
+  return visits.map((visit) => {
+    if (visit.at < since) return { ...visit, cat: whose(visit.weight, cats), by: "weight" };
+    const when = local.format(visit.at);
+    return { ...visit, cat: cats[times.findIndex((one) => one.has(when))]?.id ?? null, by: "automation" };
+  });
+}
+
+/** A week of diary from the recorder. */
+export async function lookBack(hass: Hass, map: Entities, configured: readonly CatConfig[]): Promise<Diary> {
+  const { states } = hass;
+  const cats: Cat[] = configured.map(({ name, weight, picture, color }, i) => {
+    const usual = toNumber(weight && states[weight]?.state);
+    return { id: name, name, color: colourOf(color, i), picture: picture ?? null, weight: usual === null ? null : inPounds(usual, states[weight!]), looks: null };
+  });
+  const ids = [...DIARY_ROLES.map((role) => map[role]), ...configured.map((cat) => cat.visits)].filter((id): id is string => Boolean(id));
+  const history = upToNow(await fetchHistory(hass, ids, Date.now() - WEEK_MS), states);
+  const { visits, since } = readVisits(history, map, states);
+  const records = configured.map((cat) => (cat.visits && history[cat.visits]) || []);
+  return { kept: false, box: "", cats, visits: nameVisits(visits, cats, records, hass.config?.time_zone), since, weights: {}, inside: null, camera: null };
 }

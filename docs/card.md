@@ -1,6 +1,6 @@
 # The card (`custom:poobot-card`)
 
-One file, `www/poobot-card.js`, built from `card/` and copied byte for byte to `dist/` and `custom_components/poobots/www/`. The integration serves it at `/poobots_static/poobot-card.js?v=<version>` and registers it as a dashboard resource.
+One file, `www/poobot-card.js`, built from `card/` and copied byte for byte to `dist/` and `custom_components/poobots/www/`. The integration serves it at `/poobots_static/poobot-card.js?v=<version>` and registers it as a dashboard resource. A second file beside it, `poobot-scrypted.js`, plays the live video of Scrypted cameras; the card loads it only when such a camera is opened.
 
 ## Options
 
@@ -11,7 +11,8 @@ All optional, and all but `prefix`, `preset` and `entities` are in the dashboard
 | `device_id` | found automatically | Which robot, when you have several |
 | `name` | the device's name | Title on the card |
 | `shell` | `white` | `black` for a black robot |
-| `cats` | none | A list of `name`, `weight` (an entity with that cat's usual weight), `visits` (an entity with the time of that cat's latest visit, see below), `picture` (an image, person or camera entity, or an address) and `color`. The visit's weight decides who it was, unless there are `visits` |
+| `camera` | the integration's | A camera that sees the robot, for the live view |
+| `cats` | the integration's | Only for a robot whose cats are not set up in the integration (see below): a list of `name`, `weight` (an entity with that cat's usual weight), `picture` (an image, person or camera entity, or an address) and `color` |
 | `links` | none | Your own places at the end of the first settings page: a list of `name`, `detail` and `path`, a pop-up of the dashboard (`#my-alerts`) or a path in Home Assistant |
 | `settings_hash` | none | The gear opens your own pop-up (for example `#my-settings`) instead of the built-in settings |
 | `prefix` | none | Find entities by the start of their id, for setups without a device |
@@ -20,15 +21,13 @@ All optional, and all but `prefix`, `preset` and `entities` are in the dashboard
 
 ```yaml
 type: custom:poobot-card
-cats:
-  - name: Cat A
-    weight: input_number.cat_a_weight
-    picture: image.cat_a
 ```
 
-### When the scale cannot tell two cats apart
+## Cats, visits and the camera
 
-Cats less than about two pounds apart get mixed up by weight. If something else recognises them, a camera for example, let it write down whose visit it was: give each cat a date and time helper, set it to the state of `Last Visit` when the visit was that cat's, and name it as `visits`. From the first record on only the records count, and a visit in none of them is "not sure who"; older visits still go by weight.
+They come from the integration, where cats and cameras are set up once for everybody ([visits.md](visits.md)). It keeps the diary of visits and tells the card about each one as it happens (websocket `poobots/diary`), already with the cat's name.
+
+Without that setup the card still shows a week of visits: it reads the recorder's history and goes by weight, with the cats named in its own `cats` option. If something else in your home already recognises them, give each cat a `visits` entity whose state is the time of that cat's latest visit; from the first record on only the records count. In this mode a name cannot be corrected and there are no pictures.
 
 ## How it finds entities
 
@@ -43,7 +42,10 @@ With `device_id` or `prefix` the card shows that robot or none; it never falls b
 - **One headline and one line** (`say()` in `src/core/words.ts`). "Clean and ready" only when the firmware knows it (`Needs Cleaning`). A status the card does not know is shown as it is, never as Ready. A robot whose mainboard went silent is **Not responding**. Over-torque that the robot gets over by itself is part of the clean ("Hard to turn, trying again"); after 30 seconds it is a fault.
 - **One button that makes sense now** (`acts()`): Clean now, Carry on, Turn on, Reset, Done after a new filter, or Empty the drawer. It is bright only when nobody else is going to do it. While something runs, its place shows how far it is.
 - **Levels.** Their notes sit beside them; what the hopper needs (low, empty, jammed, not connected) is a note of the litter, and there is none while all is well. A tap on the drawer shows it cut open, as the lasers measured it: three heights and the line at which the robot calls it full. The button there presses Reset until the robot has noticed, and once more to zero the scale. A tap on the litter opens the hopper.
-- **The last 24 hours.** Every visit in its cat's colour, taller for a longer stay, hollow until it was cleaned up. Drag to look one up. "Visits" shows the week. All of it comes from Home Assistant's own history; until that has answered the numbers stay blank instead of 0, and it is asked again every 15 seconds.
+- **The last 24 hours.** Every visit in its cat's colour, taller for a longer stay, hollow until it was cleaned up. Drag to look one up. A tap on a cat opens that cat's visits, "visits" opens everybody's. A cat that goes much more or less often than usual, or has not been for long, gets a small warning. Until the diary has arrived the numbers stay blank instead of 0.
+- **Visits** (`src/ui/visits.ts`). Tabs with the cats' faces; one plain sentence that compares each cat with itself (`src/core/habits.ts`: visits in the last 24 hours against the same 24 hours of up to 28 days before, after five known days; a visit nobody has a name for never makes a cat look absent, and a day with several of them is not compared with. Until there are enough such days it compares everybody together); the week as a map, a line for each day (`src/ui/week.ts`), which stays where it is when another cat is chosen; the visits of the chosen day, each with the camera's picture; and for one cat how long it usually stays and how its weight goes. A name is put right by tapping the right face, "No cat" takes the visit away and can be undone.
+- **The cat inside** is named as soon as it was recognised, and drawn in its own coat: the owner's words for it ("black", "grey tabby") choose the colours.
+- **The camera** takes the drawn robot's place at the tap of a button, zoomed to the box, or the whole room. It streams only while it is on screen: straight from Scrypted (WebRTC) when the camera belongs to Scrypted, else with Home Assistant's own player, else as a picture a second. It is `lu-live` of the toolkit.
 - **Settings** on four pages. Below the levels, short notes for what needs you and has no better place.
 - **Something on the scale** is weight that did not come in through the entrance: the drawer that went back in, or fresh litter. A cat breaks the beam from 3 seconds before until 15 seconds after the scale feels it (48 recorded visits); after 20 seconds without that it is no longer called a cat. A beam can be missed, though, so the card never decides alone that the box is empty: holding the button says that nobody is inside, and only then Reset zeroes the scale.
 
@@ -53,7 +55,7 @@ With `device_id` or `prefix` the card shows that robot or none; it never falls b
 - Believe **Ready** when the globe reports that it turns.
 - Say **Ready for a new filter** before the globe is parked (phase 15).
 - Claim success. Every press and every change is followed until the robot shows that it obeyed (`Ops` of the toolkit). If it does not within 8 seconds, the card says so and puts the old value back.
-- Guess a cat. A visit nobody recorded, and without records a weight between two cats or without a match within 1.2 lb, stays "not sure who".
+- Guess a cat. A visit whose cat is not clear asks "Who was it?" and shows the picture.
 
 Emptying the globe has to be held or confirmed. The firmware checks the same rules again before it acts.
 
@@ -68,7 +70,7 @@ npm run typecheck
 npm run build       # writes the three copies
 ```
 
-The test page takes `?state=stopped&theme=glass-dark&width=390&page=drawer`. `state=cycle&from=40` plays a recorded clean in real time, `refuse=1` lets the robot ignore commands, `history=20` keeps the history silent for 20 seconds (`never`: for good), `shell=black` and `cats=0` change the card. The pretend robot is `dev/robot.ts`; its numbers come from recordings.
+The test page takes `?state=stopped&theme=glass-dark&width=390&page=drawer`. `state=cycle&from=40` plays a recorded clean in real time, `refuse=1` lets the robot ignore commands, `shell=black` and `cats=0` change the card, `page=visits&cat=luna` opens a cat's tab, `odd=more|less|absent|unsure|new|unnamed` changes the visits, `live=1` opens the camera, `diary=0` is a home without the integration's diary (there `history=20` keeps the history silent for 20 seconds, `never` for good). The pretend robot is `dev/robot.ts`; its numbers come from recordings.
 
 `npm run shots -- --cdp <browser> --out <folder>` takes pictures of every state in four themes and reports text that overlaps, is cut off or leaves the card. Look at 320 and 390 px, at a wide card, in light and dark, flat and glass, before a release.
 

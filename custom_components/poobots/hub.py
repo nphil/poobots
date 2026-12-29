@@ -36,6 +36,7 @@ from .const import (
     STORAGE_VERSION,
     VERSION,
 )
+from .diary import Diary
 from .entity import software_version
 from .mqtt_server import PoobotsDevice, PoobotsMqttBroker, robot_tag
 from .ota_manager import (
@@ -75,6 +76,7 @@ class PoobotsHub:
         self._ota_server: LocalOtaHttpsServer | None = None
         self._unsubscribe: list[Any] = []
         self._pushed_sw_version: dict[str, str] = {}
+        self.diary = Diary(hass, entry)
 
     def _option(self, key: str, default: int) -> int:
         return int(self.entry.options.get(key, self.entry.data.get(key, default)))
@@ -322,6 +324,7 @@ class PoobotsHub:
 
     async def async_stop(self, _event: Event | None = None) -> None:
         """Shut down background work, the OTA server and the broker."""
+        await self.diary.async_stop()
         while self._unsubscribe:
             self._unsubscribe.pop()()
         await self.async_stop_ota_server()
@@ -357,6 +360,7 @@ class PoobotsHub:
         ):
             if entry.name_by_user:
                 private_names[entry.name_by_user] = "[robot name]"
+        private_names |= self.diary.private_names()
         return build_support_report(
             ha_version=HA_VERSION,
             integration_version=VERSION,
@@ -366,4 +370,5 @@ class PoobotsHub:
             extra_names=private_names,
             extra_note=extra_note,
             device=device,
+            diary=self.diary.summary(),
         )

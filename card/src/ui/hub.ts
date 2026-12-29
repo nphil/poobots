@@ -15,9 +15,16 @@ export class PoobotHub extends Part {
       .main { grid-area: main; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
       .head { grid-area: head; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; margin-inline-end: -8px; }
       h2 { min-width: 0; font: 500 var(--lu-type-body)/1.3 var(--lu-font); color: var(--lu-ink-2); overflow-wrap: anywhere; }
-      poobot-picture { grid-area: picture; width: min(100%, 236px); margin: -52px auto 0; aspect-ratio: 260 / 338; }
+      .head > div { display: flex; }
+      /* It reaches up between the name and the buttons, and must not take their taps. */
+      .stage { grid-area: picture; position: relative; display: grid; justify-items: center; margin-top: -52px; pointer-events: none; }
       /* The robot is round, so a short name fits in the corner beside it. */
-      .head.long + poobot-picture { margin-top: -8px; }
+      .head.long + .stage { margin-top: -8px; }
+      poobot-picture { width: min(100%, 236px); aspect-ratio: 260 / 338; transition: opacity 260ms ease; }
+      /* The camera takes the drawing's place, so nothing below it moves. */
+      .watching poobot-picture { opacity: 0; visibility: hidden; transition: opacity 260ms ease, visibility 0s 260ms; }
+      poobot-live { position: absolute; inset: 60px 0 0; pointer-events: auto; }
+      .head.long + .stage poobot-live { inset-block-start: 0; }
       .now { display: grid; gap: 4px; }
       .headline { font: 600 24px/1.2 var(--lu-font); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-wrap: balance; }
       .detail { min-height: 1.4em; color: var(--lu-ink-2); font-size: var(--lu-type-body); line-height: 1.4; overflow-wrap: anywhere; }
@@ -33,6 +40,8 @@ export class PoobotHub extends Part {
       .level strong { min-width: 2.8em; font-weight: 600; text-align: end; font-variant-numeric: tabular-nums; }
       .level > .icon { --lu-icon: 18px; color: var(--lu-ink-3); }
       .level .bar { grid-column: 1 / 4; }
+      /* On a very small phone two buttons would lie on the robot. */
+      @container (max-width: 359px) { .stage.filmed { margin-top: -8px; } .filmed poobot-live { inset-block-start: 16px; } }
       .notices { display: grid; gap: 6px; }
       .notice { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 8px 6px 14px; border-radius: var(--lu-radius-control); background: var(--lu-tile); font-size: var(--lu-type-label); line-height: 1.35; }
       .notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -41,11 +50,13 @@ export class PoobotHub extends Part {
       .quietly { --tone: var(--lu-ink-2); }
       poobot-day:not([hidden]) { grid-area: day; padding-top: 12px; border-top: 1px solid var(--lu-track-off); }
       @media (hover: hover) and (pointer: fine) { .level:hover, .notice:hover { background: var(--lu-glass-raised); } }
-      @media (prefers-reduced-motion: reduce) { .act .bar i { transition: none; } }
+      @media (prefers-reduced-motion: reduce) { .act .bar i, poobot-picture, .watching poobot-picture { transition: none; } }
 
       @container (min-width: 600px) {
         .hub { grid-template: "picture head" auto "picture main" 1fr "day day" auto / minmax(200px, 0.82fr) minmax(0, 1.18fr); gap: 4px 28px; padding: 14px 24px 22px; }
-        poobot-picture, .head.long + poobot-picture { align-self: center; width: min(100%, 300px); margin: 0 auto; }
+        .stage, .head.long + .stage { align-self: center; margin: 0; }
+        poobot-picture { width: min(100%, 300px); }
+        poobot-live, .head.long + .stage poobot-live { inset: 0; }
         .headline { font-size: 28px; }
         poobot-day:not([hidden]) { margin-top: 14px; }
       }
@@ -60,13 +71,19 @@ export class PoobotHub extends Part {
     const { c } = this;
     const r = c.robot;
     if (!c.hass || !r) return html`<div class="hub"></div>`;
-    const { headline, detail } = say(r, c.now, c.hass, c.lastGuest);
+    const { headline, detail } = say(r, c.now, c.hass, c.lastGuest, c.guest?.name);
     const mode = String(c.state("nightLightMode")?.state ?? "").toLowerCase();
     const bright = c.state("nightLightBrightness")?.state;
     const night = mode === "off" ? 0 : (toNumber(bright) ?? { low: 25, medium: 50, high: 100 }[String(bright).toLowerCase()] ?? 50) / 100;
     return html`<div class="hub">
-      <header class="head ${c.name.length > 13 ? "long" : ""}"><h2>${c.name}</h2><poobot-lu-button icon-only kind="quiet" icon="mdi:cog-outline" label="Settings" @click=${() => c.open("cleaning")}></poobot-lu-button></header>
-      <poobot-picture role="img" aria-label=${headline} .robot=${r} .clumps=${c.uncleaned} .night=${mode === "auto" ? night * 0.6 : night} .shell=${c.config.shell ?? "white"} .dark=${c.hass.themes?.darkMode === true} .active=${c.visible}></poobot-picture>
+      <header class="head ${c.name.length > 13 ? "long" : ""}"><h2>${c.name}</h2><div>
+        ${c.camera ? html`<poobot-lu-button icon-only kind="quiet" icon=${c.watching ? "mdi:video-off-outline" : "mdi:video-outline"} label=${c.watching ? "Back to the robot" : "Live camera"} @click=${() => c.watch(!c.watching)}></poobot-lu-button>` : nothing}
+        <poobot-lu-button icon-only kind="quiet" icon="mdi:cog-outline" label="Settings" @click=${() => c.open("cleaning")}></poobot-lu-button>
+      </div></header>
+      <div class="stage ${c.camera ? "filmed" : ""} ${c.watching ? "watching" : ""}">
+        <poobot-picture role="img" aria-label=${headline} .robot=${r} .clumps=${c.uncleaned} .night=${mode === "auto" ? night * 0.6 : night} .shell=${c.config.shell ?? "white"} .dark=${c.hass.themes?.darkMode === true} .looks=${c.guest?.looks ?? ""} .active=${c.visible && !c.watching}></poobot-picture>
+        ${c.watching ? html`<poobot-live .c=${c}></poobot-live>` : nothing}
+      </div>
       <div class="main">
         <div class="now" role="status"><p class="headline">${headline}</p><p class="detail">${detail}</p></div>
         <div class="act">${this.act()}</div>
@@ -79,7 +96,7 @@ export class PoobotHub extends Part {
         </div>
         ${this.notices()}
       </div>
-      <poobot-day .c=${c} ?hidden=${!c.found.map.lastVisit}></poobot-day>
+      <poobot-day .c=${c} ?hidden=${!c.countsVisits}></poobot-day>
     </div>
     <poobot-drawer-sheet .c=${c}></poobot-drawer-sheet>
     <poobot-litter-sheet .c=${c}></poobot-litter-sheet>

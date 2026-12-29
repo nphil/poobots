@@ -460,6 +460,7 @@ def build_support_report(
     entries: Iterable[LogEntry] | None = None,
     now: float | None = None,
     device: EsphomeDeviceFacts | None = None,
+    diary: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Build a redacted GitHub issue support report payload.
 
@@ -573,6 +574,15 @@ def build_support_report(
         else:
             for item in checkpoints:
                 body.append(f"- {item}: done")
+
+    for idx, box in enumerate(diary, 1):
+        visits = ", ".join(f"{by} {count}" for by, count in box["visits_named_by"].items())
+        body.extend(["", f"#### Litter box diary {idx}", ""])
+        body.append(f"- Recogniser: {box['recogniser']}")
+        body.append(f"- Camera: {'yes' if box['camera'] else 'no'}")
+        body.append(f"- Failed looks in a row: {box['failed_looks_in_a_row']}")
+        body.append(f"- Robot entities found: {', '.join(box['robot_entities']) or 'none'}")
+        body.append(f"- Visits by who named them: {visits or 'none yet'}")
 
     if extra_note and extra_note.strip():
         body.extend(["", "#### Additional notes", "", extra_note.strip()])

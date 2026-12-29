@@ -1,4 +1,5 @@
 /** A pretend robot for the tests and the test page, shaped like the Poobots firmware. The numbers come from recordings of a real one. */
+import type { DiaryMessage, Visit } from "../src/core/diary.ts";
 import type { Hass, HassState } from "../src/core/hass.ts";
 import type { CatConfig } from "../src/core/visits.ts";
 
@@ -225,3 +226,53 @@ export const RECORDED: ReadonlyArray<readonly [second: number, phase: number, su
   }
   return out;
 })();
+
+const DAY_MS = 86_400_000;
+export type Oddity = "none" | "more" | "less" | "absent" | "unsure" | "new" | "unnamed";
+
+/** What the integration's diary says: five weeks of two cats with habits of their own, the last visit when the robot says so. `odd` changes Milo, or the last visit;
+ *  "new" is a diary that began yesterday, and with "unnamed" the cats are told apart only since then. */
+export function pretendDiary(states: Record<string, HassState>, odd: Oddity = "none", now = Date.now()): Extract<DiaryMessage, { type: "all" }> {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  // Luna keeps to her hours, Milo comes when he likes.
+  const HOURS = { luna: [0.4, 6.9, 13.2, 19.1], milo: [2.6, 8.8, 11.4, 16.3, 21.7] };
+  const wobble = (seed: number): number => (Math.sin(seed * 12.9898) * 43758.5453) % 1;
+  const last = Date.parse(states[s("last_visit")]!.state) || now - 4 * 3_600_000;
+  const cleanedLast = states[b("needs_cleaning")]!.state === "off";
+  const visits: Visit[] = [];
+  const add = (at: number, cat: string, seed: number, extra: Partial<Visit> = {}): void => {
+    const luna = cat === "luna";
+    visits.push({
+      id: Math.round(at / 1000).toString(36), at, seconds: Math.round((luna ? 82 : 105) + wobble(seed) * 60), weight: seed % 9 === 4 ? null : (luna ? 7.9 : 9.9 - (now - at) / DAY_MS / 60) + wobble(seed + 7) * 0.12,
+      cat, by: seed % 13 === 5 ? "weight" : "camera", cleaned: at + 9 * 60_000, picture: now - at < 14 * DAY_MS && seed % 13 !== 5, ...extra,
+    });
+  };
+  for (let day = odd === "new" ? 1 : 34; day >= 0; day--) {
+    for (const [cat, hours] of Object.entries(HOURS)) {
+      for (const [i, hour] of hours.entries()) {
+        const seed = day * 17 + i * 5 + (cat === "luna" ? 0 : 3);
+        if (seed % 7 === 2 || (cat === "milo" && odd === "absent" && day === 0) || (cat === "milo" && odd === "less" && day <= 1 && i !== 1)) continue;
+        const at = midnight - day * DAY_MS + (hour + wobble(seed + 3) * (cat === "luna" ? 0.7 : 1.6)) * 3_600_000;
+        if (at < last - 1_800_000) add(at, cat, seed);
+      }
+    }
+  }
+  if (odd === "unnamed") for (const visit of visits) if (visit.at < midnight - DAY_MS) Object.assign(visit, { cat: null, by: null, picture: false });
+  if (odd === "more" || odd === "unnamed") for (let i = 1; i <= 6; i++) add(last - i * 2_400_000, "milo", i * 3, { seconds: 24 });
+  if (odd === "absent") visits.splice(0, visits.length, ...visits.filter((visit) => visit.cat !== "milo" || visit.at < now - 1.4 * DAY_MS));
+  visits.sort((x, y) => x.at - y.at);
+  add(last, "luna", 1, { cleaned: cleanedLast ? Math.min(now, last + 9 * 60_000) : null, picture: true, ...(odd === "unsure" ? { cat: null, by: null, weight: 8.7 } : {}) });
+  const weights: Record<string, Array<[number, number]>> = { luna: [], milo: [] };
+  for (const { at, cat, weight } of visits) {
+    const day = new Date(at).setHours(0, 0, 0, 0);
+    if (cat && weight !== null && weights[cat]!.at(-1)?.[0] !== day) weights[cat]!.push([day, weight]);
+  }
+  return {
+    type: "all", box: "box", since: visits[0]!.at - DAY_MS, visits, weights, inside: states[b("weight_detected")]!.state === "on" ? { since: now - 40_000, cat: odd === "unsure" ? null : "milo" } : null,
+    camera: { entity_id: "camera.room", area: { left: 26.4, top: 44.7, width: 26, height: 53.9 } },
+    cats: [
+      { id: "luna", name: "Luna", color: null, picture: "image.luna", weight: 7.9, looks: "grey tabby with stripes" },
+      { id: "milo", name: "Milo", color: null, picture: "image.milo", weight: 9.6, looks: "black, short hair" },
+    ],
+  };
+}

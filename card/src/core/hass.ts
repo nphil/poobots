@@ -13,12 +13,14 @@ export interface Hass {
   states: States;
   entities?: Record<string, { entity_id: string; device_id?: string | null; platform?: string } | undefined>;
   devices?: Record<string, { name?: string | null; name_by_user?: string | null; sw_version?: string | null } | undefined>;
-  config?: { components?: string[]; time_zone?: string };
+  config?: { components?: string[]; time_zone?: string; state?: string };
   locale?: { language?: string; time_format?: string };
   language?: string;
   themes?: { darkMode?: boolean };
   callService(domain: string, service: string, data?: Record<string, unknown>): Promise<unknown>;
   callWS<T>(message: { type: string; [key: string]: unknown }): Promise<T>;
+  /** Follows something on the server. After a lost connection Home Assistant's frontend asks again by itself. */
+  connection?: { subscribeMessage<T>(callback: (message: T) => void, message: { type: string; [key: string]: unknown }): Promise<() => unknown> };
 }
 
 export const LB_PER_KG = 2.20462;

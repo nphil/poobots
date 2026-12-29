@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -17,12 +18,16 @@ from homeassistant.const import (
     EntityCategory,
     UnitOfMass,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
+from .diary import Diary
 from .entity import PoobotsEntity, async_setup_device_platform
 from .hub import PoobotsConfigEntry, PoobotsHub
 from .protocol import HOPPER_OPTIONS, STATUS_OPTIONS, RobotState
+from .visits import Cat
 
 PARALLEL_UPDATES = 0
 
@@ -101,6 +106,38 @@ SENSORS: tuple[PoobotsSensorDescription, ...] = (
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class CatSensorDescription(SensorEntityDescription):
+    """Describes a sensor of a cat, fed by the diary."""
+
+    value_fn: Callable[[Diary, str], datetime | float | None]
+
+
+CAT_SENSORS: tuple[CatSensorDescription, ...] = (
+    CatSensorDescription(
+        key="last_visit",
+        translation_key="cat_last_visit",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=Diary.last_visit_at,
+    ),
+    CatSensorDescription(
+        key="visits_today",
+        translation_key="cat_visits_today",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=Diary.visits_today,
+    ),
+    CatSensorDescription(
+        key="weight",
+        translation_key="cat_weight",
+        device_class=SensorDeviceClass.WEIGHT,
+        native_unit_of_measurement=UnitOfMass.POUNDS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=Diary.last_weight,
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: PoobotsConfigEntry,
@@ -112,6 +149,43 @@ async def async_setup_entry(
         async_add_entities,
         lambda hub, serial: [PoobotsSensor(hub, serial, desc) for desc in SENSORS],
     )
+    diary = entry.runtime_data.diary
+    for cat in diary.cats.values():
+        async_add_entities(
+            [CatSensor(diary, cat, desc) for desc in CAT_SENSORS], config_subentry_id=cat.id
+        )
+
+
+class CatSensor(SensorEntity):
+    """What the diary knows about one cat."""
+
+    entity_description: CatSensorDescription
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(self, diary: Diary, cat: Cat, description: CatSensorDescription) -> None:
+        self.entity_description = description
+        self._diary = diary
+        self._cat_id = cat.id
+        self._attr_unique_id = f"{cat.id}_{description.key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"cat_{cat.id}")},
+            entry_type=DeviceEntryType.SERVICE,
+            name=cat.name,
+            manufacturer="Poobots",
+            model="Cat",
+        )
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(self._diary.async_listen(self._update))
+
+    @callback
+    def _update(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> datetime | float | None:
+        return self.entity_description.value_fn(self._diary, self._cat_id)
 
 
 class PoobotsSensor(PoobotsEntity, SensorEntity):
