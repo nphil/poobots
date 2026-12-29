@@ -32,6 +32,7 @@ from tests.diary_helpers import (
     jpeg,
     listen,
     of_type,
+    until,
 )
 from tests.test_diary_flows import _fields, _start, _step, _suggested
 
@@ -437,9 +438,9 @@ async def test_files_put_there_by_hand_are_served_and_pruned(
 
     heard = listen(hass)
     freezer.tick(timedelta(days=15))
-    await diary_of(entry)._async_tidy()
+    await diary_of(entry)._async_tidy()  # the daily one is due as well, and the slower one tells
+    await until(hass, lambda: heard and not heard[-1]["visits"][0]["video"])
     assert _files(entry) == ["notes.txt"]
-    assert heard[-1]["visits"][0]["video"] is False
 
 
 async def test_pictures_of_the_last_version_move_to_the_media_folder(

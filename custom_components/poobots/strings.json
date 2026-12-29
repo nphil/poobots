@@ -756,7 +756,7 @@
         "area_outside": "The area reaches past the edge of the picture. Left plus width, and top plus height, can be at most 100.",
         "no_picture": "The camera gave no picture. You can still save and check the area later.",
         "bad_address": "Enter an rtsp, rtsps, rtmp, http or https address.",
-        "no_video": "The video could not be opened. Check the address and the camera, or switch videos off."
+        "no_video": "The video could not be opened. If Home Assistant has just started, wait a minute and try again. Otherwise check the address and the camera, or switch videos off."
       },
       "abort": {
         "reconfigure_successful": "Saved."

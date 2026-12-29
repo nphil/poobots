@@ -41,7 +41,8 @@ Off by default, switched on per litter box. The card plays the video of a visit.
 not tell it (Scrypted's, for one); then the form asks for the address (rtsp, rtsps, rtmp,
 http or https). For a Scrypted camera it is "RTSP Rebroadcast Url" in the camera's Streams
 settings, with your server's address instead of localhost. The form goes on only when one
-picture of the video can be decoded within 15 seconds.
+picture of the video can be decoded within 30 seconds. In the first minute after a restart Home
+Assistant can be too busy for that: try again a little later.
 
 **How it works.** When a cat steps in, ffmpeg starts copying the stream to a file, without
 decoding it. It stops 35 seconds after the box is empty again (a cat back within 30 seconds is

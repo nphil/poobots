@@ -32,7 +32,7 @@ _LOGGER = logging.getLogger(__name__)
 # Allowed for a typed video address
 SCHEMES = {"rtsp": True, "rtsps": True, "rtmp": True, "http": True, "https": True}
 SOURCE_TIMEOUT_S = 10
-OPEN_TIMEOUT_S = 15
+OPEN_TIMEOUT_S = 30  # opens in 1 to 4 s, but is slow while Home Assistant starts
 MAX_RECORD_S = 900
 AFTER_LEFT_S = 35  # somebody back within 30 s is the same visit
 KEEP_RECORDING_S = 180
