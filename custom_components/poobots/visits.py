@@ -19,6 +19,9 @@ USUAL_MIN_VISITS = 3
 WEIGHT_TOLERANCE_LB = 1.2
 WEIGHT_MARGIN_LB = 0.4
 MIN_CAT_LB = 4.0
+# A cat that goes in blocks the entrance for 10 s and more in all, one that only puts its head in
+# or leans on the robot for up to 3 s (a week of visits, each compared with the camera).
+INSIDE_S = 5.0
 
 _DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
 
@@ -129,6 +132,41 @@ class Box:
             keep_videos=bool(camera) and data.get("keep_videos", False),
             video_url=data.get("video_url"),
         )
+
+
+class Entrance:
+    """When something blocked the entrance of the robot, as far as that was heard."""
+
+    def __init__(self) -> None:
+        self._blocked: deque[tuple[float, float]] = deque(maxlen=200)
+        self._blocked_since: float | None = None
+        self._heard_since: float | None = None  # without a gap
+
+    def heard(self, value: str | None, at: float) -> None:
+        """The sensor says `value`, or None when it says nothing."""
+        if self._blocked_since is not None:
+            self._blocked.append((self._blocked_since, at))
+            self._blocked_since = None
+        if value is None:
+            self._heard_since = None
+            return
+        if self._heard_since is None:
+            self._heard_since = at
+        if value == "on":
+            self._blocked_since = at
+
+    def only_looked_in(self, start: float, end: float) -> bool:
+        """Whether nobody can have been inside between these times.
+
+        Never blocked at all is no proof: then the sensor is broken or a message was lost.
+        """
+        if self._heard_since is None or self._heard_since > start:
+            return False
+        blocked = [*self._blocked]
+        if self._blocked_since is not None:
+            blocked.append((self._blocked_since, end))
+        seconds = sum(max(0.0, min(until, end) - max(since, start)) for since, until in blocked)
+        return 0 < seconds < INSIDE_S
 
 
 def usual_weights(cats: Iterable[Cat], visits: Iterable[Visit]) -> dict[str, float | None]:

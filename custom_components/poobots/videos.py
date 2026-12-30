@@ -1,18 +1,23 @@
 """A video of each visit: record the camera's stream while somebody is in, then cut it.
 
 Recording only copies the stream (no decoding) into a `.ts` file next to the videos. When
-the diary has written the visit, its part is cut out, cropped to the litter box and encoded.
-The end of the recording is the clock: a camera server may send older video first.
+the diary has written the visit and the recording is over, the visit's part is cut out,
+cropped to the litter box and encoded.
+
+The end of the recording is the clock: a camera server may send older video first. That is why
+nothing is cut out of a file that still grows: ffmpeg needs seconds to open it, and by then its
+end is another one.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -38,19 +43,23 @@ AFTER_LEFT_S = 35  # somebody back within 30 s is the same visit
 KEEP_RECORDING_S = 180
 END_TIMEOUT_S = 5
 PAD_S = 5
+LEAD_S = 20  # longer than any camera waits between two full pictures
 MAX_VIDEO_S = 600
 CUT_TIMEOUT_S = 300
 MIN_FREE_BYTES = 2 * 1024**3
+_LENGTH = re.compile(rb"Duration: (\d+):(\d+):([\d.]+)")
 
 
 def _now() -> float:
     return dt_util.utcnow().timestamp()
 
 
-async def async_start_process(args: list[str]) -> asyncio.subprocess.Process:
+async def async_start_process(
+    args: list[str], stderr: int = asyncio.subprocess.DEVNULL
+) -> asyncio.subprocess.Process:
     """Start a program, never through a shell. What it prints may hold the address: drop it."""
     null = asyncio.subprocess.DEVNULL
-    return await asyncio.create_subprocess_exec(*args, stdin=null, stdout=null, stderr=null)
+    return await asyncio.create_subprocess_exec(*args, stdin=null, stdout=null, stderr=stderr)
 
 
 async def async_camera_source(hass: HomeAssistant, entity_id: str) -> str | None:
@@ -105,6 +114,7 @@ class Recording:
     asked: float  # when somebody stepped in
     started: float | None = None
     ended: float | None = None
+    over: asyncio.Event = field(default_factory=asyncio.Event)
     stopping: bool = False
     process: asyncio.subprocess.Process | None = None
 
@@ -197,6 +207,7 @@ class BoxVideos:
         except Exception as err:  # noqa: BLE001 - a video is never worth an error
             self._failed(type(err).__name__)
         recording.ended = _now()
+        recording.over.set()
         await asyncio.sleep(KEEP_RECORDING_S)
         async with self._cutting:
             self._recordings.remove(recording)
@@ -251,19 +262,18 @@ class BoxVideos:
     async def _async_cut(self, visit: Visit, recording: Recording) -> None:
         video = self.diary.shelf.path(self.box.id, visit.id, VIDEO)
         partial = video.with_name(f"{visit.id}.tmp{VIDEO}")
+        await recording.over.wait()
         async with self._cutting:
-            stop = visit.at / 1000 + PAD_S
-            if recording.ended is None and (early := stop - _now()) > 0:
-                await asyncio.sleep(early)
-            if recording.started is None:
+            if recording.started is None or recording.ended is None:
                 return  # it never recorded, and that was said already
-            until = recording.ended or _now()
-            start = recording.started
-            if visit.seconds is not None:
-                start = visit.at / 1000 - visit.seconds - PAD_S
-            start = max(start, stop - MAX_VIDEO_S)
             try:
-                await self._async_encode(recording.path, partial, until - start, stop - start)
+                first = recording.ended - await self._async_length(recording.path)
+                stop = visit.at / 1000 + PAD_S
+                start = first
+                if visit.seconds is not None:
+                    start = visit.at / 1000 - visit.seconds - PAD_S
+                start = max(start, first, stop - MAX_VIDEO_S)
+                await self._async_encode(recording.path, partial, start - first, stop - start)
                 await self.hass.async_add_executor_job(os.replace, partial, video)
             except TimeoutError:
                 self._failed("cutting took too long")
@@ -276,8 +286,21 @@ class BoxVideos:
                 return
             await self.hass.async_add_executor_job(partial.unlink, True)
 
-    async def _async_encode(self, source: Path, target: Path, back: float, length: float) -> None:
-        """`length` seconds from `back` seconds before the end of `source`."""
+    async def _async_length(self, source: Path) -> float:
+        """How many seconds of video a recording holds."""
+        args = [_ffmpeg(self.hass), "-nostdin", "-hide_banner", "-i", str(source)]
+        process = await async_start_process(args, asyncio.subprocess.PIPE)
+        assert process.stderr
+        said, _ = await asyncio.gather(
+            process.stderr.read(), _async_finished(process, CUT_TIMEOUT_S)
+        )
+        if not (found := _LENGTH.search(said)):
+            raise ChildProcessError("nothing was recorded")
+        hours, minutes, seconds = found.groups()
+        return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+    async def _async_encode(self, source: Path, target: Path, begin: float, length: float) -> None:
+        """`length` seconds of `source`, from its second `begin` on."""
         area = {key: value / 100 for key, value in self.box.area.items()}
         crop = "crop=iw*{width:g}:ih*{height:g}:iw*{left:g}:ih*{top:g}".format(**area)
         scale = (
@@ -285,7 +308,12 @@ class BoxVideos:
             ":force_divisible_by=2"
         )
         args = ["nice", "-n", "10", _ffmpeg(self.hass), "-nostdin", "-loglevel", "error"]
-        args += ["-sseof", f"-{back:.3f}", "-i", str(source), "-t", f"{length:.3f}"]
+        # After a jump, pictures come only from the next full one on: jump short of the start
+        # and drop what is before it.
+        if (jump := begin - LEAD_S) > 0:
+            args += ["-ss", f"{jump:.3f}"]
+            begin = LEAD_S
+        args += ["-i", str(source), "-ss", f"{begin:.3f}", "-t", f"{length:.3f}"]
         args += ["-map", "0:v:0", "-vf", f"{crop},{scale},fps=15"]
         args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-pix_fmt", "yuv420p"]
         args += ["-threads", "2", "-an", "-movflags", "+faststart", "-y", str(target)]

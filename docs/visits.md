@@ -46,9 +46,11 @@ Assistant can be too busy for that: try again a little later.
 
 **How it works.** When a cat steps in, ffmpeg starts copying the stream to a file, without
 decoding it. It stops 35 seconds after the box is empty again (a cat back within 30 seconds is
-the same visit). Once the visit is written, its part is cut out: from 5 seconds before to
-5 seconds after, at most 10 minutes, only the area of the litter box, at most 960 pixels,
-15 pictures a second, no sound. The card hears about the visit again when the video is there.
+the same visit). Then the visit's part is cut out: from 5 seconds before to 5 seconds after, at
+most 10 minutes, only the area of the litter box, at most 960 pixels, 15 pictures a second, no
+sound. The end of the recording is the clock for that, because a camera server may send some
+older video first; so nothing is cut while the recording still grows. The card hears about the
+visit again when the video is there.
 The recording is deleted 3 minutes after it stopped. Encoding runs one video at a time per
 box, at low priority.
 
@@ -84,11 +86,20 @@ are final: nothing automatic changes them.
 
 1. A visit is written when the robot says it ended. With the Poobots firmware that is the
    `Last Visit` time, 30 to 45 seconds after the cat left. Robots without it: "cat inside"
-   going off, and not coming back within 30 seconds.
+   going off, and not coming back within 30 seconds. A cat that only looked in is no visit: see
+   below.
 2. A name given by a person or an automation wins.
 3. Else what was seen or heard during the visit: the cat that is two ahead, or the only one.
 4. Else the weight.
 5. Else it stays unclear.
+
+**Only looked in.** The robot also reports a cat that stands on its step with the head in the
+globe. Robots with a `Curtain Detected` sensor (the lasers across the entrance) tell the
+difference: in a week of visits compared with the camera, a cat that went in blocked the
+entrance for 11 seconds or more in all, one that only looked in for 3 at most. Under 5 seconds it
+is not counted, not shown and not announced. The diary keeps it as `nobody`, so a restart does
+not bring it back. If the sensor was never blocked, or was not heard all the time, the robot's
+word counts; so does a name given by a person or an automation.
 
 A cat's usual weight is the median of its last 9 believable weights from visits named by
 something other than the scale, so one odd weight can never swap two cats. Until there are
@@ -136,6 +147,10 @@ conditions:
   - condition: template
     value_template: "{{ trigger.to_state.attributes.cat == 'Luna' }}"
 ```
+
+**A link to a visit.** `?poobot-visit=<visit_id>` behind the address of the dashboard page with the
+card opens that visit, with its picture and video. Put it into a phone message, and a tap leads
+there: [`examples/cat_visits.yaml`](../examples/cat_visits.yaml).
 
 **`poobots.name_visit`** says who a visit was:
 

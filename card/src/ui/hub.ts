@@ -71,7 +71,7 @@ export class PoobotHub extends Part {
     const { c } = this;
     const r = c.robot;
     if (!c.hass || !r) return html`<div class="hub"></div>`;
-    const { headline, detail } = say(r, c.now, c.hass, c.lastGuest, c.guest?.name);
+    const { headline, detail } = say({ ...r, visit: c.lastVisit }, c.now, c.hass, c.lastGuest, c.guest?.name);
     const mode = String(c.state("nightLightMode")?.state ?? "").toLowerCase();
     const bright = c.state("nightLightBrightness")?.state;
     const night = mode === "off" ? 0 : (toNumber(bright) ?? { low: 25, medium: 50, high: 100 }[String(bright).toLowerCase()] ?? 50) / 100;

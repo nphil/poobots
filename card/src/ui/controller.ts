@@ -1,6 +1,6 @@
 /** The card's one place for state and actions. The parts of the screen read from it, call it, and redraw when it says something changed. */
 import { Ops } from "lucent-ha";
-import { colourOf, told } from "../core/diary.ts";
+import { colourOf, lastCounted, told } from "../core/diary.ts";
 import type { Cat, Diary, DiaryMessage, Visit } from "../core/diary.ts";
 import { LB_PER_KG, isKnown, toNumber } from "../core/hass.ts";
 import type { Hass, HassState } from "../core/hass.ts";
@@ -41,6 +41,7 @@ const ASK_AGAIN_MS = 15_000;
 
 /** A signed address works this long. */
 const SIGNED_S = 3600;
+const LINK = "poobot-visit";
 
 export class Controller {
   config: PoobotConfig = {};
@@ -54,6 +55,8 @@ export class Controller {
   page: Page | null = null;
   /** The cat the visits sheet is about, or everybody. */
   cat: string | null = null;
+  /** The visit the visits sheet is to show first, until it does. */
+  wanted: Visit | null = null;
   /** The camera stands where the robot is drawn. */
   watching = false;
 
@@ -156,6 +159,7 @@ export class Controller {
         ? connection.subscribeMessage<DiaryMessage>((message) => {
             if (this.leaveDiary !== mine) return;
             this.diary = told(this.diary, message);
+            this.followLink();
             this.changed();
           }, { type: "poobots/diary", ...(this.deviceId ? { device_id: this.deviceId } : {}) }).catch(() => null)
         : Promise.resolve(null);
@@ -245,10 +249,14 @@ export class Controller {
     return this.diary ? useOf(this.diary.visits.filter((visit) => !cat || visit.cat === cat), this.diary.habits[cat], this.now) : undefined;
   }
 
+  get lastVisit(): Robot["visit"] {
+    return lastCounted(this.robot!.visit, this.diary);
+  }
+
   /** The name of whoever was there last, when that is clear. */
   get lastGuest(): string {
     const last = this.diary?.visits.at(-1);
-    return (last && Math.abs(last.at - (this.robot?.visit.at ?? last.at)) < 1500 && this.catOf(last)?.name) || "";
+    return (last && Math.abs(last.at - (this.lastVisit.at ?? last.at)) < 1500 && this.catOf(last)?.name) || "";
   }
 
   /** Who is in there now, when the camera has seen it. */
@@ -318,6 +326,19 @@ export class Controller {
     this.close();
     history.pushState(null, "", path);
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  /** `?poobot-visit=<id>` on the card's page opens that visit, so a phone message can lead to it. Once is enough: neither a reload nor the way back opens it
+   *  again. An id that is not in this robot's diary may be for another card. */
+  followLink(): void {
+    const address = new URL(location.href);
+    const id = address.searchParams.get(LINK);
+    const visit = id && this.diary?.visits.find((one) => one.id === id);
+    if (!visit) return;
+    address.searchParams.delete(LINK);
+    history.replaceState(history.state, "", address);
+    this.wanted = visit;
+    this.openVisits(this.catOf(visit)?.id ?? null);
   }
 
   /** Everybody's visits, or one cat's. */

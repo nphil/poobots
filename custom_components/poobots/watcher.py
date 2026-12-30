@@ -34,7 +34,7 @@ from .pictures import async_camera_image, crop_jpeg
 from .recognition import RECOGNISERS, Listener
 from .roles import find_roles, known, number, pounds, timestamp
 from .videos import BoxVideos
-from .visits import Box, Visit, cat_by_weight, visit_id
+from .visits import Box, Entrance, Visit, cat_by_weight, visit_id
 
 if TYPE_CHECKING:
     from .diary import Diary
@@ -110,6 +110,7 @@ class Watcher:
         )
         self.videos = BoxVideos(diary, box) if box.keep_videos else None
         self.roles: dict[str, str] = {}
+        self._entrance = Entrance()
         self.stay: Stay | None = None
         self.sightings: list[Sighting] = []
         self.overrides: list[Override] = []
@@ -166,6 +167,8 @@ class Watcher:
         if self.box.recogniser == RECOGNISER_ENTITY and self.box.who_entity:
             entity_ids.append(self.box.who_entity)
         self._unwatch = async_track_state_change_event(self.hass, entity_ids, self._state_changed)
+        self._entrance = Entrance()
+        self._entrance.heard(known(self._state("entrance")), _now())
 
     @callback
     def _registry_changed(self, event: Event[er.EventEntityRegistryUpdatedData]) -> None:
@@ -242,7 +245,9 @@ class Watcher:
                 self._fault_changed(role, old, new)
             if role == self._inside_role():
                 self._inside_changed(role, old, new)
-            if role == "last_visit" and new:
+            if role == "entrance":
+                self._entrance.heard(known(new), _now())
+            elif role == "last_visit" and new:
                 self._visit_told(new, announce=True)
             elif role == "last_cycle" and new:
                 self._clean_told(new)
@@ -411,6 +416,11 @@ class Watcher:
         named = [o for o in self.overrides if first <= o.at <= last]
         self.sightings = [s for s in self.sightings if s.at > last]
         self.overrides = [o for o in self.overrides if o.at > last]
+        if not named and self._entrance.only_looked_in(first, last):
+            # Written down all the same, or a restart would take it for a visit nobody told.
+            _LOGGER.debug("Somebody only looked into the litter box: no visit")
+            self.diary.record(self.box.id, Visit(at, seconds, weight, NOBODY, None), announce=False)
+            return
 
         cat: str | None = None
         by: str | None = None

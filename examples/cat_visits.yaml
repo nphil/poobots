@@ -1,4 +1,4 @@
-# A message about each visit. A package: put it in /config/packages/.
+# A message about each visit; a tap opens it on the card. A package: put it in /config/packages/.
 # Needs cats set up in the Poobots integration (docs/visits.md). Change "poobot" and
 # notify.notify to your names. When a cat goes far too often or not at all, alerts.yaml tells you.
 automation:
@@ -16,5 +16,9 @@ automation:
       - action: notify.notify
         data:
           title: Litter box
+          # It comes about half a minute after the cat left, so it says when that was.
           message: >
-            {{ visit.cat or 'A cat' }} was there{{ ' for ' ~ visit.duration ~ ' seconds' if visit.duration }}{{ ', ' ~ visit.weight | round(1) ~ ' lb' if visit.weight }}.
+            {{ visit.cat or 'A cat' }} was there until {{ as_timestamp(visit.ended_at) | timestamp_custom('%H:%M') }}{{ ', for ' ~ visit.duration ~ ' seconds' if visit.duration }}{{ ', ' ~ visit.weight | round(1) ~ ' lb' if visit.weight }}.
+          data: # change /lovelace/litter-box to the dashboard page with the card
+            url: "/lovelace/litter-box?poobot-visit={{ visit.visit_id }}" # iPhone
+            clickAction: "/lovelace/litter-box?poobot-visit={{ visit.visit_id }}" # Android

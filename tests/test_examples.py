@@ -69,6 +69,8 @@ async def test_each_visit_is_told(hass: HomeAssistant, clock: Pass, sent: list[s
     await _load(hass, "cat_visits.yaml")
     luna = {"event_type": "visit", "cat": "Luna", "weight": 8.04, "duration": 77}
     nobody_knows = {"event_type": "visit", "cat": None, "weight": None, "duration": None}
+    luna["ended_at"] = nobody_knows["ended_at"] = "2026-12-22T16:59:20+00:00"
+    await hass.config.async_set_time_zone("UTC")
     for state, visit in (
         ("unknown", {}),
         ("2026-12-22T17:00:00.000+00:00", luna),
@@ -79,8 +81,8 @@ async def test_each_visit_is_told(hass: HomeAssistant, clock: Pass, sent: list[s
         hass.states.async_set("event.poobot_visit", state, visit)
         await _settle()
     assert sent == [
-        "Luna was there for 77 seconds, 8.0 lb.",
-        "A cat was there.",
+        "Luna was there until 16:59, for 77 seconds, 8.0 lb.",
+        "A cat was there until 16:59.",
     ]
 
 

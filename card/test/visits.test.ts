@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { furOf, told } from "../src/core/diary.ts";
+import { furOf, lastCounted, told } from "../src/core/diary.ts";
 import type { Cat, DiaryMessage, Habit, Visit } from "../src/core/diary.ts";
 import { dayAfter, dayWeights, lastWeek, useOf, usualStay, weightTrend } from "../src/core/habits.ts";
 import { compare, unusual } from "../src/core/words.ts";
@@ -101,6 +101,16 @@ test("follows the integration's diary", () => {
   const old = told(null, JSON.parse(wire) as DiaryMessage)!;
   assert.deepEqual([old.habits, old.cleans, old.faults, old.trouble, old.visits.length], [{}, [], [], null, 2], "an integration that is not restarted yet");
   assert.equal(told({ ...diary, visits: [], since: null }, { type: "visit", visit: visit("9", 900) })!.since, 900, "the first visit ever");
+});
+
+test("a cat that only looked in is not the last visit", () => {
+  const diary = told(null, ALL)!;
+  const last = diary.visits.at(-1)!;
+  const robot = { at: last.at + 60_000, weight: 8.1, unit: "lb", seconds: 10 };
+  assert.deepEqual(lastCounted(robot, diary), { at: last.at, weight: null, unit: "lb", seconds: last.seconds });
+  assert.equal(lastCounted({ ...robot, at: last.at + 400 }, diary).weight, 8.1, "the same visit, told by both");
+  assert.equal(lastCounted(robot, { ...diary, kept: false }).at, robot.at, "without the integration the robot's word counts");
+  assert.equal(lastCounted(robot, null).at, robot.at);
 });
 
 test("the drawn cat wears its owner's words", () => {

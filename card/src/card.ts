@@ -25,6 +25,7 @@ export class PoobotCard extends LitElement {
   /** Public so the test page can put the screen in a state. */
   readonly controller = new Controller((message) => showToast(this.renderRoot.querySelector("poobot-hub") ?? this, { message, kind: "success" }));
   private seen: IntersectionObserver | null = null;
+  private readonly moved = (): void => this.controller.followLink();
 
   setConfig(config: PoobotConfig): void {
     this.controller.setConfig(config);
@@ -46,11 +47,15 @@ export class PoobotCard extends LitElement {
     super.connectedCallback();
     this.seen = new IntersectionObserver((entries) => this.controller.setActive(entries.at(-1)?.isIntersecting === true));
     this.seen.observe(this);
+    // Home Assistant says so when it goes to another address without loading the page again.
+    window.addEventListener("location-changed", this.moved);
+    this.moved();
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
     this.seen?.disconnect();
+    window.removeEventListener("location-changed", this.moved);
     this.controller.dispose();
   }
 

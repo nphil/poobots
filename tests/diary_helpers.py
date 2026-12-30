@@ -25,6 +25,7 @@ from tests.ha_helpers import entry_data
 # What the Poobots firmware calls its entities.
 ENTITIES = {
     "inside": ("binary_sensor", "Weight Detected"),
+    "entrance": ("binary_sensor", "Curtain Detected"),
     "last_visit": ("sensor", "Last Visit"),
     "weight": ("sensor", "Last Visit Weight"),
     "duration": ("sensor", "Last Visit Duration"),
@@ -169,6 +170,11 @@ class Clock:
 
     def ms(self, clock: str, day: int = 15) -> int:
         return int(self.time(clock, day).timestamp() * 1000)
+
+    @staticmethod
+    def of(ms: int) -> str:
+        """The other way round: what the robot's clock showed."""
+        return (datetime.fromtimestamp(ms / 1000, UTC) - timedelta(hours=5)).strftime("%H:%M:%S")
 
     async def start(self, clock: str) -> None:
         await self.hass.config.async_set_time_zone("Etc/GMT+5")

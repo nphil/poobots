@@ -28,7 +28,7 @@ Run a `git grep` check before every commit and push. Keep live device configs, s
 ## Test
 
 ```bash
-coverage run -m pytest && coverage report          # integration, examples, and the firmware logic (needs g++)
+coverage run -m pytest && coverage report          # integration, examples, and the firmware logic (needs g++ and ffmpeg)
 mypy && ruff check custom_components tests
 cd card && npm ci && npm run typecheck && npm test && npm run check   # check: the built card is up to date
 esphome compile tests/firmware/poobot-ci.yaml      # ESPHome 2026.12+

@@ -1,12 +1,14 @@
-"""A video of each visit, with a pretend ffmpeg."""
+"""A video of each visit: with a pretend ffmpeg, and once with the real one."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Generator
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -19,7 +21,7 @@ from homeassistant.data_entry_flow import FlowResultType
 import pytest
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from custom_components.poobots.videos import async_camera_source
+from custom_components.poobots.videos import async_camera_source, async_start_process
 from custom_components.poobots.visits import visit_id
 from tests.diary_helpers import (
     Clock,
@@ -42,11 +44,14 @@ LUNA = cat("Luna", 8.0)
 CAMERA = "camera.litter_corner"
 URL = "rtsp://user:secret@camera.example.com:8554/box"
 AREA = {"left": 25.0, "top": 10.0, "width": 50.0, "height": 80.0}
+OLDER_S = 6  # what the camera server sends first is older than the request
 
 
 class FakeProcess:
     def __init__(self, code: int | None, obeys: bool = True) -> None:
         self.returncode: int | None = None
+        self.stderr = asyncio.StreamReader()
+        self.began = self.ended = datetime.now(UTC)
         self.terminated = self.killed = False
         self._obeys = obeys
         self._done = asyncio.Event()
@@ -55,6 +60,8 @@ class FakeProcess:
 
     def _exit(self, code: int) -> None:
         self.returncode = code
+        self.ended = datetime.now(UTC)
+        self.stderr.feed_eof()
         self._done.set()
 
     async def wait(self) -> int:
@@ -81,9 +88,12 @@ class FakeFfmpeg:
     cut: str = "ok"
     calls: list[list[str]] = field(default_factory=list)
     processes: list[FakeProcess] = field(default_factory=list)
+    recordings: dict[str, FakeProcess] = field(default_factory=dict)
 
-    async def __call__(self, args: list[str]) -> FakeProcess:
+    async def __call__(self, args: list[str], stderr: int = 0) -> FakeProcess:
         self.calls.append(args)
+        if "-hide_banner" in args:
+            return self._look(args[-1])
         kind = "record" if "mpegts" in args else "cut" if "libx264" in args else "check"
         how = getattr(self, kind)
         if how == "missing":
@@ -97,6 +107,18 @@ class FakeFfmpeg:
         else:
             process = FakeProcess(None if kind == "record" else 0)
         self.processes.append(process)
+        if kind == "record":
+            self.recordings[args[-1]] = process
+        return process
+
+    def _look(self, path: str) -> FakeProcess:
+        """What ffmpeg prints about a file. One still being written has no length yet."""
+        recording = self.recordings[path]
+        assert recording.returncode is not None, "looked into a recording that still grows"
+        length = recording.ended - recording.began + timedelta(seconds=OLDER_S)
+        process = FakeProcess(None)
+        process.stderr.feed_data(f"  Duration: {length}.00, start: 1.400000, bitrate:".encode())
+        process.kill()
         return process
 
     def of(self, kind: str) -> list[list[str]]:
@@ -189,7 +211,7 @@ async def test_a_visit_gets_its_video(
     video = _folder(entry) / f"{visit}.mp4"
     assert cut == [
         "nice", "-n", "10", "ffmpeg", "-nostdin", "-loglevel", "error",
-        "-sseof", "-70.000", "-i", raw, "-t", "40.000", "-map", "0:v:0", "-vf",
+        "-i", raw, "-ss", "1.000", "-t", "40.000", "-map", "0:v:0", "-vf",
         "crop=iw*0.5:ih*0.8:iw*0.25:ih*0.1,scale=w='min(960,iw)':h='min(960,ih)'"
         ":force_original_aspect_ratio=decrease:force_divisible_by=2,fps=15",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-pix_fmt", "yuv420p",
@@ -245,7 +267,7 @@ async def test_the_next_cat_before_the_last_visit_is_told(
     await clock.tick(3)
     await clock.tick(1)
     cut = ffmpeg.of("cut")[1]
-    assert (_after(cut, "-i"), _after(cut, "-t")) == (second, "15.000")
+    assert [_after(cut, key) for key in ("-i", "-ss", "-t")] == [second, "0.000", "21.000"]
 
     # One from before every recording gets none.
     robot.tell(Clock.time("11:00:00"), 8.0, 20)
@@ -253,7 +275,7 @@ async def test_the_next_cat_before_the_last_visit_is_told(
     assert len(ffmpeg.of("cut")) == 2
 
 
-async def test_a_robot_without_last_visit_is_cut_while_still_recording(
+async def test_nothing_is_cut_while_still_recording(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, ffmpeg: FakeFfmpeg
 ) -> None:
     clock = Clock(hass, freezer)
@@ -263,11 +285,77 @@ async def test_a_robot_without_last_visit_is_cut_while_still_recording(
     entry = await async_setup_diary(hass, LUNA, _box(robot))
     await _inside(clock, robot, "12:00:10", "on")
     await _inside(clock, robot, "12:00:30", "off")
-    await clock.to("12:01:02")
-    (cut,) = ffmpeg.of("cut")
+    await clock.to("12:01:02")  # a robot without "last visit": the visit is written now
+    assert len(diary_of(entry).visits["BOX1"]) == 1
     assert not ffmpeg.processes[0].terminated
-    assert (_after(cut, "-sseof"), _after(cut, "-t")) == ("-55.000", "30.000")
+    assert ffmpeg.of("cut") == []
+    await clock.to("12:01:06")
+    (cut,) = ffmpeg.of("cut")
+    assert (_after(cut, "-ss"), _after(cut, "-t")) == ("1.000", "30.000")
     assert (_folder(entry) / f"{_id(clock, '12:00:30')}.mp4").exists()
+
+
+@pytest.fixture(scope="module")
+def filmed(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """101 s of video like a camera's: a full picture only every 40, and it shows its own time.
+
+    The left half gets brighter by 2 every second, the right half by 100, starting anew every 2 s.
+    """
+    path = tmp_path_factory.mktemp("filmed") / "clock.ts"
+    shows = "geq=lum='if(lt(X,32),20+2*T,20+100*mod(T,2))':cb=128:cr=128"
+    args = ["-f", "lavfi", "-i", f"color=s=64x64:r=15:d=101,format=yuv420p,{shows}"]
+    args += ["-c:v", "libx264", "-g", "40", "-f", "mpegts", str(path)]
+    subprocess.run(["ffmpeg", "-loglevel", "error", *args], check=True)
+    return path
+
+
+def _moments(video: Path) -> list[float]:
+    """What the clock in each picture of a video says."""
+    halves = ["-vf", "extractplanes=y,scale=2:1:flags=area", "-f", "rawvideo", "-"]
+    args = ["ffmpeg", "-loglevel", "error", "-i", str(video), *halves]
+    said = subprocess.run(args, check=True, capture_output=True).stdout
+    moments = []
+    for left, right in zip(said[::2], said[1::2], strict=True):
+        fine = (right - 20) / 100
+        moments.append(2 * round(((left - 20) / 2 - fine) / 2) + fine)
+    return moments
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+async def test_a_video_shows_exactly_the_visit(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, filmed: Path
+) -> None:
+    """Two visits in one recording, neither of them starting at a full picture of the camera."""
+    camera = FakeFfmpeg()
+
+    async def start(args: list[str], stderr: int = asyncio.subprocess.DEVNULL) -> Any:
+        if "mpegts" not in args:
+            return await async_start_process(args, stderr)
+        process = await camera(args)
+        shutil.copyfile(filmed, args[-1])
+        return process
+
+    with patch("custom_components.poobots.videos.async_start_process", start):
+        clock, robot, entry = await _setup(hass, freezer)
+        await _inside(clock, robot, "12:00:10", "on")
+        await _inside(clock, robot, "12:00:20", "off")
+        await _tell(clock, robot, "12:00:20", "12:00:50", 10)
+        await _inside(clock, robot, "12:00:54", "on")  # just before the recording would stop
+        await _inside(clock, robot, "12:01:10", "off")
+        await _tell(clock, robot, "12:01:10", "12:01:41", 16)
+        await clock.to("12:01:45")
+        first, second = (
+            _folder(entry) / f"{_id(clock, left)}.mp4" for left in ("12:00:20", "12:01:10")
+        )
+        await until(hass, lambda: first.exists() and second.exists())
+    assert len(camera.recordings) == 1
+
+    # The recording began 6 s before the first cat did: its first picture is from 12:00:04.
+    for video, start_s, length in ((first, 1, 20), (second, 45, 26)):
+        moments = _moments(video)
+        assert moments[0] == pytest.approx(start_s, abs=0.1)
+        assert moments[-1] == pytest.approx(start_s + length, abs=0.2)
+        assert len(moments) == pytest.approx(length * 15, abs=1)
 
 
 async def test_no_visit_came_of_it(

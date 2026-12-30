@@ -38,6 +38,7 @@ async def test_what_the_recorder_still_has_is_taken_over_once(
     await clock.start("08:00:00")
     robot = Robot(hass)
     robot.set("fault", "None")
+    robot.set("entrance", "off")
     robot.tell(Clock.time("07:59:00"), 8.1, 50)
     # A robot that only counts its cleans.
     other = Robot(
@@ -62,12 +63,18 @@ async def test_what_the_recorder_still_has_is_taken_over_once(
     robot.set("last_visit", Clock.time("08:00:30").isoformat())
     await clock.tick(60)
     robot.tell(Clock.time("08:03:00"), "unknown", 30)
+    await clock.tick(20)
+    robot.set("entrance", "on")
+    await clock.tick(2)
+    robot.set("entrance", "off")
+    await clock.tick(33)
+    robot.tell(Clock.time("08:04:30"), 8.0, 10)  # 5 s before to 5 s after: only looked in
     await async_wait_recording_done(hass)
     await clock.tick(1)
 
     entry = await async_setup_diary(hass, LUNA, MILO, box(robot), box(other, subentry_id="BOX2"))
     diary = diary_of(entry)
-    await until(hass, lambda: len(diary.visits["BOX1"]) == 3 and diary.visits["BOX2"])
+    await until(hass, lambda: len(diary.visits["BOX1"]) == 4 and diary.visits["BOX2"])
     await clock.tick(3)
     assert [(v.at, v.cleaned) for v in diary.visits["BOX2"]] == [
         (clock.ms("07:59:00"), clock.ms("08:01:00"))
@@ -76,6 +83,7 @@ async def test_what_the_recorder_still_has_is_taken_over_once(
         (clock.ms("07:59:00"), 50, 8.1, "LUNA", "weight", clock.ms("08:02:00")),
         (clock.ms("08:00:30"), 70, 11.2, "MILO", "weight", clock.ms("08:02:00")),
         (clock.ms("08:03:00"), 30, None, None, None, None),
+        (clock.ms("08:04:30"), 10, 8.0, "nobody", None, None),
     ]
     assert diary.everything(diary.boxes["BOX1"])["since"] == clock.ms("07:59:00")
     (clean,) = diary.cleans["BOX1"]
@@ -87,7 +95,7 @@ async def test_what_the_recorder_still_has_is_taken_over_once(
 
     assert await hass.config_entries.async_reload(entry.entry_id)
     await clock.tick(3)
-    assert len(diary_of(entry).visits["BOX1"]) == 3
+    assert len(diary_of(entry).visits["BOX1"]) == 4
 
 
 async def test_a_diary_from_before_takes_over_cleans_and_leaves_the_visits(

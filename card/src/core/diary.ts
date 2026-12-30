@@ -1,6 +1,8 @@
 /** Who used the box, when, and when it was cleaned. The Poobots integration keeps this diary; where it is not set up, visits.ts pieces one together from
  *  the recorder's history. */
 
+import type { Robot } from "./robot.ts";
+
 export interface Cat {
   id: string;
   name: string;
@@ -99,6 +101,12 @@ export interface Area {
 
 /** A day, by its midnight, and what the cat weighed then in pounds. */
 export type DayWeight = readonly [day: number, weight: number];
+
+/** The last visit. The robot also tells of a cat that only looked in; the integration's diary leaves that out. */
+export function lastCounted(told: Robot["visit"], diary: Diary | null): Robot["visit"] {
+  const last = diary?.kept ? diary.visits.at(-1) : undefined;
+  return last && told.at !== null && last.at < told.at - 1500 ? { ...told, at: last.at, weight: null, seconds: last.seconds } : told;
+}
 
 export interface Diary {
   /** Kept by the integration: a name can be corrected and there may be pictures. */

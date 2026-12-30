@@ -19,6 +19,7 @@ from homeassistant.util.unit_conversion import MassConverter
 # original name, or the end of its entity id.
 ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
     "inside": ("binary_sensor", ("weight_detected", "cat_detected")),
+    "entrance": ("binary_sensor", ("curtain_detected",)),
     "status_code": ("sensor", ("status_code",)),  # litterrobot: "cd" means a cat is inside
     "last_visit": ("sensor", ("last_visit",)),
     "visit_weight": ("sensor", ("last_visit_weight",)),

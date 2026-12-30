@@ -37,6 +37,8 @@ jobs:
           aiousbwatcher==1.1.2 bluetooth-adapters==2.4.0 bluetooth-auto-recovery==1.6.4
           bluetooth-data-tools==1.29.24 dbus-fast==5.2.0 habluetooth==7.2.1 serialx==1.15.1
           home-assistant-frontend==20261125.5 zeroconf==0.154.0 ifaddr aiohasupervisor
+      - name: ffmpeg, for the test that cuts a real video
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
       - name: Ruff
         run: uv run --no-project ruff check custom_components tests
       - name: Mypy

@@ -121,6 +121,66 @@ async def test_the_recorded_visits_are_written_once_and_named(
     assert len(diary.visits["BOX1"]) == 2
 
 
+async def test_a_cat_that_only_looks_in_is_no_visit(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    clock = Clock(hass, freezer)
+    await clock.start("17:24:00")
+    robot = Robot(hass)
+    robot.set("inside", "off")
+    robot.set("entrance", "off")
+    entry = await async_setup_diary(hass, LUNA, box(robot))
+    event = er.async_get(hass).async_get_entity_id("event", DOMAIN, "BOX1_visit")
+
+    async def stay(start: str, left: str, *entrance: tuple[str, str]) -> None:
+        await clock.to(start)
+        robot.set("inside", "on")
+        for at, state in entrance:
+            await clock.to(at)
+            robot.set("entrance", state)
+        await clock.to(left)
+        robot.set("inside", "off")
+        await clock.tick(30)
+        seconds = (Clock.time(left) - Clock.time(start)).total_seconds()
+        robot.tell(Clock.time(left), 8.0, seconds)
+        await clock.tick(3)
+
+    def counted() -> list[str]:
+        diary = diary_of(entry)
+        visits = diary.everything(diary.boxes["BOX1"])["visits"]
+        return [Clock.of(visit["at"]) for visit in visits]
+
+    # On the step for 10 s, with the head in twice: a real one, 28 December 2026.
+    looks = (("17:24:28", "on"), ("17:24:30", "off"), ("17:24:35", "on"), ("17:24:36", "off"))
+    await stay("17:24:27", "17:24:37", *looks)
+    assert counted() == []
+    assert hass.states.get(event).state == "unknown"
+    assert hass.states.get("sensor.luna_litter_box_visits_today").state == "0"
+    # The robot still tells it after a restart, when nobody knows any more how it was.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await clock.tick(3)
+    assert counted() == []
+
+    # The shortest real visit of that week.
+    await stay("17:30:00", "17:30:16", ("17:30:02", "on"), ("17:30:13", "off"))
+    assert counted() == ["17:30:16"]
+    # Where the lasers say nothing, or are not heard all the time, the robot's word counts.
+    await stay("17:40:00", "17:40:30")
+    await stay("17:50:00", "17:50:30", ("17:50:02", "on"), ("17:50:04", "unavailable"))
+    robot.set("entrance", "off")
+    assert counted() == ["17:30:16", "17:40:30", "17:50:30"]
+    # So does somebody who was there.
+    await clock.to("18:00:00")
+    robot.set("inside", "on")
+    await clock.to("18:00:05")
+    robot.set("entrance", "on")
+    await clock.to("18:00:06")
+    robot.set("entrance", "off")
+    assert diary_of(entry).name_visit("BOX1", "LUNA", "person", None)
+    await stay("18:00:07", "18:00:20")
+    assert counted()[-1] == "18:00:20"
+
+
 async def test_a_restart_counts_nothing_twice_and_catches_up(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:

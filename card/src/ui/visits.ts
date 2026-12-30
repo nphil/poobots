@@ -1,11 +1,11 @@
 /** Everything about who used the box: one plain answer, the week as a map, and the visits of the chosen day, for everybody or for one cat. */
 import { css, html, nothing } from "lit";
-import type { TemplateResult } from "lit";
+import type { PropertyValues, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { until } from "lit/directives/until.js";
 import { renderIcon, showToast } from "lucent-ha";
 import type { Cat, NamedBy, Visit } from "../core/diary.ts";
-import { dayAfter, dayWeights, usualStay, weightTrend } from "../core/habits.ts";
+import { dayAfter, dayWeights, lastWeek, usualStay, weightTrend } from "../core/habits.ts";
 import { clock, compare, duration, when } from "../core/words.ts";
 import { shared } from "./base.ts";
 import { WeekSheet } from "./sheets.ts";
@@ -28,7 +28,7 @@ export class PoobotVisitsSheet extends WeekSheet {
       .vet { margin-top: 6px; font-weight: 500; text-wrap: balance; }
       .sheet { gap: 20px; }
       .visits { display: grid; gap: 6px; }
-      .visit { border-radius: var(--lu-radius-row); background: var(--lu-tile); }
+      .visit { scroll-margin-top: 72px; border-radius: var(--lu-radius-row); background: var(--lu-tile); }
       .row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 12px; border-radius: inherit; }
       .row strong { display: block; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; }
       .turn { display: grid; color: var(--lu-ink-3); transition: rotate 180ms ease; }
@@ -47,6 +47,25 @@ export class PoobotVisitsSheet extends WeekSheet {
     `,
   ];
   protected readonly page = "visits";
+  /** The visit to bring into view, once it is drawn. */
+  private leadsTo = "";
+
+  protected willUpdate(changed: PropertyValues): void {
+    super.willUpdate(changed);
+    const { wanted } = this.c;
+    if (!this.open || !wanted) return;
+    this.c.wanted = null;
+    this._day = lastWeek(this.c.now).findLast((day) => day <= wanted.at) ?? null;
+    this._picked = this.leadsTo = wanted.id;
+  }
+
+  protected updated(): void {
+    const id = this.leadsTo;
+    if (!id) return;
+    this.leadsTo = "";
+    // The sheet itself opens after this, and before that nothing in it can be scrolled.
+    requestAnimationFrame(() => this.renderRoot.querySelector(`[data-visit="${id}"]`)?.scrollIntoView({ block: "start" }));
+  }
 
   protected render(): TemplateResult {
     return this.sheet("Visits", "", () => {
@@ -107,7 +126,7 @@ export class PoobotVisitsSheet extends WeekSheet {
       <span class="face" style=${`--cat:${cat?.color ?? "var(--lu-ink-3)"}`}>${face ? html`<img src=${face} alt="">` : renderIcon(cat ? "mdi:cat" : "mdi:help")}</span>
       <span><strong>${clock(visit.at, c.hass!)}</strong><span class="quiet">${facts}</span></span>
       <span class="end">${(visit.picture || visit.video) && !open ? html`<span class="thumb">${visit.picture ? html`<img alt="" src=${until(c.kept(visit, "picture").catch(() => nothing), nothing)}>` : nothing}${visit.video ? renderIcon("mdi:play") : nothing}</span>` : nothing}${kept && !asks ? html`<span class="turn">${renderIcon("mdi:chevron-right")}</span>` : nothing}</span>`;
-    return html`<div class="visit">
+    return html`<div class="visit" data-visit=${visit.id}>
       ${kept && !asks ? html`<button class="row" aria-expanded=${open ? "true" : "false"} @click=${() => (this._picked = open ? null : visit.id)}>${inside}</button>` : html`<div class="row">${inside}</div>`}
       ${open ? html`<div class="more">
         ${visit.picture || visit.video ? html`<poobot-clip .c=${c} .visit=${visit} label=${`${cat?.name ?? "A cat"} in the box`}></poobot-clip>` : nothing}

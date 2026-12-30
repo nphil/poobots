@@ -9,7 +9,7 @@ still has. `watcher.py` turns the robot's entities into visits, cleans and fault
 from __future__ import annotations
 
 import bisect
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
@@ -49,18 +49,19 @@ from .const import (
     WHOLE_PICTURE,
 )
 from .habits import evaluate, everybody
-from .roles import find_roles, number, pounds, timestamp
+from .roles import find_roles, known, number, pounds, timestamp
 from .shelf import KEEP_DAYS, PICTURE, VIDEO, Shelf
 from .visits import (
     Box,
     Cat,
+    Entrance,
     Visit,
     believable,
     cat_by_weight,
     now_ms,
     usual_weights,
 )
-from .watcher import RECOGNISER_ISSUE, Watcher
+from .watcher import RECOGNISER_ISSUE, WINDOW_S, Watcher
 
 if TYPE_CHECKING:
     from .hub import PoobotsConfigEntry
@@ -639,6 +640,7 @@ class Diary:
             "last_visit",
             "visit_weight",
             "visit_seconds",
+            "entrance",
             "last_cycle",
             "last_cycle_result",
             "clean_cycles",
@@ -649,7 +651,7 @@ class Diary:
         visits = _visits_from_history(states)
         usual = usual_weights(self.cats.values(), ())
         for visit in visits:
-            if cat := cat_by_weight(usual, visit.weight):
+            if visit.cat is None and (cat := cat_by_weight(usual, visit.weight)):
                 visit.cat, visit.by = cat, RECOGNISER_WEIGHT
         oldest = [state.last_updated for state in states["last_visit"][:1]]
         oldest += [dt_util.utc_from_timestamp(visit.at / 1000) for visit in visits[:1]]
@@ -691,6 +693,7 @@ def _visits_from_history(states: Mapping[str, list[State]]) -> list[Visit]:
     weights = states.get("visit_weight", [])
     durations = states.get("visit_seconds", [])
     settle = timedelta(seconds=2)
+    entrance, unheard = Entrance(), deque(states.get("entrance", ()))
     told = [(state, when) for state in states["last_visit"] if (when := timestamp(state))]
     found: dict[int, Visit] = {}
     for index, (state, left) in enumerate(told):
@@ -701,11 +704,18 @@ def _visits_from_history(states: Mapping[str, list[State]]) -> list[Visit]:
         if index + 1 < len(told):
             until = min(until, told[index + 1][0].last_updated - timedelta(microseconds=1))
         seconds = number(value_at(durations, until))
+        while unheard and unheard[0].last_updated <= state.last_updated:
+            said = unheard.popleft()
+            entrance.heard(known(said), said.last_updated.timestamp())
+        end = left.timestamp()
+        looked_in = seconds is not None and entrance.only_looked_in(
+            end - seconds - WINDOW_S, end + WINDOW_S
+        )
         found[at] = Visit(
             at=at,
             seconds=None if seconds is None else round(seconds),
             weight=pounds(value_at(weights, until)),
-            cat=None,
+            cat=NOBODY if looked_in else None,
             by=None,
         )
     cleans = [clean.at for clean in cleans_from_history(states) if clean.result != STOPPED]
