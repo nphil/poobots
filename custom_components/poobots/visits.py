@@ -155,18 +155,33 @@ class Entrance:
         if value == "on":
             self._blocked_since = at
 
+    def _between(self, start: float, end: float) -> list[tuple[float, float]]:
+        """When it was blocked between these times; nothing when it was not heard all along."""
+        if self._heard_since is None or self._heard_since > start:
+            return []
+        blocked = [*self._blocked]
+        if self._blocked_since is not None:
+            blocked.append((self._blocked_since, end))
+        return [
+            (max(since, start), min(until, end))
+            for since, until in blocked
+            if since <= end and until > start
+        ]
+
+    def passed(self, start: float, end: float) -> tuple[float, float] | None:
+        """When it was first blocked between these times and when it was last free again.
+
+        Whoever was inside was there in between. None when the sensor cannot tell.
+        """
+        blocked = self._between(start, end)
+        return (blocked[0][0], blocked[-1][1]) if blocked else None
+
     def only_looked_in(self, start: float, end: float) -> bool:
         """Whether nobody can have been inside between these times.
 
         Never blocked at all is no proof: then the sensor is broken or a message was lost.
         """
-        if self._heard_since is None or self._heard_since > start:
-            return False
-        blocked = [*self._blocked]
-        if self._blocked_since is not None:
-            blocked.append((self._blocked_since, end))
-        seconds = sum(max(0.0, min(until, end) - max(since, start)) for since, until in blocked)
-        return 0 < seconds < INSIDE_S
+        return 0 < sum(until - since for since, until in self._between(start, end)) < INSIDE_S
 
 
 def usual_weights(cats: Iterable[Cat], visits: Iterable[Visit]) -> dict[str, float | None]:

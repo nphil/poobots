@@ -77,7 +77,6 @@ class Stay:
     since: float
     present: bool = True
     left: float = 0
-    looks: int = 0
     pictured: set[str] = field(default_factory=set)
     looker: asyncio.Task[None] | None = None
 
@@ -87,7 +86,7 @@ class Sighting:
     at: float
     cat: str | None
     count: int = 1  # a sensor saying a name counts like two looks
-    look: int = 0
+    look: int = 0  # which look it was; 0 for what a sensor said
     picture: bytes | None = None
 
 
@@ -119,6 +118,7 @@ class Watcher:
         self._cleaned_at = 0
         self._fault: Fault | None = None  # the one that lasts
         self._occupied = 0.0
+        self._visit_since = 0.0  # of the visit going on: several stays, when the cat steps off
         self._weighed: tuple[float, float] | None = None  # when, lb
         self._published: dict[str, Any] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
@@ -247,6 +247,8 @@ class Watcher:
                 self._inside_changed(role, old, new)
             if role == "entrance":
                 self._entrance.heard(known(new), _now())
+                if known(new) == "on":
+                    self._look_around()  # so far it may have been on top of the robot
             elif role == "last_visit" and new:
                 self._visit_told(new, announce=True)
             elif role == "last_cycle" and new:
@@ -281,6 +283,8 @@ class Watcher:
 
     @callback
     def _entered(self, since: float) -> None:
+        if since - self._occupied > CONTINUE_S:
+            self._visit_since = since
         self._occupied = _now()
         if self._finish_later:  # back within half a minute: the same visit
             self._finish_later()
@@ -295,10 +299,7 @@ class Watcher:
             self.videos.async_entered()
         if self.box.recogniser == RECOGNISER_ENTITY:
             self._hear_what_was_said()
-        if (self.recogniser.names_cats or self.box.keep_pictures) and (
-            stay.looker is None or stay.looker.done()
-        ):
-            stay.looker = self._run(self._async_look_around(stay))
+        self._look_around()
         self._publish_inside()
 
     @callback
@@ -412,7 +413,7 @@ class Watcher:
         else:
             start = end - seconds
         first, last = start - WINDOW_S, end + WINDOW_S
-        seen = [s for s in self.sightings if first <= s.at <= last]
+        seen = self._seen(first, last)
         named = [o for o in self.overrides if first <= o.at <= last]
         self.sightings = [s for s in self.sightings if s.at > last]
         self.overrides = [o for o in self.overrides if o.at > last]
@@ -459,18 +460,46 @@ class Watcher:
 
     # --- Who is inside -----------------------------------------------------------
 
-    def _decided(self, stay: Stay) -> tuple[bool, str | None]:
-        """Whether the cat inside is settled, and who it is."""
-        if named := [o for o in self.overrides if o.at >= stay.since]:
-            return True, named[-1].cat
-        cat = _leader(self._counts([s for s in self.sightings if s.at >= stay.since]), 2)
-        return cat is not None, cat
+    def _seen(self, first: float, last: float) -> list[Sighting]:
+        """What was seen of whoever was inside between these times.
+
+        A cat on top of the robot is on the scale as well, and from there it can look like the
+        other one. So a look counts only between the first and the last time somebody passed the
+        entrance.
+        """
+        since, until = self._entrance.passed(first, last) or (first, last)
+        return [
+            s
+            for s in self.sightings
+            if first <= s.at <= last and (not s.look or since <= s.at <= until)
+        ]
+
+    def _seen_since(self, start: float) -> list[Sighting]:
+        """The same while the cat is still there; it may sit still and pass nothing."""
+        passed = self._entrance.passed(start - WINDOW_S, _now())
+        since = passed[0] if passed else start
+        return [s for s in self.sightings if s.at >= start and (not s.look or s.at >= since)]
+
+    def _leading(self, start: float) -> str | None:
+        """The cat that is two looks ahead since then."""
+        return _leader(self._counts(self._seen_since(start)), 2)
+
+    def _named(self, start: float) -> Override | None:
+        return next((o for o in reversed(self.overrides) if o.at >= start), None)
+
+    def _settled(self, stay: Stay) -> bool:
+        """Whether the visit has its name, also with what was seen earlier in it."""
+        if self._named(stay.since):
+            return True
+        cat = self._leading(stay.since)
+        return cat is not None and cat == self._leading(self._visit_since)
 
     def inside(self) -> dict[str, Any] | None:
         stay = self.stay
         if stay is None or not stay.present:
             return None
-        cat = self._decided(stay)[1]
+        named = self._named(stay.since)
+        cat = named.cat if named else self._leading(stay.since)
         return {"since": int(stay.since * 1000), "cat": None if cat == NOBODY else cat}
 
     @callback
@@ -489,6 +518,15 @@ class Watcher:
         self._publish_inside()
         return True
 
+    @callback
+    def _look_around(self) -> None:
+        """Look who is there, unless that is already going on."""
+        stay = self.stay
+        if stay is None or not stay.present or (stay.looker and not stay.looker.done()):
+            return
+        if self.recogniser.names_cats or self.box.keep_pictures:
+            stay.looker = self._run(self._async_look_around(stay))
+
     async def _async_look_around(self, stay: Stay) -> None:
         """Look again and again until one cat leads by two, or enough was tried.
 
@@ -499,22 +537,21 @@ class Watcher:
             if ask and self.recogniser.missing():
                 self._unavailable()
                 ask = False
-            if stay.looks >= (self.recogniser.looks if ask else 2):
+            looks = sum(1 for s in self._seen_since(stay.since) if s.look)
+            if looks >= (self.recogniser.looks if ask else 2):
                 return
-            if ask and stay.looks >= 2 and self._decided(stay)[0]:
+            if ask and looks >= 2 and self._settled(stay):
                 return
             if not ask and not self.box.keep_pictures:
                 return
             async with self._looking:  # one look at a time
                 if self.stay is not stay or not stay.present:
                     return
-                stay.looks += 1
-                ask = await self._async_look(stay, ask)
+                ask = await self._async_look(stay, looks + 1, ask)
             await asyncio.sleep(LOOK_PAUSE_S)
 
-    async def _async_look(self, stay: Stay, ask: bool) -> bool:
+    async def _async_look(self, stay: Stay, look: int, ask: bool) -> bool:
         """One picture and one question; False when asking on is pointless."""
-        look = stay.looks
         picture = None
         if self.box.camera and (self.box.keep_pictures or (ask and self.recogniser.needs_picture)):
             picture = await async_camera_image(self.hass, self.box.camera)
@@ -539,7 +576,7 @@ class Watcher:
             cut = await self.hass.async_add_executor_job(crop_jpeg, picture, self.box.area)
             if cut and cat:
                 stay.pictured.add(cat)
-        self.sightings.append(Sighting(_now() if cat else taken, cat, look=look, picture=cut))
+        self.sightings.append(Sighting(taken, cat, look=look, picture=cut))
         self._publish_inside()
         return ask
 

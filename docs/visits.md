@@ -46,11 +46,12 @@ Assistant can be too busy for that: try again a little later.
 
 **How it works.** When a cat steps in, ffmpeg starts copying the stream to a file, without
 decoding it. It stops 35 seconds after the box is empty again (a cat back within 30 seconds is
-the same visit). Then the visit's part is cut out: from 5 seconds before to 5 seconds after, at
-most 10 minutes, only the area of the litter box, at most 960 pixels, 15 pictures a second, no
-sound. The end of the recording is the clock for that, because a camera server may send some
-older video first; so nothing is cut while the recording still grows. The card hears about the
-visit again when the video is there.
+the same visit). Then the visit's part is cut out: from up to 5 seconds before to 5 seconds
+after, at most 10 minutes, only the area of the litter box, at most 960 pixels, 15 pictures a
+second, no sound. How much there is from before the cat stepped in depends on the camera: many
+camera servers send some older video first (Scrypted's gives 1 to 3 seconds), others none. That
+is also why the end of the recording is the clock, and why nothing is cut while the recording
+still grows. The card hears about the visit again when the video is there.
 The recording is deleted 3 minutes after it stopped. Encoding runs one video at a time per
 box, at low priority.
 
@@ -63,6 +64,12 @@ support report counts the failures. Everything else about the visit is unaffecte
 
 While a cat is in the box the chosen way looks, at most 15 times, until one cat is two looks
 ahead. An answer that arrives after the cat left does not count.
+
+A cat on top of the robot is on the scale as well, and from there the camera may take it for
+another one. So with a `Curtain Detected` sensor (the lasers across the entrance) a look counts,
+and its picture is kept, only between the first and the last time the entrance was blocked.
+Looking also goes on until the cat is two looks ahead of everything that was seen since the visit
+began, which helps robots without that sensor when the cat stepped off in between.
 
 | Choice | Camera | Example |
 |---|---|---|

@@ -157,6 +157,74 @@ async def test_two_cats_seen_leave_the_weight_to_decide(
     assert (visit.cat, visit.by) == ("MILO", "weight")
 
 
+# On top of the robot a cat is on the scale too, and from there the camera takes it for the other
+# one. The first is a real visit, 30 December 2026.
+ON_TOP = "00:40 inside on, 00:41 inside off, 00:45 inside on, 00:59 inside off, 01:06 inside on"
+INSIDE = (
+    "01:08 entrance on, 01:08 looks Luna, 01:12 entrance off, "
+    "01:25 entrance on, 02:07 entrance off, 02:07 inside off"
+)
+
+
+@pytest.mark.parametrize(
+    ("story", "named", "color"),
+    [
+        (f"{ON_TOP}, {INSIDE}", ("LUNA", "camera"), "black"),
+        (f"00:40 inside on, {INSIDE}", ("LUNA", "camera"), "black"),
+        (
+            "00:39 looks nobody, 00:40 inside on, 00:41 entrance on, 00:45 entrance off, "
+            "00:47 entrance on, 00:49 entrance off, 00:50 looks Milo, 01:10 inside off",
+            ("LUNA", "weight"),
+            "grey",
+        ),
+        (
+            "00:40 inside on, 00:50 inside off, 01:06 looks Luna, 01:06 inside on, "
+            "02:07 inside off",
+            ("LUNA", "camera"),
+            "black",
+        ),
+    ],
+    ids=["steps off before", "never steps off", "on top afterwards", "no lasers"],
+)
+async def test_a_cat_on_top_of_the_robot_is_not_the_one_inside(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    camera: AsyncMock,
+    story: str,
+    named: tuple[str, str],
+    color: str,
+) -> None:
+    looks = {"Milo": (230, 230, 230), "Luna": (10, 10, 10), "nobody": (90, 90, 90)}
+    kibble = FakeKibble(hass)
+    clock, robot, entry = await _start(hass, freezer, "kibble")
+    if "entrance" in story:
+        robot.set("entrance", "off")
+
+    def look_like(name: str) -> None:
+        kibble.says(None if name == "nobody" else name)
+        camera.return_value = jpeg((1600, 1200), looks[name])
+
+    look_like("Milo")
+    steps = [step.split() for step in story.split(", ")]
+    for at, what, value in steps:
+        await clock.to(f"12:{at}")
+        if what == "looks":
+            look_like(value)
+        else:
+            robot.set(what, value)
+        await drain(hass)
+    left = Clock.time(f"12:{steps[-1][0]}")
+    await clock.tick(30)
+    robot.tell(left, 8.0, (left - Clock.time("12:00:40")).seconds)
+    await clock.tick(3)
+    visit = diary_of(entry).visits["BOX1"][0]
+    assert (visit.cat, visit.by) == named
+    # The picture that is kept shows the cat inside as well.
+    with Image.open(diary_of(entry).shelf.path("BOX1", visit.id, ".jpg")) as picture:
+        shade = picture.convert("L").getpixel((10, 10))
+    assert {"black": shade < 40, "grey": 60 < shade < 120}[color]
+
+
 @pytest.mark.parametrize(
     "answer",
     [("Luna", 0.6), (None, None), ("Rufus", 0.99)],
