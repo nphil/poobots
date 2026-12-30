@@ -52,6 +52,8 @@ export const shell = css`
 `;
 
 export const shared = css`
+  /* Its address is still being fetched: no sign of a broken picture meanwhile. */
+  img:not([src]) { visibility: hidden; }
   :host { display: block; min-width: 0; color: var(--lu-ink); font: 400 var(--lu-type-body)/1.4 var(--lu-font); }
   [hidden] { display: none !important; }
   *, *::before, *::after { box-sizing: border-box; }

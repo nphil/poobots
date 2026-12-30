@@ -575,6 +575,8 @@ var At="0.3.0";var Kn=/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;function ge(s,t){return`
   :host([shell="black"]) { --shell: #2b3038; --shell-high: #3d444e; --shell-low: #171b20; --edge: #0d1013; --seam: #4a525d; }
   :host([shell="black"][dark]) { --edge: #59626e; }
 `,E=g`
+  /* Its address is still being fetched: no sign of a broken picture meanwhile. */
+  img:not([src]) { visibility: hidden; }
   :host { display: block; min-width: 0; color: var(--lu-ink); font: 400 var(--lu-type-body)/1.4 var(--lu-font); }
   [hidden] { display: none !important; }
   *, *::before, *::after { box-sizing: border-box; }
