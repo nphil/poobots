@@ -33,6 +33,62 @@ export interface Visit {
   video: boolean;
 }
 
+/** How a cat uses the box, compared with itself. The integration decides that once, so the phones hear the same. */
+export interface Habit {
+  /** Visits a day: on nine days out of ten it is between these. Null while nobody can know yet. */
+  usual: readonly [low: number, high: number] | null;
+  verdict: "usual" | "more" | "less" | "absent" | null;
+  /** So far from usual that a phone is told. */
+  alarm: Alarm | null;
+}
+
+export interface Alarm {
+  reason: "often" | "absent";
+  since: number;
+  /** 2 when it got much worse since it began. */
+  level: number;
+  /** "Often": that many visits, within so many hours. */
+  visits: number;
+  hours: number;
+}
+
+export interface Clean {
+  /** When it ended, in milliseconds. */
+  at: number;
+  seconds: number | null;
+  /** In the robot's words. */
+  result: string | null;
+  /** The most its motor drew, in mA. */
+  peak: number | null;
+  /** What went wrong during it, in the robot's words, once for each time. */
+  faults: string[];
+}
+
+export interface Fault {
+  at: number;
+  kind: string;
+  /** Null while it lasts, or when nobody saw its end. */
+  seconds: number | null;
+}
+
+/** The same fault in clean after clean. */
+export interface Trouble {
+  kind: string;
+  /** The end of the first clean with it. */
+  since: number;
+  /** So many cleans with it, `of` so many since then. */
+  cleans: number;
+  of: number;
+  /** The most times in one clean. */
+  tries: number;
+  /** Cleans that were not finished. */
+  stopped: number;
+  /** Seconds after the start, when it is always the same moment. */
+  spot: number | null;
+  /** 2 when it needs somebody soon. */
+  level: number;
+}
+
 /** In percent of the camera's picture. */
 export interface Area {
   left: number;
@@ -57,25 +113,40 @@ export interface Diary {
   weights: Readonly<Record<string, readonly DayWeight[]>>;
   inside: { since: number; cat: string | null } | null;
   camera: { entity_id: string; area: Area | null } | null;
+  /** By the cat's id, and under "" everybody together. */
+  habits: Readonly<Record<string, Habit>>;
+  /** Oldest first. */
+  cleans: Clean[];
+  /** All of them, also those during a clean. */
+  faults: Fault[];
+  trouble: Trouble | null;
 }
 
 const COLOURS = ["#3fa7a0", "#9a5b9e", "#d08a3c", "#4b7fc4", "#b8566b"];
 export const colourOf = (own: string | null | undefined, index: number): string => own || COLOURS[index % COLOURS.length]!;
 
+/** Not told by an integration from before 0.9, which goes on after an update until Home Assistant is restarted. */
+type Newer = "habits" | "cleans" | "faults" | "trouble";
+
 /** What the integration tells: everything at first and after its settings changed, then only what is new. */
 export type DiaryMessage =
-  | (Omit<Diary, "kept" | "cats"> & { type: "all"; cats: Array<Omit<Cat, "color"> & { color: string | null }> })
+  | (Omit<Diary, "kept" | "cats" | Newer> & Partial<Pick<Diary, Newer>> & { type: "all"; cats: Array<Omit<Cat, "color"> & { color: string | null }> })
   | { type: "visit"; visit: Visit }
   | { type: "gone"; id: string }
-  | { type: "inside"; inside: Diary["inside"] };
+  | { type: "inside"; inside: Diary["inside"] }
+  | { type: "habits"; habits: Diary["habits"] }
+  | ({ type: "robot" } & Pick<Diary, "cleans" | "faults" | "trouble">);
 
 export function told(diary: Diary | null, message: DiaryMessage): Diary | null {
   if (message.type === "all") {
-    const { box, cats, visits, since, weights, inside, camera } = message;
-    return { kept: true, box, visits, since, weights, inside, camera, cats: cats.map((cat, i) => ({ ...cat, color: colourOf(cat.color, i) })) };
+    const { type: _type, cats, ...rest } = message;
+    return { habits: {}, cleans: [], faults: [], trouble: null, ...rest, kept: true, cats: cats.map((cat, i) => ({ ...cat, color: colourOf(cat.color, i) })) };
   }
   if (!diary) return null;
-  if (message.type === "inside") return { ...diary, inside: message.inside };
+  if (message.type === "inside" || message.type === "habits" || message.type === "robot") {
+    const { type: _type, ...news } = message;
+    return { ...diary, ...news };
+  }
   const id = message.type === "gone" ? message.id : message.visit.id;
   const others = diary.visits.filter((visit) => visit.id !== id);
   return { ...diary, visits: message.type === "gone" ? others : [...others, message.visit].sort((a, b) => a.at - b.at), since: diary.since ?? (message.type === "gone" ? null : message.visit.at) };

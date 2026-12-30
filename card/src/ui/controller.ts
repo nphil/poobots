@@ -10,8 +10,8 @@ import { findRobot } from "../core/roles.ts";
 import type { Found, RobotConfig, Role } from "../core/roles.ts";
 import { fetchHistory, lookBack } from "../core/visits.ts";
 import type { CatConfig } from "../core/visits.ts";
-import { habitsOf } from "../core/habits.ts";
-import type { Habits } from "../core/habits.ts";
+import { useOf } from "../core/habits.ts";
+import type { Use } from "../core/habits.ts";
 import { weighs } from "../core/words.ts";
 import type { Page, Press } from "../core/words.ts";
 
@@ -68,7 +68,6 @@ export class Controller {
   private leaveDiary: Promise<(() => unknown) | null> | null = null;
   private diaryOf = "";
   private readonly signed = new Map<string, { path: string; until: number }>();
-  private compared: { diary: Diary; minute: number; habits: Habits } | null = null;
   private hopperRanAt = 0;
 
   constructor(toaster: (message: string) => void) {
@@ -241,13 +240,9 @@ export class Controller {
     return this.diary?.kept === true || this.found.map.lastVisit !== undefined;
   }
 
-  /** How everybody uses the box, compared with what is usual. Worked out again after a visit and once a minute. */
-  get habits(): Habits | null {
-    const { diary, now } = this;
-    if (!diary) return null;
-    const minute = Math.floor(now / 60_000);
-    if (this.compared?.diary !== diary || this.compared.minute !== minute) this.compared = { diary, minute, habits: habitsOf(diary, now) };
-    return this.compared.habits;
+  /** How a cat uses the box, or everybody together. */
+  use(cat = ""): Use | undefined {
+    return this.diary ? useOf(this.diary.visits.filter((visit) => !cat || visit.cat === cat), this.diary.habits[cat], this.now) : undefined;
   }
 
   /** The name of whoever was there last, when that is clear. */
@@ -310,7 +305,7 @@ export class Controller {
 
   open(page: Page): void {
     const hash = this.config.settings_hash;
-    if (hash && page !== "drawer" && page !== "litter" && page !== "visits") {
+    if (hash && !["drawer", "litter", "visits", "cleans"].includes(page)) {
       this.leave(hash);
       return;
     }

@@ -1,5 +1,5 @@
 /** A pretend robot for the tests and the test page, shaped like the Poobots firmware. The numbers come from recordings of a real one. */
-import type { DiaryMessage, Visit } from "../src/core/diary.ts";
+import type { Clean, Diary, DiaryMessage, Fault, Habit, Trouble, Visit } from "../src/core/diary.ts";
 import type { Hass, HassState } from "../src/core/hass.ts";
 import type { CatConfig } from "../src/core/visits.ts";
 
@@ -228,11 +228,48 @@ export const RECORDED: ReadonlyArray<readonly [second: number, phase: number, su
 })();
 
 const DAY_MS = 86_400_000;
-export type Oddity = "none" | "more" | "less" | "absent" | "unsure" | "new" | "unnamed";
+export type Oddity = "none" | "more" | "less" | "absent" | "often" | "gone" | "unsure" | "new" | "unnamed";
+export type Rough = "none" | "once" | "again" | "worse" | "pinch" | "new";
+
+/** What the integration makes of Milo then. "often" and "gone" are what a phone is told. */
+const HABITS = (odd: Oddity, now: number): Record<string, Habit> => {
+  const habit = (low: number, high: number, verdict: Habit["verdict"] = "usual", alarm: Habit["alarm"] = null): Habit => ({ usual: [low, high], verdict, alarm });
+  const nobodyKnows: Habit = { usual: null, verdict: null, alarm: null };
+  if (odd === "new") return { luna: nobodyKnows, milo: nobodyKnows, "": nobodyKnows };
+  if (odd === "unnamed") return { luna: nobodyKnows, milo: nobodyKnows, "": habit(6, 9, "more") };
+  const milo = {
+    more: habit(4, 5, "more"), less: habit(4, 5, "less"), absent: habit(4, 5, "absent"),
+    often: habit(4, 5, "more", { reason: "often", since: now - 8_000_000, level: 2, visits: 11, hours: 3 }), gone: habit(4, 5, "absent", { reason: "absent", since: now - 26 * 3_600_000, level: 1, visits: 0, hours: 24 }),
+  }[odd as string] ?? habit(4, 5);
+  return { luna: habit(3, 4), milo, "": habit(6, 9, milo.verdict === "more" || milo.verdict === "less" ? milo.verdict : "usual") };
+};
+
+/** The cleans after these visits, as a real robot had them: smooth at first, then `rough` since yesterday. */
+export function pretendCleans(visits: readonly Visit[], rough: Rough, now = Date.now()): Pick<Diary, "cleans" | "faults" | "trouble"> {
+  const TORQUE = "Globe motor over-torque";
+  const ends = [...new Set(visits.flatMap(({ cleaned }) => cleaned ?? []))].filter((end, i, all) => i === 0 || end - all[i - 1]! > 1_200_000);
+  if (rough === "new") return { cleans: [], faults: [], trouble: null };
+  const cleans: Clean[] = ends.map((at, i) => ({ at, seconds: 125 + (i % 3), result: i % 9 === 4 ? "Completed after pause" : "Completed", peak: 330 + ((i * 37) % 46), faults: [] }));
+  const kind = rough === "pinch" ? "Pinch detected" : TORQUE;
+  const hit = rough === "none" ? [] : rough === "once" ? cleans.slice(-3, -2) : cleans.filter(({ at }) => at > now - 40 * 3_600_000).filter((_, i) => i !== 1);
+  for (const [i, clean] of hit.entries()) {
+    const times = rough === "worse" && i % 4 === 3 ? 2 : 1;
+    Object.assign(clean, { seconds: 126 + 12 * times, peak: 404 + ((i * 53) % 108), faults: Array.from({ length: times }, () => kind), ...(rough === "worse" && i === hit.length - 2 ? { result: "Stopped early" } : {}) });
+  }
+  const faults: Fault[] = [
+    ...hit.flatMap(({ at, seconds, faults: those }) => those.map((_, i) => ({ at: at - seconds! * 1000 + 9_600 + i * 14_000, kind, seconds: 2 }))),
+    ...(rough === "pinch" ? [{ at: now - 5 * 3_600_000, kind: "Undervoltage", seconds: 340 }] : []),
+  ].sort((a, b) => a.at - b.at);
+  const [first] = hit;
+  const trouble: Trouble | null = rough === "none" || rough === "once" || !first ? null : {
+    kind, since: first.at, cleans: hit.length, of: cleans.filter(({ at }) => at >= first.at).length, tries: rough === "worse" ? 2 : 1, stopped: rough === "worse" ? 1 : 0, spot: rough === "pinch" ? null : 10, level: rough === "worse" ? 2 : 1,
+  };
+  return { cleans, faults, trouble };
+}
 
 /** What the integration's diary says: five weeks of two cats with habits of their own, the last visit when the robot says so. `odd` changes Milo, or the last visit;
  *  "new" is a diary that began yesterday, and with "unnamed" the cats are told apart only since then. */
-export function pretendDiary(states: Record<string, HassState>, odd: Oddity = "none", now = Date.now()): Extract<DiaryMessage, { type: "all" }> {
+export function pretendDiary(states: Record<string, HassState>, odd: Oddity = "none", now = Date.now(), rough: Rough = "none"): Extract<DiaryMessage, { type: "all" }> {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
   // Luna keeps to her hours, Milo comes when he likes.
   const HOURS = { luna: [0.4, 6.9, 13.2, 19.1], milo: [2.6, 8.8, 11.4, 16.3, 21.7] };
@@ -251,7 +288,7 @@ export function pretendDiary(states: Record<string, HassState>, odd: Oddity = "n
     for (const [cat, hours] of Object.entries(HOURS)) {
       for (const [i, hour] of hours.entries()) {
         const seed = day * 17 + i * 5 + (cat === "luna" ? 0 : 3);
-        if (seed % 7 === 2 || (cat === "milo" && odd === "absent" && day === 0) || (cat === "milo" && odd === "less" && day <= 1 && i !== 1)) continue;
+        if (seed % 7 === 2 || (cat === "milo" && odd === "less" && day <= 1 && i !== 1)) continue;
         const at = midnight - day * DAY_MS + (hour + wobble(seed + 3) * (cat === "luna" ? 0.7 : 1.6)) * 3_600_000;
         if (at < last - 1_800_000) add(at, cat, seed);
       }
@@ -259,7 +296,9 @@ export function pretendDiary(states: Record<string, HassState>, odd: Oddity = "n
   }
   if (odd === "unnamed") for (const visit of visits) if (visit.at < midnight - DAY_MS) Object.assign(visit, { cat: null, by: null, picture: false, video: false });
   if (odd === "more" || odd === "unnamed") for (let i = 1; i <= 6; i++) add(last - i * 2_400_000, "milo", i * 3, { seconds: 24 });
-  if (odd === "absent") visits.splice(0, visits.length, ...visits.filter((visit) => visit.cat !== "milo" || visit.at < now - 1.4 * DAY_MS));
+  if (odd === "often") for (let i = 1; i <= 11; i++) add(last - i * 930_000, "milo", i * 3, { seconds: 17 + ((i * 31) % 70) });
+  const away = { absent: 14, gone: 26 }[odd as string];
+  if (away) visits.splice(0, visits.length, ...visits.filter((visit) => visit.cat !== "milo" || visit.at < now - away * 3_600_000));
   visits.sort((x, y) => x.at - y.at);
   add(last, "luna", 1, { cleaned: cleanedLast ? Math.min(now, last + 9 * 60_000) : null, picture: true, video: true, ...(odd === "unsure" ? { cat: null, by: null, weight: 8.7 } : {}) });
   const weights: Record<string, Array<[number, number]>> = { luna: [], milo: [] };
@@ -268,6 +307,7 @@ export function pretendDiary(states: Record<string, HassState>, odd: Oddity = "n
     if (cat && weight !== null && weights[cat]!.at(-1)?.[0] !== day) weights[cat]!.push([day, weight]);
   }
   return {
+    ...pretendCleans(visits, rough, now), habits: HABITS(odd, now),
     type: "all", box: "box", since: visits[0]!.at - DAY_MS, visits, weights, inside: states[b("weight_detected")]!.state === "on" ? { since: now - 40_000, cat: odd === "unsure" ? null : "milo" } : null,
     camera: { entity_id: "camera.room", area: { left: 26.4, top: 44.7, width: 26, height: 53.9 } },
     cats: [

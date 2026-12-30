@@ -401,6 +401,12 @@
       },
       "hopper_empty": {
         "name": "Hopper empty"
+      },
+      "unusual_visits": {
+        "name": "Unusual litter box visits"
+      },
+      "recurring_fault": {
+        "name": "Recurring fault"
       }
     },
     "button": {

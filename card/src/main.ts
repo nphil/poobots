@@ -2,6 +2,7 @@
 import { LuButton, LuChoice, LuHoldButton, LuRoot, LuSetting, LuSheet, LuSlider, LuSwitch, defineElements } from "lucent-ha";
 import { LuLive } from "lucent-ha/live";
 import { PoobotCard } from "./card.ts";
+import { PoobotCleansSheet } from "./ui/cleans.ts";
 import { PoobotClip } from "./ui/clip.ts";
 import { PoobotDay } from "./ui/day.ts";
 import { PoobotDrawer } from "./ui/drawer.ts";
@@ -29,6 +30,7 @@ const ELEMENTS: Record<string, CustomElementConstructor> = {
   "poobot-drawer-sheet": PoobotDrawerSheet,
   "poobot-litter-sheet": PoobotLitterSheet,
   "poobot-visits-sheet": PoobotVisitsSheet,
+  "poobot-cleans-sheet": PoobotCleansSheet,
   "poobot-settings": PoobotSettings,
   "poobot-hub": PoobotHub,
   "poobot-card-editor": PoobotCardEditor,

@@ -1,14 +1,14 @@
 /** The test page: `npm run dev`. Besides the states of dev/robot.ts there is `cycle`, a recorded clean played in real time (`from=40` starts 40 seconds in).
- *  `page=drawer|litter|visits|cleaning|night|care|robot` opens a sheet, `shell=black`, `cats=0`, `refuse=1` lets the robot ignore every command.
- *  `diary=0` is a home without the integration's diary, `odd=more|less|absent|unsure|new|unnamed` changes the visits, `cat=luna` opens that cat's tab, `live=1` the camera.
- *  `film=broken` is a video that cannot be played. Without a diary `history=20` lets the history fail for the first 20 seconds, `history=never` for good. */
+ *  `page=drawer|litter|visits|cleans|cleaning|night|care|robot` opens a sheet, `shell=black`, `cats=0`, `refuse=1` lets the robot ignore every command.
+ *  `diary=0` is a home without the integration's diary, `odd=more|less|absent|often|gone|unsure|new|unnamed` changes the visits, `cat=luna` opens that cat's tab, `live=1` the camera.
+ *  `rough=once|again|worse|pinch|new` changes the cleans. `film=broken` is a video that cannot be played. Without a diary `history=20` lets the history fail for the first 20 seconds, `history=never` for good. */
 import { mountHarness } from "lucent-ha/harness";
 import type { FakeHass } from "lucent-ha/harness";
 import "../src/main.ts";
 import type { PoobotCard } from "../src/card.ts";
 import type { Page } from "../src/core/words.ts";
 import { CATS, CAT_STATES, DEVICE, P, RECORDED, SCENARIOS, pretend, pretendDiary, pretendWeek } from "./robot.ts";
-import type { Oddity, Scenario } from "./robot.ts";
+import type { Oddity, Rough, Scenario } from "./robot.ts";
 import type { DiaryMessage } from "../src/core/diary.ts";
 
 const asked = new URLSearchParams(location.search);
@@ -149,7 +149,7 @@ function scene(scenario: Scenario): (hass: FakeHass) => void {
     hass.devices[DEVICE] = { name: "Poobot" };
     hass.set("camera.room", "idle", { entity_picture: room(scenario === "cat" ? "#47494c" : ""), supported_features: 0 });
     behave(hass);
-    pretended = pretendDiary(states, (asked.get("odd") ?? "none") as Oddity);
+    pretended = pretendDiary(states, (asked.get("odd") ?? "none") as Oddity, Date.now(), (asked.get("rough") ?? "none") as Rough);
     hass.onSubscribe = (message, send) => {
       if (message.type !== "poobots/diary") return;
       tell = send;

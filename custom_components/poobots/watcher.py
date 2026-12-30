@@ -28,6 +28,7 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
+from .cleans import STOPPED, Fault, fault_kind, fault_role, follow, read_clean, readable
 from .const import DOMAIN, NOBODY, RECOGNISER_ENTITY, RECOGNISER_WEIGHT
 from .pictures import async_camera_image, crop_jpeg
 from .recognition import RECOGNISERS, Listener
@@ -51,6 +52,8 @@ UNKNOWN_DURATION_S = 300.0
 EMPTY_BOX_EVERY = timedelta(minutes=20)
 QUIET_S = 180.0  # before the box counts as empty again
 _READY = {"ready": True, "rdy": True}
+# What a robot that cannot see the box says.
+_DOWN = {"off": True, "powered off": True, "offline": True}
 RECOGNISER_ISSUE = "recogniser_unavailable_"
 
 
@@ -113,6 +116,7 @@ class Watcher:
         self.failures = 0
         self._newest = 0  # end of the newest visit known or on its way, ms
         self._cleaned_at = 0
+        self._fault: Fault | None = None  # the one that lasts
         self._occupied = 0.0
         self._weighed: tuple[float, float] | None = None  # when, lb
         self._published: dict[str, Any] | None = None
@@ -149,6 +153,9 @@ class Watcher:
             self._visit_told(state, announce=not first)
         if state := self._state("last_cycle"):
             self._clean_told(state)
+        role = fault_role(self.roles)
+        if role and (state := self._state(role)):
+            self._fault_changed(role, None, state)
 
     @callback
     def _watch(self, roles: dict[str, str]) -> None:
@@ -199,6 +206,13 @@ class Watcher:
             task.add_done_callback(self._tasks.discard)
         return task
 
+    def usable(self) -> bool:
+        """Whether the robot would notice a cat now."""
+        if "status" in self.roles:
+            value = known(self._state("status"))
+            return value is not None and value.casefold() not in _DOWN
+        return any(known(self._state(role)) is not None for role in ("inside", "last_visit"))
+
     def _state(self, role: str) -> State | None:
         entity_id = self.roles.get(role)
         return self.hass.states.get(entity_id) if entity_id else None
@@ -224,6 +238,8 @@ class Watcher:
         for role, watched in self.roles.items():
             if watched != entity_id:
                 continue
+            if new and role == fault_role(self.roles):
+                self._fault_changed(role, old, new)
             if role == self._inside_role():
                 self._inside_changed(role, old, new)
             if role == "last_visit" and new:
@@ -233,7 +249,9 @@ class Watcher:
             elif role == "clean_cycles" and "last_cycle" not in self.roles:
                 before, after = number(old), number(new)
                 if before is not None and after is not None and after > before:
-                    self._cleaned(int(_now() * 1000))
+                    at = int(_now() * 1000)
+                    self._cleaned(at)
+                    self._run(self._async_settle_count(at))
             elif role == "cat_weight" and known(old) != known(new) and (lb := pounds(new)):
                 self._weighed = (_now(), lb)
             elif role == "status" and self.recogniser.learns_the_empty_box:
@@ -335,8 +353,40 @@ class Watcher:
 
     async def _async_settle_clean(self, at: int) -> None:
         await asyncio.sleep(SETTLE_S)
-        if known(self._state("last_cycle_result")) != "Stopped early":
+        if known(self._state("last_cycle_result")) != STOPPED:
             self._cleaned(at)
+        self._record_clean(at)
+
+    async def _async_settle_count(self, at: int) -> None:
+        await asyncio.sleep(SETTLE_S)
+        self._record_clean(at)
+
+    @callback
+    def _record_clean(self, at: int) -> None:
+        clean = read_clean(
+            at,
+            self._state("last_cycle_result"),
+            self._state("last_cycle_seconds"),
+            self._state("last_cycle_peak"),
+        )
+        self.diary.record_clean(self.box.id, clean)
+
+    @callback
+    def _fault_changed(self, role: str, old: State | None, new: State) -> None:
+        if not readable(new):
+            self._fault = None  # nobody will see how it ends
+            return
+        before = self._fault
+        was = None if before is None else before.seconds
+        self._fault = follow(
+            self.diary.faults[self.box.id],
+            before,
+            fault_kind(role, new),
+            int(new.last_changed.timestamp() * 1000),
+            after_gap=not readable(old),
+        )
+        if self._fault is not before or (before is not None and before.seconds != was):
+            self.diary.robot_changed(self.box.id)
 
     @callback
     def _cleaned(self, at: int) -> None:

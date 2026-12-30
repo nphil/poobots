@@ -101,6 +101,7 @@ export class PoobotHub extends Part {
     <poobot-drawer-sheet .c=${c}></poobot-drawer-sheet>
     <poobot-litter-sheet .c=${c}></poobot-litter-sheet>
     <poobot-visits-sheet .c=${c}></poobot-visits-sheet>
+    <poobot-cleans-sheet .c=${c}></poobot-cleans-sheet>
     <poobot-settings .c=${c}></poobot-settings>`;
   }
 
@@ -119,8 +120,9 @@ export class PoobotHub extends Part {
 
   private notices(): TemplateResult | typeof nothing {
     const { c } = this;
-    const list = notices(c.robot!, c.update);
+    const cats = c.cats.flatMap(({ id, name }) => { const use = c.use(id); return use ? [{ id, name, use }] : []; });
+    const list = notices(c.robot!, c.update, cats, c.diary?.trouble ?? null, c.now);
     if (!list.length) return nothing;
-    return html`<div class="notices">${list.map(({ icon, text, tone, page }) => html`<button class="notice ${tone === "quiet" ? "quietly" : tone}" @click=${() => c.open(page)}>${renderIcon(icon)}<span>${text}</span>${renderIcon("mdi:chevron-right")}</button>`)}</div>`;
+    return html`<div class="notices">${list.map(({ icon, text, tone, page, cat }) => html`<button class="notice ${tone === "quiet" ? "quietly" : tone}" @click=${() => (cat ? c.openVisits(cat) : c.open(page))}>${renderIcon(icon)}<span>${text}</span>${renderIcon("mdi:chevron-right")}</button>`)}</div>`;
   }
 }

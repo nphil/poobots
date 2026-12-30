@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { furOf, told } from "../src/core/diary.ts";
-import type { Cat, DiaryMessage, Visit } from "../src/core/diary.ts";
-import { dayAfter, dayWeights, habit, habitsOf, lastWeek, weightTrend } from "../src/core/habits.ts";
-import { compare } from "../src/core/words.ts";
+import type { Cat, DiaryMessage, Habit, Visit } from "../src/core/diary.ts";
+import { dayAfter, dayWeights, lastWeek, useOf, usualStay, weightTrend } from "../src/core/habits.ts";
+import { compare, unusual } from "../src/core/words.ts";
 import type { States } from "../src/core/hass.ts";
 import { nameVisits, readVisits, upToNow, whose } from "../src/core/visits.ts";
 import type { Change } from "../src/core/visits.ts";
@@ -78,7 +78,7 @@ test("a name written down a moment ago counts, although the recorder has not sav
 
 const visit = (id: string, when: number, extra: Partial<Visit> = {}): Visit => ({ id, at: when, seconds: 80, weight: 7.9, cat: "a", by: "camera", cleaned: null, picture: false, video: false, ...extra });
 const ALL: DiaryMessage = {
-  type: "all", box: "box", since: 1, weights: {}, inside: null, camera: null, visits: [visit("1", 1000), visit("2", 2000, { cat: null, by: null })],
+  type: "all", box: "box", since: 1, weights: {}, inside: null, camera: null, habits: {}, cleans: [], faults: [], trouble: null, visits: [visit("1", 1000), visit("2", 2000, { cat: null, by: null })],
   cats: [{ id: "a", name: "Luna", color: null, picture: null, weight: 7.9, looks: null }, { id: "b", name: "Milo", color: "#123456", picture: null, weight: null, looks: null }],
 };
 
@@ -93,6 +93,13 @@ test("follows the integration's diary", () => {
   diary = told(diary, { type: "visit", visit: visit("0", 500) })!;
   assert.deepEqual(diary.visits.map(({ id }) => id), ["0", "1", "2"], "in the order they happened");
   assert.deepEqual(told(diary, { type: "gone", id: "1" })!.visits.map(({ id }) => id), ["0", "2"]);
+  const often: Habit = { usual: [4, 5], verdict: "more", alarm: { reason: "often", since: 1, level: 1, visits: 5, hours: 3 } };
+  diary = told(diary, { type: "habits", habits: { a: often } })!;
+  diary = told(diary, { type: "robot", cleans: [{ at: 9, seconds: 126, result: "Completed", peak: 340, faults: [] }], faults: [], trouble: null })!;
+  assert.deepEqual([diary.habits["a"], diary.cleans.length, diary.visits.length, diary.kept, "type" in diary], [often, 1, 3, true, false], "news about one thing leaves the rest alone");
+  const wire = JSON.stringify({ ...ALL, habits: undefined, cleans: undefined, faults: undefined, trouble: undefined });
+  const old = told(null, JSON.parse(wire) as DiaryMessage)!;
+  assert.deepEqual([old.habits, old.cleans, old.faults, old.trouble, old.visits.length], [{}, [], [], null, 2], "an integration that is not restarted yet");
   assert.equal(told({ ...diary, visits: [], since: null }, { type: "visit", visit: visit("9", 900) })!.since, 900, "the first visit ever");
 });
 
@@ -107,70 +114,54 @@ test("the drawn cat wears its owner's words", () => {
 
 const HOUR = 3_600_000;
 const NOW = Date.parse("2026-12-20T15:00:00Z");
-/** The hours before now at which a cat was there, `perDay` times a day for so many days. */
-const regular = (perDay: number, days: number): Visit[] => Array.from({ length: perDay * days }, (_, i) => visit(String(i), NOW - (i + 0.5) * (24 / perDay) * HOUR)).reverse();
-const verdict = (visits: Visit[], unclear: Visit[] = [], days = 20) => habit(visits, unclear, NOW - days * 24 * HOUR, NOW);
+/** So many visits, one every so many hours, the last one an hour ago. */
+const regular = (count: number, every: number): Visit[] => Array.from({ length: count }, (_, i) => visit(String(i), NOW - (1 + i * every) * HOUR)).reverse();
+const usual = (low: number, high: number, more: Partial<Habit> = {}): Habit => ({ usual: [low, high], verdict: "usual", alarm: null, ...more });
 
-test("a cat is compared with itself, and one visit more or less is still normal", () => {
-  const visits = regular(4, 20);
-  assert.deepEqual(verdict(visits).usual, { low: 4, high: 4 });
-  assert.equal(verdict(visits).verdict, "usual");
-  assert.equal(verdict([...visits, visit("x", NOW - HOUR)].sort((a, b) => a.at - b.at)).verdict, "usual");
-  const often = [...visits, ...[1, 2, 3].map((i) => visit(`x${i}`, NOW - i * HOUR))].sort((a, b) => a.at - b.at);
-  assert.equal(verdict(often).verdict, "more");
-  assert.equal(verdict(often).count, 7);
-});
-
-test("fewer visits, or none for long, are noticed, unless somebody unknown was there", () => {
-  const visits = regular(4, 20);
-  const few = visits.filter(({ at: when }) => when < NOW - 24 * HOUR || when > NOW - 4 * HOUR);
-  assert.equal(few.length, 77);
-  assert.equal(verdict(few).verdict, "less");
-  const unknown = [1, 2].map((i) => visit(`u${i}`, NOW - (4 + i) * HOUR, { cat: null }));
-  assert.equal(verdict(few, unknown).verdict, "usual");
-  const gone = visits.filter(({ at: when }) => when < NOW - 15 * HOUR);
-  assert.equal(verdict(gone).verdict, "absent");
-  assert.equal(verdict(gone, unknown).verdict === "absent", false);
-});
-
-test("nobody knows what is usual after a few days", () => {
-  assert.equal(verdict(regular(4, 5), [], 5).verdict, null);
-  assert.equal(verdict(regular(4, 7), [], 7).verdict, "usual");
-  assert.equal(habit([], [], null, NOW).verdict, null);
-  assert.equal(habit([], [], null, NOW).last, null);
-});
-
-/** What the page says about these visits of Luna and Milo, to everybody or about one of them. */
-const page = (visits: Visit[], days: number, about?: string) => {
-  const cats = ["Luna", "Milo"].map((name) => ({ id: name.toLowerCase(), name, color: "", picture: null, weight: null, looks: null }));
-  const habits = habitsOf({ cats, visits: visits.toSorted((a, b) => a.at - b.at), since: NOW - days * 24 * HOUR }, NOW);
-  return compare(cats.filter(({ name }) => !about || name === about).map(({ id, name }) => ({ name, habit: habits.cats[id]! })), about ? null : habits.all, NOW);
+/** What the page says about Luna, who came four times in 24 hours, and Milo, to everybody or about one of them. */
+const page = (milo: Visit[], habits: Record<string, Habit>, about?: string) => {
+  const cats = [{ name: "Luna", use: useOf(regular(4, 7), habits["luna"], NOW) }, { name: "Milo", use: useOf(milo, habits["milo"], NOW) }];
+  const all = useOf([...regular(4, 7), ...milo], habits[""], NOW);
+  return compare(cats.filter(({ name }) => !about || name === about), about ? null : all, NOW);
 };
-const of = (cat: string | null, visits: Visit[]): Visit[] => visits.map((one) => ({ ...one, cat, id: `${cat}${one.id}`, at: one.at - (cat === "milo" ? HOUR : 0) }));
 
 test("the page compares each cat with itself", () => {
-  const usual = [...of("luna", regular(4, 20)), ...of("milo", regular(3, 20))];
-  assert.deepEqual(page(usual, 20), { odd: false, headline: "Both go as usual", detail: "Luna 4, Milo 3 in 24 hours" });
-  assert.deepEqual(page(usual, 20, "Milo"), { odd: false, headline: "Milo goes as usual", detail: "3 visits in 24 hours, usually 3" });
-  const often = [...usual, ...of("milo", [1, 2, 3].map((i) => visit(`x${i}`, NOW - (i + 0.2) * HOUR)))];
-  assert.deepEqual(page(often, 20), { odd: true, headline: "Milo goes more often than usual", detail: "Milo: 6 visits in 24 hours, usually 3" });
-  assert.equal(page(often, 20, "Luna").headline, "Luna goes as usual");
+  const habits = { luna: usual(4, 4), milo: usual(3, 3) };
+  assert.deepEqual(page(regular(3, 8), habits), { odd: false, headline: "Both go as usual", detail: "Luna 4, Milo 3 in 24 hours", vet: "" });
+  assert.deepEqual(page(regular(3, 8), habits, "Milo"), { odd: false, headline: "Milo goes as usual", detail: "3 visits in 24 hours, usually 3", vet: "" });
+  const often = { ...habits, milo: usual(3, 4, { verdict: "more" }) };
+  assert.deepEqual(page(regular(6, 3), often), { odd: true, headline: "Milo goes more often than usual", detail: "Milo: 6 visits in 24 hours, usually 3 to 4", vet: "" });
+  assert.equal(page(regular(6, 3), often, "Luna").headline, "Luna goes as usual");
+  const absent = { ...habits, milo: usual(3, 4, { verdict: "absent" }) };
+  assert.deepEqual(page([visit("1", NOW - 15 * HOUR)], absent, "Milo"), { odd: true, headline: "Milo has not been for 15\u00a0h", detail: "1 visit in 24 hours, usually 3 to 4", vet: "" });
 });
 
-test("days on which nobody knew the cats say nothing about one of them, but still about all", () => {
-  // Told apart only since yesterday, and today one of them goes all the time.
-  const nameless = regular(8, 14).filter(({ at: when }) => when < NOW - 24 * HOUR);
-  const today = [...of("luna", regular(12, 1)), ...of("milo", regular(3, 1))];
-  const visits = [...of(null, nameless), ...today];
-  assert.deepEqual(page(visits, 14), { odd: true, headline: "More visits than usual", detail: "15 visits in 24 hours, usually 8" });
-  assert.deepEqual(page(visits, 14, "Luna"), { odd: false, headline: "12 visits in 24 hours", detail: "" });
-  // One visit a day without a name is not enough to give up.
-  const almost = [...of("luna", regular(4, 20)), ...of("milo", regular(3, 20)), ...of(null, regular(1, 20))];
-  assert.equal(page(almost, 20).headline, "Both go as usual");
+test("what cannot wait comes first and says so", () => {
+  const milo = regular(11, 0.25);
+  const often: Habit = usual(3, 4, { verdict: "more", alarm: { reason: "often", since: NOW - 2 * HOUR, level: 2, visits: 11, hours: 3 } });
+  // Luna is a little unusual as well, but Milo is the one to look at.
+  const said = page(milo, { luna: usual(6, 7, { verdict: "less" }), milo: often });
+  assert.deepEqual(said, { odd: true, headline: "Milo goes far too often", detail: "Milo: 11 times in 3 hours, 11 in 24 hours, usually 3 to 4", vet: "If Milo strains or only drops come, call a vet today" });
+  assert.equal(unusual(useOf(milo, often, NOW), NOW), "11 times in 3\u00a0h");
+  // Nobody knows yet what is usual, but this is too much for any cat.
+  assert.equal(page(milo, { milo: { ...often, usual: null, verdict: null } }, "Milo").detail, "11 times in 3 hours, 11 in 24 hours");
+  const slowly: Habit = usual(4, 5, { verdict: "more", alarm: { reason: "often", since: NOW - 9 * HOUR, level: 1, visits: 12, hours: 24 } });
+  assert.equal(page(regular(12, 2), { milo: slowly }, "Milo").detail, "12 times in 24 hours, usually 4 to 5");
+  const gone: Habit = usual(3, 4, { verdict: "absent", alarm: { reason: "absent", since: NOW - 26 * HOUR, level: 1, visits: 0, hours: 24 } });
+  assert.deepEqual(page([visit("1", NOW - 26 * HOUR)], { milo: gone }, "Milo"), { odd: true, headline: "Milo has not been for 26\u00a0h", detail: "0 visits in 24 hours, usually 3 to 4", vet: "If Milo has not peed anywhere else, call a vet today" });
 });
 
-test("a robot nobody has used yet is not called usual", () => {
-  assert.deepEqual(page([], 20), { odd: false, headline: "0 visits in 24 hours", detail: "" });
+test("where nobody can tell the cats apart, all of them are compared together", () => {
+  const nameless = { "": usual(8, 8, { verdict: "more" }) };
+  assert.deepEqual(page(regular(11, 2), nameless), { odd: true, headline: "More visits than usual", detail: "15 visits in 24 hours, usually 8", vet: "" });
+  assert.deepEqual(page(regular(11, 2), nameless, "Milo"), { odd: false, headline: "11 visits in 24 hours", detail: "", vet: "" });
+  assert.deepEqual(page([], {}, "Milo"), { odd: false, headline: "0 visits in 24 hours", detail: "", vet: "" }, "without the integration it only counts");
+  assert.equal(unusual(undefined, NOW), "");
+});
+
+test("the usual stay is one of the last week", () => {
+  assert.equal(usualStay([visit("old", NOW - 9 * 24 * HOUR, { seconds: 999 }), visit("1", NOW - HOUR, { seconds: 40 }), visit("2", NOW, { seconds: 60 }), visit("3", NOW, { seconds: null })], NOW), 50);
+  assert.equal(usualStay([], NOW), null);
 });
 
 test("weight is compared with four weeks ago, or with as long as there is", () => {

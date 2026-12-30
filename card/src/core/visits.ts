@@ -111,5 +111,5 @@ export async function lookBack(hass: Hass, map: Entities, configured: readonly C
   const history = upToNow(await fetchHistory(hass, ids, Date.now() - WEEK_MS), states);
   const { visits, since } = readVisits(history, map, states);
   const records = configured.map((cat) => (cat.visits && history[cat.visits]) || []);
-  return { kept: false, box: "", cats, visits: nameVisits(visits, cats, records, hass.config?.time_zone), since, weights: {}, inside: null, camera: null };
+  return { kept: false, box: "", cats, visits: nameVisits(visits, cats, records, hass.config?.time_zone), since, weights: {}, inside: null, camera: null, habits: {}, cleans: [], faults: [], trouble: null };
 }

@@ -59,8 +59,11 @@ export const shared = css`
   h3 { font: 600 var(--lu-type-body)/1.3 var(--lu-font); }
   button { font: inherit; color: inherit; border: 0; background: none; text-align: start; cursor: pointer; -webkit-tap-highlight-color: transparent; }
   button:focus-visible { outline: 2px solid var(--lu-focus); outline-offset: 2px; }
-  .icon { --lu-icon: 20px; flex: none; }
+  .icon { --lu-icon: 20px; --mdc-icon-size: var(--lu-icon); flex: none; }
   .quiet { color: var(--lu-ink-2); font-size: var(--lu-type-label); line-height: 1.4; }
+  .answer { display: grid; gap: 2px; min-height: 52px; align-content: start; }
+  .answer strong { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  .answer .icon { --lu-icon: 22px; color: var(--tone, var(--lu-warning)); }
   .problem { display: flex; gap: 8px; align-items: flex-start; font-size: var(--lu-type-label); line-height: 1.4; overflow-wrap: anywhere; }
   .problem .icon { color: var(--lu-danger); }
   .bar { position: relative; display: block; height: 7px; border-radius: 999px; background: var(--lu-track-off); }

@@ -1,13 +1,15 @@
 /** The sheets behind the levels: emptying the drawer, and the litter. */
 import { css, html, nothing } from "lit";
-import type { TemplateResult } from "lit";
+import type { PropertyValues, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
+import { lastWeek } from "../core/habits.ts";
 import { toNumber } from "../core/hass.ts";
 import type { Role } from "../core/roles.ts";
 import { hopperWords, levels, plural } from "../core/words.ts";
 import type { Page } from "../core/words.ts";
 import { Part, shared } from "./base.ts";
 import type { Point } from "./trend.ts";
+import type { Mark, Picked } from "./week.ts";
 
 /** A sheet that belongs to one page of the controller. */
 export abstract class Sheet extends Part {
@@ -22,6 +24,44 @@ export abstract class Sheet extends Part {
       ${this.open && this.c.robot ? html`<div class="sheet">${body()}</div>` : nothing}
       ${this.open && this.c.robot && footer ? html`<div slot="footer" class="footer">${footer()}</div>` : nothing}
     </poobot-lu-sheet>`;
+  }
+}
+
+/** A sheet about the week, one day of it and one thing that happened. */
+export abstract class WeekSheet extends Sheet {
+  static properties = { ...Sheet.properties, _day: { state: true }, _picked: { state: true } };
+  /** The chosen day, or null for today. */
+  declare _day: number | null;
+  /** The one that stands out in the map and in the list. */
+  declare _picked: string | null;
+  private was = false;
+
+  constructor() {
+    super();
+    this._day = null;
+    this._picked = null;
+  }
+
+  protected willUpdate(changed: PropertyValues): void {
+    super.willUpdate(changed);
+    // It always opens on today.
+    if (this.open !== this.was) {
+      this.was = this.open;
+      this._day = this._picked = null;
+    }
+  }
+
+  protected get today(): number {
+    return lastWeek(this.c.now).at(-1)!;
+  }
+
+  protected map(noun: string, since: number | null | undefined, marks: readonly Mark[]): TemplateResult {
+    return html`<poobot-week .c=${this.c} .noun=${noun} .since=${since ?? Infinity} .marks=${marks} .day=${this._day ?? this.today} .picked=${this._picked} @pick=${(event: CustomEvent<Picked>) => { this._day = event.detail.day; this._picked = event.detail.mark; }}></poobot-week>`;
+  }
+
+  protected dayName(day: number): string {
+    const { hass } = this.c;
+    return day === this.today ? "Today" : new Intl.DateTimeFormat(hass!.locale?.language ?? hass!.language, { weekday: "long", day: "numeric", month: "short" }).format(day);
   }
 }
 

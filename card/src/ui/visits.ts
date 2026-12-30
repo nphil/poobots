@@ -1,15 +1,15 @@
 /** Everything about who used the box: one plain answer, the week as a map, and the visits of the chosen day, for everybody or for one cat. */
 import { css, html, nothing } from "lit";
-import type { PropertyValues, TemplateResult } from "lit";
+import type { TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { until } from "lit/directives/until.js";
 import { renderIcon, showToast } from "lucent-ha";
 import type { Cat, NamedBy, Visit } from "../core/diary.ts";
-import { dayAfter, dayWeights, lastWeek, weightTrend } from "../core/habits.ts";
-import { clock, compare, duration } from "../core/words.ts";
+import { dayAfter, dayWeights, usualStay, weightTrend } from "../core/habits.ts";
+import { clock, compare, duration, when } from "../core/words.ts";
 import { shared } from "./base.ts";
-import { Sheet } from "./sheets.ts";
-import type { Picked } from "./week.ts";
+import { WeekSheet } from "./sheets.ts";
+import type { Mark } from "./week.ts";
 
 const BY: Readonly<Record<NamedBy, string>> = {
   camera: "Recognised by the camera",
@@ -20,25 +20,22 @@ const BY: Readonly<Record<NamedBy, string>> = {
 };
 const DAY_MS = 86_400_000;
 
-export class PoobotVisitsSheet extends Sheet {
-  static properties = { ...Sheet.properties, _day: { state: true }, _visit: { state: true } };
+export class PoobotVisitsSheet extends WeekSheet {
   static styles = [
     shared,
     css`
       .tabs { margin: -10px -4px -12px; padding-top: 10px; }
-      .answer { display: grid; gap: 2px; min-height: 52px; align-content: start; }
-      .answer strong { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-      .answer .icon { --lu-icon: 22px; color: var(--lu-warning); }
+      .vet { margin-top: 6px; font-weight: 500; text-wrap: balance; }
       .sheet { gap: 20px; }
       .visits { display: grid; gap: 6px; }
       .visit { border-radius: var(--lu-radius-row); background: var(--lu-tile); }
       .row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 12px; border-radius: inherit; }
       .row strong { display: block; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; }
-      .turn { display: grid; --lu-icon: 20px; color: var(--lu-ink-3); transition: rotate 180ms ease; }
+      .turn { display: grid; color: var(--lu-ink-3); transition: rotate 180ms ease; }
       [aria-expanded="true"] .turn { rotate: 90deg; }
-      .thumb { position: relative; display: grid; place-items: center; width: 44px; height: 44px; overflow: hidden; border-radius: 12px; background: #0e1116; color: #fff; --lu-icon: 22px; }
+      .thumb { position: relative; display: grid; place-items: center; width: 44px; height: 44px; overflow: hidden; border-radius: 12px; background: #0e1116; color: #fff; }
       .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-      .thumb .icon { position: relative; filter: drop-shadow(0 0 3px rgb(0 0 0 / 0.8)); }
+      .thumb .icon { --lu-icon: 24px; position: relative; filter: drop-shadow(0 0 3px rgb(0 0 0 / 0.8)); }
       .end { display: flex; align-items: center; gap: 8px; }
       .more { display: grid; gap: 10px; padding: 0 12px 12px; }
       .facts { display: grid; gap: 0; }
@@ -50,26 +47,6 @@ export class PoobotVisitsSheet extends Sheet {
     `,
   ];
   protected readonly page = "visits";
-  /** The chosen day, or null for today. */
-  declare _day: number | null;
-  /** The visit that is unfolded. */
-  declare _visit: string | null;
-  private was = false;
-
-  constructor() {
-    super();
-    this._day = null;
-    this._visit = null;
-  }
-
-  protected willUpdate(changed: PropertyValues): void {
-    super.willUpdate(changed);
-    // It always opens on today.
-    if (this.open !== this.was) {
-      this.was = this.open;
-      this._day = this._visit = null;
-    }
-  }
 
   protected render(): TemplateResult {
     return this.sheet("Visits", "", () => {
@@ -78,17 +55,22 @@ export class PoobotVisitsSheet extends Sheet {
       const cat = cats.find(({ id }) => id === c.cat);
       const visits = (diary?.visits ?? []).filter((visit) => !cat || visit.cat === cat.id);
       const tabs = [{ value: "", label: cats.length === 2 ? "Both" : "All" }, ...cats.map((one) => ({ value: one.id, label: one.name, color: one.color, icon: "mdi:cat", ...(c.picture(one) ? { picture: c.picture(one) } : {}) }))];
-      const today = lastWeek(c.now).at(-1)!;
-      const day = this._day ?? today;
       return html`
-        ${cats.length ? html`<div class="tabs"><poobot-lu-choice as="tab" label="Whose visits" .options=${tabs} .value=${live(cat?.id ?? "")} @lu-change=${(event: CustomEvent<{ value: string }>) => { this._visit = null; c.openVisits(event.detail.value || null); }}></poobot-lu-choice></div>` : nothing}
+        ${cats.length ? html`<div class="tabs"><poobot-lu-choice as="tab" label="Whose visits" .options=${tabs} .value=${live(cat?.id ?? "")} @lu-change=${(event: CustomEvent<{ value: string }>) => { this._picked = null; c.openVisits(event.detail.value || null); }}></poobot-lu-choice></div>` : nothing}
         ${this.answer(cat, visits)}
-        <poobot-week .c=${c} .cat=${cat?.id ?? null} .day=${day} .visit=${this._visit} @pick=${(event: CustomEvent<Picked>) => { this._day = event.detail.day; this._visit = event.detail.visit; }}></poobot-week>
-        ${this.list(day, today, visits, cat)}
+        ${this.map("visit", diary?.since, (diary?.visits ?? []).map((visit) => this.mark(visit, cat)))}
+        ${this.list(this._day ?? this.today, visits, cat)}
         ${cat ? this.body(cat, visits) : nothing}
         ${diary && !diary.kept && c.canReport ? html`<poobot-lu-setting heading="Let a camera tell the cats apart"><poobot-lu-button label="Set up" @click=${() => c.setUpCats()}></poobot-lu-button></poobot-lu-setting>` : nothing}
       `;
     });
+  }
+
+  /** Taller for a longer stay, hollow until it was cleaned up. Any visit without a name may have been this cat's. */
+  private mark(visit: Visit, one: Cat | undefined): Mark {
+    const { c } = this;
+    const look = `${visit.cleaned === null && c.robot!.used !== false ? "open" : ""} ${!one || visit.cat === one.id ? "" : visit.cat === null ? "maybe" : "other"}`;
+    return { id: visit.id, at: visit.at, tall: (visit.seconds ?? 60) / 240, color: c.catOf(visit)?.color ?? "var(--lu-ink-2)", look };
   }
 
   // ---- One plain answer ---------------------------------------------------------------------------------------------------------------------
@@ -97,29 +79,19 @@ export class PoobotVisitsSheet extends Sheet {
     const { c } = this;
     const { diary, cats } = c;
     if (!diary) return html`<section class="answer" aria-busy="true"><strong>Looking up the visits</strong></section>`;
-    const habits = c.habits!;
-    const { headline, detail, odd } = compare((cat ? [cat] : cats).map(({ id, name }) => ({ name, habit: habits.cats[id]! })), cat ? null : habits.all, c.now);
+    const { headline, detail, odd, vet } = compare((cat ? [cat] : cats).map(({ id, name }) => ({ name, use: c.use(id)! })), cat ? null : c.use()!, c.now);
     const last = visits.at(-1);
-    return html`<section class="answer" role="status"><strong>${odd ? renderIcon("mdi:alert-circle-outline") : nothing}<span>${headline}</span></strong><span class="quiet">${detail || (last ? `Last one ${this.when(last.at)}` : "They appear here as soon as a cat was there")}</span></section>`;
-  }
-
-  /** "3:37 PM", or with the day when it was not today. */
-  private when(at: number): string {
-    const { hass, now } = this.c;
-    const time = clock(at, hass!);
-    return at >= new Date(now).setHours(0, 0, 0, 0) ? time : `${new Intl.DateTimeFormat(hass!.locale?.language ?? hass!.language, { weekday: "long" }).format(at)}, ${time}`;
+    return html`<section class="answer ${vet ? "bad" : "warn"}" role="status"><strong>${odd ? renderIcon("mdi:alert-circle-outline") : nothing}<span>${headline}</span></strong><span class="quiet">${detail || (last ? `Last one ${when(last.at, c.now, c.hass!)}` : "They appear here as soon as a cat was there")}</span>${vet ? html`<span class="vet">${vet}</span>` : nothing}</section>`;
   }
 
   // ---- The chosen day -----------------------------------------------------------------------------------------------------------------------
 
-  private list(day: number, today: number, visits: readonly Visit[], cat: Cat | undefined): TemplateResult {
-    const { c } = this;
+  private list(day: number, visits: readonly Visit[], cat: Cat | undefined): TemplateResult {
     const end = dayAfter(day);
     const those = visits.filter((visit) => visit.at >= day && visit.at < end).toReversed();
-    const heading = day === today ? "Today" : new Intl.DateTimeFormat(c.hass!.locale?.language ?? c.hass!.language, { weekday: "long", day: "numeric", month: "short" }).format(day);
-    const { diary } = c;
+    const { diary } = this.c;
     const nobody = !diary ? "" : diary.since === null || day < diary.since ? "Nothing was recorded that day" : cat ? `${cat.name} was not there` : "Nobody was there";
-    return html`<section><h3>${heading}</h3>${those.length ? html`<div class="visits">${those.map((visit) => this.visit(visit, cat))}</div>` : html`<p class="quiet">${nobody}</p>`}</section>`;
+    return html`<section><h3>${this.dayName(day)}</h3>${those.length ? html`<div class="visits">${those.map((visit) => this.visit(visit, cat))}</div>` : html`<p class="quiet">${nobody}</p>`}</section>`;
   }
 
   private visit(visit: Visit, one: Cat | undefined): TemplateResult {
@@ -128,7 +100,7 @@ export class PoobotVisitsSheet extends Sheet {
     const kept = c.diary!.kept;
     // Nobody can say who it was days ago when there is nothing to look at.
     const asks = kept && !cat && c.cats.length > 0 && (visit.picture || visit.video || visit.at > c.now - DAY_MS);
-    const open = asks || visit.id === this._visit;
+    const open = asks || visit.id === this._picked;
     const face = cat && c.picture(cat);
     const facts = [one ? "" : cat?.name ?? (c.cats.length && !asks ? "Not sure who" : ""), visit.seconds ? duration(visit.seconds) : "", c.weighs(visit.weight)].filter(Boolean).join(", ");
     const inside = html`
@@ -136,7 +108,7 @@ export class PoobotVisitsSheet extends Sheet {
       <span><strong>${clock(visit.at, c.hass!)}</strong><span class="quiet">${facts}</span></span>
       <span class="end">${(visit.picture || visit.video) && !open ? html`<span class="thumb">${visit.picture ? html`<img alt="" src=${until(c.kept(visit, "picture").catch(() => nothing), nothing)}>` : nothing}${visit.video ? renderIcon("mdi:play") : nothing}</span>` : nothing}${kept && !asks ? html`<span class="turn">${renderIcon("mdi:chevron-right")}</span>` : nothing}</span>`;
     return html`<div class="visit">
-      ${kept && !asks ? html`<button class="row" aria-expanded=${open ? "true" : "false"} @click=${() => (this._visit = open ? null : visit.id)}>${inside}</button>` : html`<div class="row">${inside}</div>`}
+      ${kept && !asks ? html`<button class="row" aria-expanded=${open ? "true" : "false"} @click=${() => (this._picked = open ? null : visit.id)}>${inside}</button>` : html`<div class="row">${inside}</div>`}
       ${open ? html`<div class="more">
         ${visit.picture || visit.video ? html`<poobot-clip .c=${c} .visit=${visit} label=${`${cat?.name ?? "A cat"} in the box`}></poobot-clip>` : nothing}
         ${c.cats.length ? this.who(visit) : nothing}
@@ -169,7 +141,7 @@ export class PoobotVisitsSheet extends Sheet {
     const { c } = this;
     const { diary, now } = c;
     if (!diary) return nothing;
-    const { stay } = this.c.habits!.cats[cat.id]!;
+    const stay = usualStay(visits, now);
     const days = diary.weights[cat.id] ?? dayWeights(visits);
     const trend = weightTrend(days, now);
     const change = !trend?.weeks ? "" : trend.notable ? `${c.weighs(Math.abs(trend.change))} ${trend.change < 0 ? "less" : "more"} than ${trend.weeks} weeks ago` : `steady for ${trend.weeks} weeks`;

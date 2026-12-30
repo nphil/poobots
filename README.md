@@ -32,7 +32,7 @@ Local control of the **Whisker Litter-Robot 4** in Home Assistant: no Whisker cl
 - **Tried out on a pretend robot.** Every change lives through months of simulated cats, power cuts, outages and lost messages before it reaches a real one.
 - **An honest hopper.** Reads the robot's own fill gauge and says when the LitterHopper needs litter, without flapping on every noisy reading.
 - **Drawer forecast.** Cycles and days until full, and the three heights at which the lasers see the waste. The highest one is what the robot goes by.
-- **Cycle health.** Length, result and motor effort of every clean cycle, so wear shows before it fails.
+- **Cycle health.** Length, result and motor effort of every clean cycle. The integration remembers them and every fault for 60 days and warns when the same fault keeps coming back, also one the robot gets over by itself in two seconds; the card shows since when, and what helps.
 - **Hidden hardware.** The USB-A port under the top cover, manual litter dispensing, scale zeroing, separate panel brightness for bright and dark rooms, live scale and globe position.
 - **Safe commands.** Anything that moves litter or zeroes the scale is refused unless the robot is ready and no cat is near.
 - **Smart cat detection, automatic cleaning on or off, sleep hours, a Bluetooth proxy** (optional).
@@ -53,7 +53,8 @@ Add your cats and, if you have one, a camera that sees the robot under **Setting
 
 - **Recognised where you want it.** By any AI model in Home Assistant that can look at pictures, for example a local one through Ollama; by [KibbleOS](https://github.com/nphil/kibble); by a sensor that already knows, such as Frigate's; or by an automation of yours. Without a camera the scale decides, when it can.
 - **How each cat is doing.** Its week at a glance, compared with itself: as usual, more often, less often, or not for too long. How long it stays, and its weight over time.
-- **Entities for your own automations.** Last visit, visits today and weight for every cat, and an event for every visit.
+- **When something is wrong.** A cat that goes again and again, or not for a day, turns on its own sensor for your phone and stands on the card. With cats that can be an emergency.
+- **Entities for your own automations.** Last visit, visits today, weight and the warning for every cat, and an event for every visit.
 - **See for yourself.** A picture and a short video of every visit, cut to the litter box, for 14 days, if you like.
 - **Private.** Everything stays in Home Assistant.
 
@@ -68,7 +69,7 @@ Add your cats and, if you have one, a camera that sees the robot under **Setting
 
 5. **Add your cats and a camera** (see above).
 
-Example dashboards and automations (a message for each visit, a cat that has not been for too long, alerts on your phone) are in [examples/](examples/).
+Example dashboards and automations (a message for each visit, alerts on your phone when a cat or the robot needs you) are in [examples/](examples/).
 
 ## Problems
 
@@ -93,6 +94,7 @@ Use **Copy report** in the card's settings, or **Configure > Copy a support repo
 |---|---|
 | [docs/integration.md](docs/integration.md) | Settings, entities, actions, limits, troubleshooting, removal |
 | [docs/visits.md](docs/visits.md) | Cats, the camera, recognising who it was, and what you can build on it |
+| [docs/health.md](docs/health.md) | When a cat or the robot needs you: what counts as unusual, and the sensors for it |
 | [docs/card.md](docs/card.md) | Card options and how it finds entities |
 | [docs/firmware.md](docs/firmware.md) | What the ESPHome firmware does, every entity, building and updating |
 | [docs/esphome-flashing.md](docs/esphome-flashing.md) | Wireless and wired installation, going back to stock |

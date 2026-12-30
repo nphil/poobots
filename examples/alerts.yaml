@@ -1,5 +1,7 @@
 # The alerts worth a phone notification. A package: put it in /config/packages/.
-# Needs the Poobots ESPHome firmware. Change "poobot" and notify.notify to your names.
+# Needs the Poobots ESPHome firmware. Change "poobot", "luna", "milo" and notify.notify to your names.
+# The recurring fault and the cats come from the litter box and the cats set up in the Poobots integration
+# (docs/health.md). Without them, take their lines out.
 #
 # The helper remembers what was announced. So a problem that began while Home Assistant was away is
 # still announced, and one that lasts is not announced again after every restart.
@@ -18,8 +20,19 @@ automation:
           - binary_sensor.poobot_hopper_empty
           - binary_sensor.poobot_mainboard_link
           - sensor.poobot_fault
+          - binary_sensor.poobot_recurring_fault
+          - binary_sensor.luna_unusual_litter_box_visits
+          - binary_sensor.milo_unusual_litter_box_visits
         not_to: [unknown, unavailable]
         for: "00:00:30"
+      # Told before, and now it got much worse.
+      - trigger: state
+        entity_id:
+          - binary_sensor.poobot_recurring_fault
+          - binary_sensor.luna_unusual_litter_box_visits
+          - binary_sensor.milo_unusual_litter_box_visits
+        attribute: level
+        to: 2
       # A problem that was there before this automation started listening causes no change any more.
       - { trigger: homeassistant, event: start }
       - { trigger: event, event_type: automation_reloaded }
@@ -33,6 +46,27 @@ automation:
           - delay: "00:00:40"
       - repeat:
           for_each:
+            # With cats, going again and again or not at all can be a blocked bladder: hours count, for tomcats above all.
+            - what: luna
+              entity: binary_sensor.luna_unusual_litter_box_visits
+              healthy: "off"
+              message: >
+                {% if is_state_attr('binary_sensor.luna_unusual_litter_box_visits', 'reason', 'absent') %}Luna has not been for a day.
+                {% else %}Luna went {{ state_attr('binary_sensor.luna_unusual_litter_box_visits', 'visits') }} times in {{ state_attr('binary_sensor.luna_unusual_litter_box_visits', 'hours') }} hours.
+                {% endif %}Look whether she is well.
+            - what: milo
+              entity: binary_sensor.milo_unusual_litter_box_visits
+              healthy: "off"
+              message: >
+                {% if is_state_attr('binary_sensor.milo_unusual_litter_box_visits', 'reason', 'absent') %}Milo has not been for a day.
+                {% else %}Milo went {{ state_attr('binary_sensor.milo_unusual_litter_box_visits', 'visits') }} times in {{ state_attr('binary_sensor.milo_unusual_litter_box_visits', 'hours') }} hours.
+                {% endif %}Look whether he is well.
+            - what: recurring_fault
+              entity: binary_sensor.poobot_recurring_fault
+              healthy: "off"
+              message: >
+                {{ state_attr('binary_sensor.poobot_recurring_fault', 'fault') }} in {{ state_attr('binary_sensor.poobot_recurring_fault', 'cleans') }}
+                of {{ state_attr('binary_sensor.poobot_recurring_fault', 'of') }} cleans. The card shows what helps.
             - what: cleaning_overdue
               entity: binary_sensor.poobot_cleaning_overdue
               healthy: "off"
@@ -60,7 +94,7 @@ automation:
                 problem: >
                   {{ states(repeat.item.entity) not in ['unknown', 'unavailable', repeat.item.healthy]
                      and (now() - states[repeat.item.entity].last_changed).total_seconds() >= 29 }}
-                mark: "{{ repeat.item.what }}={{ states(repeat.item.entity) | slugify }}"
+                mark: "{{ repeat.item.what }}={{ states(repeat.item.entity) | slugify }}{{ state_attr(repeat.item.entity, 'level') or '' }}"
                 announced: "{{ states('input_text.litter_box_announced') | replace('unknown', '') }}"
             - alias: This is news
               if:

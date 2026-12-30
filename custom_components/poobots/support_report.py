@@ -587,6 +587,15 @@ def build_support_report(
         body.append(f"- Failed looks in a row: {box['failed_looks_in_a_row']}")
         body.append(f"- Robot entities found: {', '.join(box['robot_entities']) or 'none'}")
         body.append(f"- Visits by who named them: {visits or 'none yet'}")
+        faults = ", ".join(f"{kind} {count}" for kind, count in box["faults"].items())
+        alarms = ", ".join(f"{reason} {count}" for reason, count in box["alarms"].items())
+        body.append(f"- Cleans kept: {box['cleans']}, faults: {faults or 'none'}")
+        if trouble := box["trouble"]:
+            body.append(
+                f"- Recurring fault: {trouble['kind']}, "
+                f"{trouble['cleans']} of {trouble['of']} cleans"
+            )
+        body.append(f"- Alarms on unusual visits: {alarms or 'none'}")
 
     if extra_note and extra_note.strip():
         body.extend(["", "#### Additional notes", "", extra_note.strip()])

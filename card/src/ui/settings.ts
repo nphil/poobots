@@ -35,7 +35,8 @@ export class PoobotSettings extends Part {
       .verdict .icon { color: var(--tone); --lu-icon: 24px; }
       .fact { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 48px; padding: 6px 4px; border-bottom: 1px solid var(--lu-track-off); }
       .fact span:last-child { display: inline-flex; align-items: center; gap: 6px; text-align: end; color: var(--lu-ink-2); font-size: var(--lu-type-label); line-height: 1.35; font-variant-numeric: tabular-nums; }
-      .fact .icon { color: var(--lu-warning); }
+      .fact .icon { color: var(--lu-ink-3); --lu-icon: 18px; }
+      .fact .warns { color: var(--lu-warning); --lu-icon: 20px; }
       @media (hover: hover) and (pointer: fine) { .fact:hover { background: var(--lu-material-hover-wash); } }
     `,
   ];
@@ -101,7 +102,7 @@ export class PoobotSettings extends Part {
 
   protected robot(): unknown {
     const { c } = this;
-    const facts = health(c.hass!.states, c.found, c.robot!, c.now);
+    const facts = health(c.hass!.states, c.found, c.robot!, c.now, c.diary?.trouble, c.diary?.cleans.at(-1));
     const odd = facts.filter((fact) => fact.warn).length;
     const update = c.state("firmwareUpdate");
     const { installed_version: installed, latest_version: latest } = (update?.attributes ?? {}) as { installed_version?: string; latest_version?: string };
@@ -111,7 +112,7 @@ export class PoobotSettings extends Part {
     const newer = version === installed ? latest : `ESPHome ${latest}`;
     return [
       facts.length ? html`<div><p class="verdict ${odd ? "warn" : "ok"}">${renderIcon(odd ? "mdi:alert-outline" : "mdi:check-circle-outline")}${odd ? `${odd === 1 ? "One thing" : `${odd} things`} to look at` : "The robot itself is fine"}</p>
-        ${facts.map((fact) => html`<button class="fact" @click=${() => this.more(fact.role)}><span>${fact.label}</span><span>${fact.warn ? renderIcon("mdi:alert-outline") : nothing}${fact.value}</span></button>`)}</div>` : nothing,
+        ${facts.map(({ role, label, value, warn }) => html`<button class="fact" @click=${() => (this.aboutCleans(role) ? c.open("cleans") : this.more(role))}><span>${label}</span><span>${warn ? renderIcon("mdi:alert-outline", "icon warns") : nothing}${value}${this.aboutCleans(role) ? renderIcon("mdi:chevron-right") : nothing}</span></button>`)}</div>` : nothing,
       update && isKnown(update.state)
         ? html`<poobot-lu-setting heading="Firmware" detail=${c.update === "running" ? "Updating" : ready ? `${version} can be updated to ${newer}` : `${version} is up to date`} error=${c.ops.error("firmwareUpdate")}>
             ${ready || c.update === "running" ? html`<poobot-lu-button kind="primary" label="Update" ?loading=${c.update === "running" || c.ops.pending("firmwareUpdate")} ?disabled=${!c.robot!.resting} @click=${() => c.installUpdate()}></poobot-lu-button>` : nothing}
@@ -167,6 +168,11 @@ export class PoobotSettings extends Part {
     return html`<poobot-lu-setting heading=${heading} detail=${able ? detail : STAND_STILL} error=${c.ops.error(role)}>
       <poobot-lu-button label=${label} ?loading=${c.ops.pending(role)} ?disabled=${!able} @click=${() => void c.job(role)}></poobot-lu-button>
     </poobot-lu-setting>`;
+  }
+
+  /** The integration keeps the cleans, so there is a page of our own. */
+  private aboutCleans(role: Role): boolean {
+    return (role === "lastCycleResult" || role === "lastCyclePeak") && Boolean(this.c.diary?.cleans.length);
   }
 
   private more(role: Role): void {

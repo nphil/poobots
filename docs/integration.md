@@ -41,7 +41,7 @@ After Quick setup or your own domain, add one DNS record on your router that poi
 
 ## Cats and litter boxes
 
-**Add cat** and **Add litter box** on the integration's page set up who lives here, which camera sees the box and how the cats are told apart. They work in every mode and add entities for each cat and an event for each visit: [visits.md](visits.md).
+**Add cat** and **Add litter box** on the integration's page set up who lives here, which camera sees the box and how the cats are told apart. They work in every mode and add entities for each cat and an event for each visit: [visits.md](visits.md). Each cat also gets the problem sensor **Unusual litter box visits** and each robot **Recurring fault**: [health.md](health.md).
 
 ## Entities (stock firmware)
 

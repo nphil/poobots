@@ -1,18 +1,18 @@
 """The diary: every litter box visit, who it was, and who hears about it.
 
-It owns the visits of all litter boxes, keeps them in `.storage/poobots.diary`, works out
-each cat's usual weight, tells the card (websocket subscribers) and the entities, and on a
-box's first start reads what the recorder still has. `watcher.py` turns the robot's entities
-into visits.
+It owns the visits, cleans and faults of all litter boxes, keeps them in
+`.storage/poobots.diary`, works out each cat's usual weight and habits, tells the card
+(websocket subscribers) and the entities, and on a box's first start reads what the recorder
+still has. `watcher.py` turns the robot's entities into visits, cleans and faults.
 """
 
 from __future__ import annotations
 
 import bisect
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
-import itertools
 import logging
 from pathlib import Path
 from statistics import median
@@ -25,6 +25,19 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
+from .cleans import (
+    KEEP_CLEANS_DAYS,
+    STOPPED,
+    Clean,
+    Fault,
+    add_clean,
+    cleans_from_history,
+    cleans_message,
+    fault_role,
+    faults_from_history,
+    trouble,
+    value_at,
+)
 from .const import (
     DOMAIN,
     NOBODY,
@@ -35,6 +48,7 @@ from .const import (
     SUBENTRY_CAT,
     WHOLE_PICTURE,
 )
+from .habits import evaluate, everybody
 from .roles import find_roles, number, pounds, timestamp
 from .shelf import KEEP_DAYS, PICTURE, VIDEO, Shelf
 from .visits import (
@@ -59,6 +73,9 @@ SERIES_DAYS = 365
 IMPORT_DAYS = 14
 SAVE_DELAY_S = 10
 NAME_WITHIN_MS = 60_000
+CHECK_EVERY = timedelta(minutes=5)
+# Longer without sight of a box than this and staying away is counted anew.
+GAP_MS = 30 * 60_000
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -94,14 +111,21 @@ class Diary:
         self.watchers: dict[str, Watcher] = {}
         self.shelf = Shelf(hass)
         self.usual: dict[str, float | None] = usual_weights(self.cats.values(), ())
+        self.cleans: dict[str, list[Clean]] = {box_id: [] for box_id in self.boxes}
+        self.faults: dict[str, list[Fault]] = {box_id: [] for box_id in self.boxes}
+        self.trouble: dict[str, dict[str, Any] | None] = dict.fromkeys(self.boxes)
+        self._usable: dict[str, list[int]] = {}  # in sight since, last seen
         self._since: dict[str, int] = {}
         self._new_boxes: set[str] = set()
+        self._imported: set[str] = set()  # boxes whose cleans are all there
         self._listeners: set[CALLBACK_TYPE] = set()
         self._visit_listeners: dict[str, Callable[[dict[str, Any]], None]] = {}
         self._unsubscribe: list[CALLBACK_TYPE] = []
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_DIARY_KEY)
         self._persist = False
         self._changed_on_load = False
+        self.habits = self._work_out_habits()
+        self._robot_told: dict[str, dict[str, Any]] = {}
 
     # --- Loading and stopping ----------------------------------------------------
 
@@ -122,6 +146,12 @@ class Diary:
                         self._changed_on_load = True
                 self.visits[box_id] = visits
                 self._since[box_id] = saved["since"]
+                if "cleans" in saved:  # not there before 0.9.0
+                    self.cleans[box_id] = [Clean(*row) for row in saved["cleans"]]
+                    self.faults[box_id] = [Fault(*row) for row in saved["faults"]]
+                    self._imported.add(box_id)
+                if "usable" in saved:
+                    self._usable[box_id] = saved["usable"]
         except Exception:  # the diary must never stop the integration from loading
             _LOGGER.exception("The diary of litter box visits could not be read")
             return
@@ -131,6 +161,10 @@ class Diary:
             await self.shelf.async_delete_box(box_id)
             self._changed_on_load = True
         self.usual = self._work_out_usual()
+        self.habits = self._work_out_habits()
+        for box_id in self.boxes:
+            self.trouble[box_id] = trouble(self.cleans[box_id], self.faults[box_id])
+            self._robot_told[box_id] = self._robot(box_id)
 
     async def async_start(self) -> None:
         """Tell the cards, start watching the robots and look after old data."""
@@ -138,7 +172,7 @@ class Diary:
             self.watchers[box_id] = Watcher(self, box)
         self.publish_all()
         for box_id, watcher in self.watchers.items():
-            if box_id in self._new_boxes:
+            if box_id in self._new_boxes or box_id not in self._imported:
                 # The recorder may still be busy starting: never hold up the setup.
                 self.entry.async_create_background_task(
                     self.hass, self._async_first_start(box_id, watcher), "poobots first start"
@@ -148,22 +182,33 @@ class Diary:
         self._unsubscribe += [
             async_track_time_change(self.hass, self._async_midnight, hour=0, minute=0, second=0),
             async_track_time_interval(self.hass, self._async_tidy, timedelta(days=1)),
+            async_track_time_interval(self.hass, self._async_check, CHECK_EVERY),
         ]
+        self._async_check()
         self.entry.async_create_background_task(self.hass, self._async_tidy(), "poobots tidy")
         if self._changed_on_load:
             self._schedule_save()
 
     async def _async_first_start(self, box_id: str, watcher: Watcher) -> None:
+        """Take over what the recorder has and only then start watching."""
+        first = box_id in self._new_boxes  # else: a diary from before cleans were kept
+        if first:
+            try:
+                await self._async_import(box_id)
+            except Exception:  # without history the diary simply starts now
+                _LOGGER.exception("Past visits could not be read from the recorder")
+            self._since.setdefault(box_id, now_ms())
+            self._new_boxes.discard(box_id)
         try:
-            await self._async_import(box_id)
-        except Exception:  # without history the diary simply starts now
-            _LOGGER.exception("Past visits could not be read from the recorder")
-        self._since.setdefault(box_id, now_ms())
-        self._new_boxes.discard(box_id)
+            await self._async_import_robot(box_id)
+        except Exception:
+            _LOGGER.exception("Past cleans could not be read from the recorder")
+        self._imported.add(box_id)
         self._changed(box_id, None)
+        self.robot_changed(box_id)
         self.publish_all()
         if box_id in self.watchers:  # not stopped meanwhile
-            watcher.async_start(first=True)
+            watcher.async_start(first=first)
 
     async def async_stop(self) -> None:
         """Finish pending visits and write the diary."""
@@ -176,17 +221,27 @@ class Diary:
             await self._store.async_save(self._data())
 
     def _data(self) -> dict[str, Any]:
-        return {
-            box_id: {"since": since, "visits": [visit.row() for visit in self.visits[box_id]]}
-            for box_id, since in self._since.items()
-        }
+        data: dict[str, Any] = {}
+        for box_id, since in self._since.items():
+            box = data[box_id] = {
+                "since": since,
+                "visits": [visit.row() for visit in self.visits[box_id]],
+            }
+            if box_id in self._imported:
+                box["cleans"] = [clean.row() for clean in self.cleans[box_id]]
+                box["faults"] = [fault.row() for fault in self.faults[box_id]]
+            if usable := self._usable.get(box_id):
+                box["usable"] = usable
+        return data
 
     def _schedule_save(self) -> None:
         if self._persist:
             self._store.async_delay_save(self._data, SAVE_DELAY_S)
 
     async def _async_tidy(self, _now: datetime | None = None) -> None:
-        """Drop what is too old: visits after 400 days, pictures and videos after two weeks."""
+        """Drop what is too old: visits after 400 days, cleans and faults after 60,
+        pictures and videos after two weeks.
+        """
         now = dt_util.utcnow()
         oldest = int((now - timedelta(days=DIARY_DAYS)).timestamp() * 1000)
         oldest_file = int((now - timedelta(days=KEEP_DAYS)).timestamp())
@@ -196,6 +251,12 @@ class Diary:
                 del visits[: bisect.bisect_left(visits, oldest, key=lambda visit: visit.at)]
                 self._since[box_id] = max(self._since.get(box_id, oldest), oldest)
                 changed = True
+        oldest_clean = int((now - timedelta(days=KEEP_CLEANS_DAYS)).timestamp() * 1000)
+        for box_id in self.boxes:
+            for entries in (self.cleans[box_id], self.faults[box_id]):
+                if entries and entries[0].at < oldest_clean:
+                    del entries[: bisect.bisect_left(entries, oldest_clean, key=lambda e: e.at)]
+                    self.robot_changed(box_id)
         if await self.shelf.async_prune(oldest_file) or changed:
             self.usual = self._work_out_usual()
             self._schedule_save()
@@ -301,8 +362,94 @@ class Diary:
                 self.publish(box_id, {"type": "gone", "id": visit.id})
             else:
                 self.publish(box_id, {"type": "visit", "visit": self._visit_dict(box_id, visit)})
+        self._evaluate()
         if self.usual != before:
             self.publish_all()
+        self._notify()
+
+    # --- Habits, cleans and faults -----------------------------------------------
+
+    def _work_out_habits(self) -> dict[str, dict[str, Any]]:
+        """Every cat's over all boxes, and under "" everybody's."""
+        now = now_ms()
+        visits = sorted(
+            (
+                (visit.at, visit.cat)
+                for box in self.visits.values()
+                for visit in box
+                if visit.cat != NOBODY
+            ),
+            key=lambda visit: visit[0],
+        )
+        unclear = [at for at, cat in visits if cat is None]
+        # Days are only compared once every box was already writing its diary.
+        since = max(self._since.values(), default=None)
+        seen = [self._usable.get(box_id) for box_id in self.boxes]
+        usable_since = None
+        if seen and all(pair and now - pair[1] <= GAP_MS for pair in seen):
+            usable_since = max(pair[0] for pair in seen if pair)
+        habits = {
+            cat_id: evaluate(
+                [at for at, cat in visits if cat == cat_id], unclear, since, usable_since, now
+            )
+            for cat_id in self.cats
+        }
+        habits[""] = everybody([at for at, _cat in visits], since, now)
+        return habits
+
+    @callback
+    def _evaluate(self) -> bool:
+        """Look at the habits again and tell the cards if they changed."""
+        habits = self._work_out_habits()
+        if habits == self.habits:
+            return False
+        self.habits = habits
+        for subscriber in list(self.hass.data.get(SUBSCRIBERS, ())):
+            if self.box_for(subscriber.device_id):
+                subscriber.send({"type": "habits", "habits": habits})
+        return True
+
+    @callback
+    def _async_check(self, _now: datetime | None = None) -> None:
+        """Note which boxes are in sight, and what time alone has changed."""
+        now = now_ms()
+        for box_id, watcher in self.watchers.items():
+            if watcher.usable():
+                pair = self._usable.get(box_id)
+                since = pair[0] if pair and now - pair[1] <= GAP_MS else now
+                self._usable[box_id] = [since, now]
+        if self._evaluate():
+            self._notify()
+
+    def _robot(self, box_id: str) -> dict[str, Any]:
+        """A box's cleans and faults, as the card gets them."""
+        oldest = now_ms() - CARD_DAYS * 86_400_000
+        faults = self.faults[box_id]
+        return {
+            "cleans": cleans_message(self.cleans[box_id], faults, oldest),
+            "trouble": self.trouble[box_id],
+            "faults": [asdict(fault) for fault in faults if fault.at >= oldest],
+        }
+
+    @callback
+    def record_clean(self, box_id: str, clean: Clean) -> None:
+        if add_clean(self.cleans[box_id], clean):
+            self.robot_changed(box_id)
+
+    @callback
+    def robot_changed(self, box_id: str) -> None:
+        """A clean ended, or a fault began or ended."""
+        self.trouble[box_id] = trouble(self.cleans[box_id], self.faults[box_id])
+        self._schedule_save()
+        told = self._robot(box_id)
+        if told == self._robot_told.get(box_id):
+            return
+        self._robot_told[box_id] = told
+        self.publish(box_id, {"type": "robot", **told})
+        self._notify()
+
+    @callback
+    def _notify(self) -> None:
         for listener in list(self._listeners):
             listener()
 
@@ -310,7 +457,7 @@ class Diary:
 
     @callback
     def async_listen(self, listener: CALLBACK_TYPE) -> CALLBACK_TYPE:
-        """Call `listener` whenever the cats' numbers may have changed."""
+        """Call `listener` whenever what an entity shows may have changed."""
         self._listeners.add(listener)
         return lambda: self._listeners.discard(listener)
 
@@ -328,8 +475,7 @@ class Diary:
 
     @callback
     def _async_midnight(self, _now: datetime) -> None:
-        for listener in list(self._listeners):
-            listener()
+        self._notify()
 
     @callback
     def publish(self, box_id: str, message: dict[str, Any]) -> None:
@@ -376,6 +522,8 @@ class Diary:
                 if visit.at >= oldest and visit.cat != NOBODY
             ],
             "weights": self._weight_days(),
+            "habits": self.habits,
+            **self._robot(box.id),
             "inside": watcher.inside() if watcher else None,
         }
 
@@ -426,7 +574,11 @@ class Diary:
     def summary(self) -> list[dict[str, Any]]:
         """Numbers for diagnostics and the support report: no names, pictures or ids."""
         result = []
+        alarms = Counter(
+            habit["alarm"]["reason"] for habit in self.habits.values() if habit["alarm"]
+        )
         for box_id, box in self.boxes.items():
+            found = self.trouble[box_id]
             named: dict[str, int] = {}
             for visit in self.visits[box_id]:
                 named[visit.by or "unclear"] = named.get(visit.by or "unclear", 0) + 1
@@ -442,39 +594,58 @@ class Diary:
                     "failed_looks_in_a_row": watcher.failures if watcher else 0,
                     "robot_entities": sorted(watcher.roles) if watcher else [],
                     "visits_named_by": named,
+                    "cleans": len(self.cleans[box_id]),
+                    "faults": dict(Counter(fault.kind for fault in self.faults[box_id])),
+                    "trouble": {key: found[key] for key in ("kind", "cleans", "of")}
+                    if found
+                    else None,
+                    "alarms": dict(alarms),
                 }
             )
         return result
 
     # --- Import from the recorder ------------------------------------------------
 
-    async def _async_import(self, box_id: str) -> None:
-        """Take over what the recorder still has, once, named by weight only."""
-        roles = find_roles(self.hass, self.boxes[box_id].device_id)
-        if "last_visit" not in roles or "recorder" not in self.hass.config.components:
-            return
+    async def _async_history(
+        self, entities: Mapping[str, str]
+    ) -> dict[str, list[State]] | None:
+        """What the recorder still has of these entities, by role. None without a recorder."""
+        if "recorder" not in self.hass.config.components:
+            return None
         from homeassistant.components.recorder import history
         from homeassistant.helpers.recorder import get_instance
 
         instance = get_instance(self.hass)
         if not await instance.async_db_ready:
-            return
+            return None
         start = dt_util.utcnow() - timedelta(days=IMPORT_DAYS)
-        wanted = {
-            role: entity_id
-            for role, entity_id in roles.items()
-            if role not in ("inside", "status_code", "cat_weight", "status")
-        }
 
         def _read() -> dict[str, list[State]]:
             return {
                 role: history.state_changes_during_period(
                     self.hass, start, entity_id=entity_id
                 ).get(entity_id, [])
-                for role, entity_id in wanted.items()
+                for role, entity_id in entities.items()
             }
 
-        states = await instance.async_add_executor_job(_read)
+        return await instance.async_add_executor_job(_read)
+
+    async def _async_import(self, box_id: str) -> None:
+        """Take over the visits the recorder still has, once, named by weight only."""
+        roles = find_roles(self.hass, self.boxes[box_id].device_id)
+        if "last_visit" not in roles:
+            return
+        wanted = (
+            "last_visit",
+            "visit_weight",
+            "visit_seconds",
+            "last_cycle",
+            "last_cycle_result",
+            "clean_cycles",
+        )
+        states = await self._async_history({r: roles[r] for r in wanted if r in roles})
+        if states is None:
+            return
         visits = _visits_from_history(states)
         usual = usual_weights(self.cats.values(), ())
         for visit in visits:
@@ -486,6 +657,25 @@ class Diary:
             self._since[box_id] = int(min(oldest).timestamp() * 1000)
         self.visits[box_id] = visits
 
+    async def _async_import_robot(self, box_id: str) -> None:
+        """Take over the cleans and faults the recorder still has, once."""
+        roles = find_roles(self.hass, self.boxes[box_id].device_id)
+        fault = fault_role(roles)
+        wanted = (
+            "last_cycle",
+            "last_cycle_result",
+            "last_cycle_seconds",
+            "last_cycle_peak",
+            "clean_cycles",
+            fault,
+        )
+        states = await self._async_history({r: roles[r] for r in wanted if r and r in roles})
+        if states is None:
+            return
+        self.cleans[box_id] = cleans_from_history(states)
+        if fault:
+            self.faults[box_id] = faults_from_history(fault, states[fault])
+
 
 @callback
 def async_delete_issues(hass: HomeAssistant, keep: Iterable[str] = ()) -> None:
@@ -496,17 +686,10 @@ def async_delete_issues(hass: HomeAssistant, keep: Iterable[str] = ()) -> None:
             ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
-def _value_at(states: list[State], until: datetime) -> State | None:
-    """What an entity said at a moment: its last change up to then."""
-    index = bisect.bisect_right(states, until, key=lambda state: state.last_updated)
-    return states[index - 1] if index else None
-
-
 def _visits_from_history(states: Mapping[str, list[State]]) -> list[Visit]:
     """Visits and cleans out of recorded states, the way the watcher reads them live."""
     weights = states.get("visit_weight", [])
     durations = states.get("visit_seconds", [])
-    results = states.get("last_cycle_result", [])
     settle = timedelta(seconds=2)
     told = [(state, when) for state in states["last_visit"] if (when := timestamp(state))]
     found: dict[int, Visit] = {}
@@ -517,33 +700,15 @@ def _visits_from_history(states: Mapping[str, list[State]]) -> list[Visit]:
         until = state.last_updated + settle
         if index + 1 < len(told):
             until = min(until, told[index + 1][0].last_updated - timedelta(microseconds=1))
-        seconds = number(_value_at(durations, until))
+        seconds = number(value_at(durations, until))
         found[at] = Visit(
             at=at,
             seconds=None if seconds is None else round(seconds),
-            weight=pounds(_value_at(weights, until)),
+            weight=pounds(value_at(weights, until)),
             cat=None,
             by=None,
         )
-    if "last_cycle" in states:
-        cleans = []
-        for state in states["last_cycle"]:
-            ended = timestamp(state)
-            result = _value_at(results, state.last_updated + settle)
-            if ended and (result is None or result.state != "Stopped early"):
-                cleans.append(int(ended.timestamp() * 1000))
-    else:
-        counts = [
-            (count, state)
-            for state in states.get("clean_cycles", [])
-            if (count := number(state)) is not None
-        ]
-        cleans = [
-            int(state.last_updated.timestamp() * 1000)
-            for (before, _), (count, state) in itertools.pairwise(counts)
-            if count > before
-        ]
-    cleans.sort()
+    cleans = [clean.at for clean in cleans_from_history(states) if clean.result != STOPPED]
     visits = [found[at] for at in sorted(found)]
     for visit in visits:
         index = bisect.bisect_left(cleans, visit.at)

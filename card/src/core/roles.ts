@@ -142,7 +142,7 @@ const ROLES = [...new Set(PRESETS.flatMap((preset) => Object.keys(CANDIDATES[pre
 const PLATFORM_PRESET: Record<string, Preset> = { poobots: "whiskerless", whiskerless: "whiskerless", esphome: "esphome", litterrobot: "litterrobot" };
 
 /** Endings the card never uses but must recognise, so "factory_reset" can never pass for "reset". */
-const RESERVED = ["factory_reset", "tracker_reset", "restart_safe_mode", "wifi_status"];
+const RESERVED = ["factory_reset", "tracker_reset", "restart_safe_mode", "wifi_status", "recurring_fault"];
 const KNOWN = new Set<string>([...RESERVED, ...PRESETS.flatMap((preset) => Object.values(CANDIDATES[preset]).flatMap((list) => list!.map(([, ending]) => ending)))]);
 
 export interface RobotConfig {

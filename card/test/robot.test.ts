@@ -14,7 +14,7 @@ const box = (id: string): string => id.replace(".", ".plant_room_box_");
 function describe(hass: Hass, config = {}) {
   const found = findRobot(hass, config);
   const robot = readRobot(hass.states, found, NOW);
-  return { found, robot, said: say(robot, NOW, EN), acts: acts(robot), main: acts(robot)[0], notices: notices(robot, "none").map((n) => n.text) };
+  return { found, robot, said: say(robot, NOW, EN), acts: acts(robot), main: acts(robot)[0], notices: notices(robot, "none", [], null, NOW).map((n) => n.text) };
 }
 
 /** A scenario of the pretend robot, with some states changed. */
@@ -59,6 +59,12 @@ test("a status entity is never confused with hopper or cycle status", () => {
 
 test("configured entities win", () => {
   assert.equal(findRobot(pretendHass("ready"), { entities: { catWeight: "sensor.other" } }).map.catWeight, "sensor.other");
+});
+
+test("the integration's own fault sensor is not the robot's", () => {
+  const cloud = make("litterrobot", { "sensor.box_status_code": "rdy", "sensor.box_waste_drawer": "40", "binary_sensor.box_recurring_fault": "on" });
+  assert.equal(describe(cloud).found.map.fault, undefined);
+  assert.equal(describe(cloud).robot.status, "ready");
 });
 
 test("a card set to one robot never controls another", () => {
@@ -366,7 +372,7 @@ test("health flags what is unusual", () => {
   assert.ok(facts.every((fact) => !fact.warn));
   assert.equal(facts[0]!.value, "Completed in 2\u00a0min 6\u00a0s, 1 h ago");
   const bad = look("problems");
-  assert.deepEqual(health(bad.hass.states, bad.found, bad.robot, NOW).filter((fact) => fact.warn).map((fact) => fact.label), ["Last clean cycle", "Globe motor", "Entrance lasers"]);
+  assert.deepEqual(health(bad.hass.states, bad.found, bad.robot, NOW).filter((fact) => fact.warn).map((fact) => fact.label), ["Last clean", "Globe motor", "Entrance lasers"]);
   const fault = look("fault");
   assert.deepEqual(health(fault.hass.states, fault.found, fault.robot, NOW)[0], { role: "status", label: "Robot", value: "Globe motor over-torque", warn: true });
 });

@@ -31,6 +31,9 @@ ENTITIES = {
     "status": ("sensor", "Status"),
     "last_cycle": ("sensor", "Last Cycle"),
     "result": ("sensor", "Last Cycle Result"),
+    "cycle_seconds": ("sensor", "Last Cycle Duration"),
+    "peak": ("sensor", "Last Cycle Peak Current"),
+    "fault": ("sensor", "Fault"),
 }
 
 

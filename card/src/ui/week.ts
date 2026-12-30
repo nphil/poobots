@@ -1,15 +1,24 @@
-/** The week as a map: a line for each day, a mark for each visit where it happened, taller for a longer stay, hollow until it was cleaned up. A tap picks a day or a
- *  visit, a finger along a day goes through its visits. Another cat's marks fade, those of nobody knows whom stay pale, nothing moves. */
+/** The week as a map: a line for each day, a mark where something happened. A tap picks a day or a mark, a finger along a day goes through its marks. What the marks
+ *  mean is up to the page: visits are taller for a longer stay, cleans for more effort. */
 import { css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
-import type { Visit } from "../core/diary.ts";
 import { dayAfter, lastWeek } from "../core/habits.ts";
 import { plural } from "../core/words.ts";
 import { Part, shared } from "./base.ts";
 
 export interface Picked {
   day: number;
-  visit: string | null;
+  mark: string | null;
+}
+
+export interface Mark {
+  id: string;
+  at: number;
+  /** 0 to 1. */
+  tall: number;
+  color: string;
+  /** "open" is not over yet, "other" is not what the page is about, "maybe" could be. */
+  look?: string;
 }
 
 /** Marks closer than this, in percent of a day, are drawn side by side. */
@@ -19,10 +28,10 @@ const FIRST = 1.5;
 const LAST = 98.5;
 /** A tap further from every mark than this means the day. */
 const NEAR_PX = 26;
-/** A finger that moved this far sideways goes through the visits. */
+/** A finger that moved this far sideways goes through the marks. */
 const SLOP_PX = 8;
 
-/** Where the marks of a day stand, in percent: where they belong, and visits within minutes side by side around their middle. None stands after `last`. */
+/** Where the marks of a day stand, in percent: where they belong, and those within minutes side by side around their middle. None stands after `last`. */
 export function spread(at: readonly number[], last = LAST): number[] {
   // Each mark minus the room of those before it must never go back. Those that do share their mean (pool adjacent violators).
   const groups: Array<{ sum: number; n: number }> = [];
@@ -40,7 +49,7 @@ export function spread(at: readonly number[], last = LAST): number[] {
 }
 
 export class PoobotWeek extends Part {
-  static properties = { ...Part.properties, cat: { type: String }, day: { type: Number }, visit: { type: String } };
+  static properties = { ...Part.properties, marks: { attribute: false }, since: { type: Number }, noun: { type: String }, day: { type: Number }, picked: { type: String } };
   static styles = [
     shared,
     css`
@@ -54,8 +63,8 @@ export class PoobotWeek extends Part {
       .track { position: relative; height: 26px; }
       .line { position: absolute; inset: 12px 0 auto; height: 2px; border-radius: 1px; background: var(--lu-track-off); }
       .unknown .line { opacity: 0.35; }
-      .mark { position: absolute; top: 50%; width: 6px; margin-left: -3px; translate: 0 -50%; border-radius: 3px; background: var(--cat); box-shadow: var(--ring); transition: opacity 200ms ease; }
-      .mark.open { background: color-mix(in srgb, var(--cat) 16%, transparent); box-shadow: inset 0 0 0 2px var(--cat), var(--ring); }
+      .mark { position: absolute; top: 50%; width: 6px; margin-left: -3px; translate: 0 -50%; border-radius: 3px; background: var(--ink); box-shadow: var(--ring); transition: opacity 200ms ease; }
+      .mark.open { background: color-mix(in srgb, var(--ink) 16%, transparent); box-shadow: inset 0 0 0 2px var(--ink), var(--ring); }
       .mark.other { opacity: 0; }
       .mark.maybe { opacity: 0.35; }
       .mark.picked { outline: 2px solid var(--lu-ink); outline-offset: 2px; }
@@ -65,30 +74,31 @@ export class PoobotWeek extends Part {
       @media (prefers-reduced-motion: reduce) { .mark { transition: none; } }
     `,
   ];
-  /** Only this cat's visits, or everybody's. */
-  declare cat: string | null;
+  /** Oldest first. */
+  declare marks: readonly Mark[];
+  /** Nothing is known about the time before. */
+  declare since: number;
+  /** What one of them is. */
+  declare noun: string;
   declare day: number;
-  declare visit: string | null;
+  declare picked: string | null;
   private from: number | null = null;
   private dragged = false;
 
   constructor() {
     super();
-    this.cat = null;
+    this.marks = [];
+    this.since = Infinity;
+    this.noun = "visit";
     this.day = 0;
-    this.visit = null;
-  }
-
-  private visitsOf(day: number): Visit[] {
-    const until = dayAfter(day);
-    return (this.c.diary?.visits ?? []).filter((visit) => visit.at >= day && visit.at < until);
+    this.picked = null;
   }
 
   private pick(picked: Picked): void {
-    if (picked.day !== this.day || picked.visit !== this.visit) this.dispatchEvent(new CustomEvent<Picked>("pick", { detail: picked }));
+    if (picked.day !== this.day || picked.mark !== this.picked) this.dispatchEvent(new CustomEvent<Picked>("pick", { detail: picked }));
   }
 
-  /** The visit nearest to a place on the line, or none when `within` says how near it must be. */
+  /** The mark nearest to a place on the line, or none when `within` says how near it must be. */
   private near(row: HTMLElement, x: number, within = Infinity): string | null {
     const [best] = [...row.querySelectorAll<HTMLElement>(".mark:not(.other, .maybe)")].map((mark) => {
       const { left, width } = mark.getBoundingClientRect();
@@ -107,7 +117,7 @@ export class PoobotWeek extends Part {
     const row = event.currentTarget as HTMLElement;
     if (!this.dragged) row.setPointerCapture(event.pointerId);
     this.dragged = true;
-    this.pick({ day, visit: this.near(row, event.clientX) });
+    this.pick({ day, mark: this.near(row, event.clientX) });
   }
 
   private up = (): void => {
@@ -117,7 +127,7 @@ export class PoobotWeek extends Part {
   private tap(event: MouseEvent, day: number): void {
     // The click that ends a drag is no tap. A key press has no place.
     if (this.dragged) this.dragged = false;
-    else this.pick({ day, visit: event.detail ? this.near(event.currentTarget as HTMLElement, event.clientX, NEAR_PX) : null });
+    else this.pick({ day, mark: event.detail ? this.near(event.currentTarget as HTMLElement, event.clientX, NEAR_PX) : null });
   }
 
   protected render(): TemplateResult | typeof nothing {
@@ -131,21 +141,18 @@ export class PoobotWeek extends Part {
     const today = days.at(-1)!;
     return html`${days.map((day) => {
         const until = dayAfter(day);
-        const visits = this.visitsOf(day);
+        const marks = this.marks.filter(({ at }) => at >= day && at < until);
         const end = day === today ? ((c.now - day) / (until - day)) * 100 : 100;
-        const places = spread(visits.map((visit) => ((visit.at - day) / (until - day)) * 100), Math.min(LAST, end));
-        const count = visits.filter((visit) => this.cat === null || visit.cat === this.cat).length;
-        // Any visit without a name may have been this cat's.
-        const maybe = this.cat === null ? 0 : visits.filter((visit) => visit.cat === null).length;
-        const since = c.diary?.since ?? Infinity;
-        // Nobody knows what happened before the diary began, so a day without a visit is not a day with none.
-        const known = count > 0 || (since <= day && maybe === 0);
-        return html`<button class="day ${until <= since ? "unknown" : ""}" aria-pressed=${day === this.day ? "true" : "false"} aria-label=${`${long.format(day)}, ${known ? plural(count, "visit") : maybe ? "" : "nothing recorded"}${maybe ? ` ${plural(maybe, "visit")} of a cat nobody recognised` : ""}`}
+        const places = spread(marks.map(({ at }) => ((at - day) / (until - day)) * 100), Math.min(LAST, end));
+        const maybe = marks.filter(({ look }) => look?.includes("maybe")).length;
+        const count = marks.filter(({ look }) => !look?.includes("other")).length - maybe;
+        // Nobody knows what happened before the diary began, so an empty day is not a day with none.
+        const known = count > 0 || (this.since <= day && maybe === 0);
+        return html`<button class="day ${until <= this.since ? "unknown" : ""}" aria-pressed=${day === this.day ? "true" : "false"} aria-label=${`${long.format(day)}, ${known ? plural(count, this.noun) : maybe ? "" : "nothing recorded"}${maybe ? ` ${plural(maybe, this.noun)} of a cat nobody recognised` : ""}`}
           @pointerdown=${this.down} @pointermove=${(event: PointerEvent) => this.move(event, day)} @pointerup=${this.up} @pointercancel=${this.up} @click=${(event: MouseEvent) => this.tap(event, day)}>
           <span>${weekday.format(day)}</span>
           <span class="track"><span class="line" style=${`right:${(100 - end).toFixed(1)}%`}></span>
-            ${visits.map((visit, i) => html`<i class="mark ${visit.cleaned === null && c.robot?.used !== false ? "open" : ""} ${this.cat === null || visit.cat === this.cat ? "" : visit.cat === null ? "maybe" : "other"} ${visit.id === this.visit ? "picked" : ""}" data-id=${visit.id}
-              style=${`left:${places[i]!.toFixed(2)}%;height:${(10 + 14 * Math.min(1, (visit.seconds ?? 60) / 240)).toFixed(0)}px;--cat:${c.catOf(visit)?.color ?? "var(--lu-ink-2)"}`}></i>`)}
+            ${marks.map(({ id, tall, color, look = "" }, i) => html`<i class="mark ${look} ${id === this.picked ? "picked" : ""}" data-id=${id} style=${`left:${places[i]!.toFixed(2)}%;height:${(10 + 14 * Math.max(0, Math.min(1, tall))).toFixed(0)}px;--ink:${color}`}></i>`)}
           </span>
           <span>${known ? `${count}${maybe ? "+" : ""}` : ""}</span>
         </button>`;

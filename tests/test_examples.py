@@ -84,18 +84,55 @@ async def test_each_visit_is_told(hass: HomeAssistant, clock: Pass, sent: list[s
     ]
 
 
-async def test_a_cat_that_stays_away_is_told_once(
+async def test_a_cat_in_trouble_is_told_again_only_when_it_gets_worse(
     hass: HomeAssistant, clock: Pass, sent: list[str]
 ) -> None:
-    hass.states.async_set("sensor.luna_last_litter_box_visit", (NOON - timedelta(minutes=20)).isoformat())
-    hass.states.async_set("sensor.milo_last_litter_box_visit", "unknown")
-    await _load(hass, "cat_visits.yaml")
-    for _ in range(23):
-        await clock(3600)
-    assert sent == []
-    for _ in range(5):
-        await clock(3600)
-    assert sent == ["Luna has not been for a day. Please check."]
+    luna = "binary_sensor.luna_unusual_litter_box_visits"
+
+    def often(visits: int, level: int) -> None:
+        hass.states.async_set(
+            luna, "on", {"reason": "often", "visits": visits, "hours": 3, "level": level}
+        )
+
+    hass.states.async_set(luna, "off", {"reason": None, "level": None})
+    await _load(hass, "alerts.yaml")
+    often(5, 1)
+    await clock(60)
+    assert sent == ["Luna went 5 times in 3 hours. Look whether she is well."]
+    # One visit more, and a restart of Home Assistant.
+    often(6, 1)
+    await clock(3600)
+    hass.states.async_set(luna, "unavailable")
+    await clock(60)
+    often(6, 1)
+    hass.bus.async_fire("automation_reloaded")
+    await clock(120)
+    assert len(sent) == 1
+    often(10, 2)
+    await clock(60)
+    assert sent[1:] == ["Luna went 10 times in 3 hours. Look whether she is well."]
+    await clock(3600)
+    assert len(sent) == 2
+    # Over, and days later she stays away.
+    hass.states.async_set(luna, "off", {"reason": None, "level": None})
+    await clock(60)
+    hass.states.async_set(luna, "on", {"reason": "absent", "visits": 0, "hours": 24, "level": 1})
+    await clock(60)
+    assert sent[2:] == ["Luna has not been for a day. Look whether she is well."]
+
+
+async def test_a_fault_that_keeps_coming_back_is_told(
+    hass: HomeAssistant, clock: Pass, sent: list[str]
+) -> None:
+    fault = "binary_sensor.poobot_recurring_fault"
+    hass.states.async_set(fault, "off")
+    await _load(hass, "alerts.yaml")
+    torque = {"fault": "Globe motor over-torque", "cleans": 3, "of": 4, "tries": 1, "level": 1}
+    hass.states.async_set(fault, "on", torque)
+    await clock(60)
+    hass.states.async_set(fault, "on", {**torque, "cleans": 4, "of": 5})
+    await clock(3600)
+    assert sent == ["Globe motor over-torque in 3 of 4 cleans. The card shows what helps."]
 
 
 async def test_a_problem_older_than_the_automation(hass: HomeAssistant, clock: Pass) -> None:

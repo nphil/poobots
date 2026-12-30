@@ -27,10 +27,23 @@ ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
     "status": ("sensor", ("robot_status", "status", "status_code")),
     "last_cycle": ("sensor", ("last_cycle",)),
     "last_cycle_result": ("sensor", ("last_cycle_result",)),
+    "last_cycle_seconds": ("sensor", ("last_cycle_duration",)),
+    "last_cycle_peak": ("sensor", ("last_cycle_peak_current",)),
+    "fault": ("sensor", ("fault",)),
+    "motor_fault": ("binary_sensor", ("globe_motor_fault",)),
     "clean_cycles": ("sensor", ("clean_cycles", "clean_cycle_count", "total_cycles")),
 }
 # Entity id endings that must never pass for a shorter one: "hopper_status" is not "status".
-_LONGER = {"hopper_status": True, "sub_status": True, "wifi_status": True}
+_LONGER = {
+    "hopper_status": True,
+    "sub_status": True,
+    "wifi_status": True,
+    "globe_motor_fault": True,
+    "motor_fault": True,
+    "motor_retract_fault": True,
+    "usb_fault": True,
+    "usb_port_fault": True,
+}
 
 
 def _ends_with(entity_id: str, name: str) -> bool:

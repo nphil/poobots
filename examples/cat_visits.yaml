@@ -1,6 +1,6 @@
-# Two messages about your cats. A package: put it in /config/packages/.
-# Needs cats set up in the Poobots integration (docs/visits.md). Change "poobot", "luna", "milo" and
-# notify.notify to your names.
+# A message about each visit. A package: put it in /config/packages/.
+# Needs cats set up in the Poobots integration (docs/visits.md). Change "poobot" and
+# notify.notify to your names. When a cat goes far too often or not at all, alerts.yaml tells you.
 automation:
   - id: litter_box_visit
     alias: Litter box - Tell me about each visit
@@ -18,28 +18,3 @@ automation:
           title: Litter box
           message: >
             {{ visit.cat or 'A cat' }} was there{{ ' for ' ~ visit.duration ~ ' seconds' if visit.duration }}{{ ', ' ~ visit.weight | round(1) ~ ' lb' if visit.weight }}.
-
-  # A cat that cannot go is an emergency within a day or two, for tomcats above all.
-  - id: litter_box_absent
-    alias: Litter box - Tell me when a cat has not been for a day
-    mode: queued
-    triggers:
-      - trigger: time_pattern
-        minutes: 0
-    actions:
-      - repeat:
-          for_each:
-            - { name: Luna, last: sensor.luna_last_litter_box_visit }
-            - { name: Milo, last: sensor.milo_last_litter_box_visit }
-          sequence:
-            - variables:
-                hours: "{{ (now().timestamp() - as_timestamp(states(repeat.item.last), now().timestamp())) / 3600 }}"
-            - alias: Once, in the hour in which it has been a day
-              if:
-                - condition: template
-                  value_template: "{{ 24 <= hours < 25 }}"
-              then:
-                - action: notify.notify
-                  data:
-                    title: Litter box
-                    message: "{{ repeat.item.name }} has not been for a day. Please check."

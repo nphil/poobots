@@ -1,6 +1,8 @@
 /** What the card says. Every state gets one headline and one short line, and at most one button that makes sense now. */
+import { hardToTurn, strains, tellClean, troubleSays } from "./cleans.ts";
+import type { Alarm, Clean, Trouble } from "./diary.ts";
 import { isKnown, toNumber, toTime } from "./hass.ts";
-import type { Habit } from "./habits.ts";
+import type { Use } from "./habits.ts";
 import type { Hass, States } from "./hass.ts";
 import type { Robot, Status, Tone } from "./robot.ts";
 import type { Found, Role } from "./roles.ts";
@@ -11,6 +13,14 @@ export function clock(time: number | Date, { locale, language }: Locale): string
   const format = locale?.time_format;
   const hour12 = format === "12" ? true : format === "24" ? false : undefined;
   return new Intl.DateTimeFormat(format === "system" ? undefined : (locale?.language ?? language), { hour: "numeric", minute: "2-digit", ...(hour12 === undefined ? {} : { hour12 }) }).format(time);
+}
+
+/** "3:37 PM", or with the day when it was not today. */
+export function when(at: number, now: number, locale: Locale): string {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  if (at >= midnight) return clock(at, locale);
+  const day = new Intl.DateTimeFormat(locale.locale?.language ?? locale.language, at > midnight - 6 * 86_400_000 ? { weekday: "long" } : { day: "numeric", month: "long" }).format(at);
+  return `${day}, ${clock(at, locale)}`;
 }
 
 /** "07:00" the way this person reads times. */
@@ -60,31 +70,55 @@ export interface Said {
   detail: string;
 }
 
-const usually = ({ usual }: Habit): string => (usual ? `, usually ${usual.low === usual.high ? usual.low : `${usual.low} to ${usual.high}`}` : "");
+const usually = ({ usual }: Use): string => (usual ? `, usually ${usual[0] === usual[1] ? usual[0] : `${usual[0]} to ${usual[1]}`}` : "");
 
-const missed = ({ last }: Habit, now: number): string => duration((now - last!.at) / 1000);
+const missed = ({ last }: Use, now: number): string => duration((now - last!.at) / 1000);
+
+const burst = ({ visits, hours }: Alarm): string => `${visits} times in ${hours} hours`;
 
 /** What is unusual about somebody, in a few words, or nothing. */
-export function unusual(habit: Habit | undefined, now: number): string {
-  if (!habit?.verdict || habit.verdict === "usual") return "";
-  return habit.verdict === "absent" ? `Not for ${missed(habit, now)}` : `${plural(habit.count, "visit")}${usually(habit)}`;
+export function unusual(use: Use | undefined, now: number): string {
+  if (use?.alarm?.reason === "often") return `${use.alarm.visits} times in ${duration(use.alarm.hours * 3600)}`;
+  if (use?.alarm || use?.verdict === "absent") return `Not for ${missed(use, now)}`;
+  return use?.verdict && use.verdict !== "usual" ? `${plural(use.count, "visit")}${usually(use)}` : "";
 }
 
-/** One plain sentence that compares each cat with itself. Where the cats are not told apart well enough for that, it compares everybody together (`all`; null when only one cat is asked about). */
-export function compare(cats: ReadonlyArray<{ name: string; habit: Habit }>, all: Habit | null, now: number): Said & { odd: boolean } {
-  const counted = (habit: Habit): string => `${plural(habit.count, "visit")} in 24 hours${usually(habit)}`;
+/** One plain sentence that compares each cat with itself. Where the cats are not told apart well enough for that, it compares everybody together (`all`; null when only one cat is asked about).
+ *  `vet` is a second one for what cannot wait. */
+export function compare(cats: ReadonlyArray<{ name: string; use: Use }>, all: Use | null, now: number): Said & { odd: boolean; vet: string } {
+  const counted = (use: Use): string => `${plural(use.count, "visit")} in 24 hours${usually(use)}`;
   const one = cats.length === 1;
-  const odd = cats.find(({ habit }) => unusual(habit, now));
+  const odd = cats.find(({ use }) => use.alarm) ?? cats.find(({ use }) => unusual(use, now));
   if (odd) {
-    const { name, habit } = odd;
-    return { odd: true, headline: habit.verdict === "absent" ? `${name} has not been for ${missed(habit, now)}` : `${name} goes ${habit.verdict} often than usual`, detail: `${one ? "" : `${name}: `}${counted(habit)}` };
+    const { name, use } = odd;
+    const { alarm } = use;
+    const of = one ? "" : `${name}: `;
+    if (alarm?.reason === "often") return { odd: true, headline: `${name} goes far too often`, detail: `${of}${burst(alarm)}${alarm.hours < 24 ? `, ${use.count} in 24 hours` : ""}${usually(use)}`, vet: `If ${name} strains or only drops come, call a vet today` };
+    if (alarm || use.verdict === "absent") return { odd: true, headline: `${name} has not been for ${missed(use, now)}`, detail: `${of}${counted(use)}`, vet: alarm ? `If ${name} has not peed anywhere else, call a vet today` : "" };
+    return { odd: true, headline: `${name} goes ${use.verdict} often than usual`, detail: `${of}${counted(use)}`, vet: "" };
   }
-  if (cats.length && cats.every(({ habit }) => habit.verdict)) {
-    return { odd: false, headline: `${one ? `${cats[0]!.name} goes` : cats.length === 2 ? "Both go" : "All cats go"} as usual`, detail: one ? counted(cats[0]!.habit) : `${cats.map(({ name, habit }) => `${name} ${habit.count}`).join(", ")} in 24 hours` };
+  const said = (headline: string, detail = "", isOdd = false) => ({ odd: isOdd, headline, detail, vet: "" });
+  if (cats.length && cats.every(({ use }) => use.verdict)) {
+    return said(`${one ? `${cats[0]!.name} goes` : cats.length === 2 ? "Both go" : "All cats go"} as usual`, one ? counted(cats[0]!.use) : `${cats.map(({ name, use }) => `${name} ${use.count}`).join(", ")} in 24 hours`);
   }
-  if (!all?.verdict) return { odd: false, headline: `${plural((all ?? cats[0]!.habit).count, "visit")} in 24 hours`, detail: "" };
-  if (all.verdict === "absent") return { odd: true, headline: `Nobody has been there for ${missed(all, now)}`, detail: counted(all) };
-  return { odd: all.verdict !== "usual", headline: { usual: "As many visits as usual", more: "More visits than usual", less: "Fewer visits than usual" }[all.verdict], detail: counted(all) };
+  if (!all?.verdict) return said(`${plural((all ?? cats[0]!.use).count, "visit")} in 24 hours`);
+  if (all.verdict === "absent") return said(`Nobody has been there for ${missed(all, now)}`, counted(all), true);
+  return said({ usual: "As many visits as usual", more: "More visits than usual", less: "Fewer visits than usual" }[all.verdict], counted(all), all.verdict !== "usual");
+}
+
+/** One plain sentence about the robot's cleans: the trouble that keeps coming back, else the last day. */
+export function cleansSaid(cleans: readonly Clean[], trouble: Trouble | null, now: number, locale: Locale): Said & { tone: Tone } {
+  if (trouble) {
+    const { kind, since, cleans: rough, of, tries, stopped } = trouble;
+    const ended = stopped ? ` ${stopped} did not finish.` : tries > 1 ? ` Up to ${tries} new tries in one clean.` : hardToTurn(kind) ? " It tried again and finished." : "";
+    return { tone: trouble.level > 1 ? "bad" : "warn", headline: hardToTurn(kind) ? "The globe is hard to turn" : `${kind}, again and again`, detail: `${rough === of ? "Every clean" : `${rough} of ${of} cleans`} since ${when(since, now, locale)}.${ended}` };
+  }
+  const day = cleans.filter(({ at }) => at > now - 86_400_000);
+  const rough = day.filter((clean) => tellClean(clean).tone !== "ok");
+  const last = cleans.at(-1);
+  if (rough.length) return { tone: "warn", headline: rough.length === 1 ? "One clean was not smooth" : `${rough.length} cleans were not smooth`, detail: `Of ${day.length} in 24 hours` };
+  if (day.length) return { tone: "ok", headline: day.length === 1 ? "The last clean went smoothly" : "Every clean went smoothly", detail: `${plural(day.length, "clean")} in 24 hours` };
+  return { tone: "ok", headline: "No clean in 24 hours", detail: last ? `Last one ${when(last.at, now, locale)}` : "They appear here from the next one on" };
 }
 
 /** What the globe is doing in a clean cycle, by the mainboard's phase. */
@@ -195,19 +229,22 @@ export function acts(r: Robot): Act[] {
   }
 }
 
-export type Page = "drawer" | "litter" | "visits" | "cleaning" | "night" | "care" | "robot";
+export type Page = "drawer" | "litter" | "visits" | "cleans" | "cleaning" | "night" | "care" | "robot";
 export interface Notice {
   icon: string;
   text: string;
   tone: "warn" | "bad" | "quiet";
   /** Where to do something about it. */
   page: Page;
+  /** Whose visits. */
+  cat?: string;
 }
 
-/** Things to do or know that are not already in the headline or next to a level. */
-export function notices(r: Robot, update: "none" | "ready" | "running"): Notice[] {
-  const list: Notice[] = [];
+/** Things to do or know that are not already in the headline or next to a level. The first two are what the phones are told as well. */
+export function notices(r: Robot, update: "none" | "ready" | "running", cats: ReadonlyArray<{ id: string; name: string; use: Use }>, trouble: Trouble | null, now: number): Notice[] {
+  const list: Notice[] = cats.flatMap(({ id, name, use }) => (use.alarm ? { icon: "mdi:cat", text: use.alarm.reason === "often" ? `${name} went ${burst(use.alarm)}` : `${name} has not been for ${missed(use, now)}`, tone: "bad" as const, page: "visits" as const, cat: id } : []));
   const add = (text: string, tone: Notice["tone"], page: Page, icon: string): void => void list.push({ text, tone, page, icon });
+  if (trouble) add(troubleSays(trouble), trouble.level > 1 ? "bad" : "warn", "cleans", "mdi:sync-alert");
   if (r.dirtyLasers) add("Wipe the lasers at the entrance", "warn", "robot", "mdi:creation-outline");
   if (r.usbOverloaded) add("USB port overloaded", "warn", "robot", "mdi:usb-port");
   if (!r.automatic) add("Automatic cleaning is off", "warn", "cleaning", "mdi:timer-off-outline");
@@ -295,11 +332,8 @@ export interface Fact {
   warn: boolean;
 }
 
-/** A normal cycle peaks at 300 to 360 mA. */
-const MOTOR_EFFORT_HIGH_MA = 600;
-
-/** How the robot itself is doing, for the settings. */
-export function health(states: States, { map }: Found, r: Robot, now: number): Fact[] {
+/** How the robot itself is doing, for the settings. `clean` is the last one, where the integration keeps them. */
+export function health(states: States, { map }: Found, r: Robot, now: number, trouble: Trouble | null = null, clean?: Clean): Fact[] {
   const get = (role: Role): string | undefined => (map[role] ? states[map[role]]?.state : undefined);
   const facts: Fact[] = [];
   const add = (role: Role, label: string, value: string, warn = false): void => void facts.push({ role, label, value, warn });
@@ -310,10 +344,12 @@ export function health(states: States, { map }: Found, r: Robot, now: number): F
     const seconds = toNumber(get("lastCycleDuration"));
     const at = toTime(get("lastCycle"));
     const broke = result === "Stopped early";
-    add("lastCycleResult", "Last clean cycle", `${result}${seconds !== null && !broke ? ` in ${duration(seconds)}` : ""}${at === null ? "" : `, ${ago(at, now)}`}`, broke);
+    add("lastCycleResult", "Last clean", `${result}${seconds !== null && !broke ? ` in ${duration(seconds)}` : ""}${at === null ? "" : `, ${ago(at, now)}`}`, broke);
   }
   const peak = toNumber(get("lastCyclePeak"));
-  if (peak !== null && peak > 0) add("lastCyclePeak", "Globe motor", `${peak > MOTOR_EFFORT_HIGH_MA ? "Works harder than usual" : "Turns easily"}, ${Math.round(peak)} mA`, peak > MOTOR_EFFORT_HIGH_MA);
+  if (trouble && hardToTurn(trouble.kind)) add("lastCyclePeak", "Globe motor", "Hard to turn", true);
+  else if (clean?.faults.some(hardToTurn)) add("lastCyclePeak", "Globe motor", "Hard to turn last time", true);
+  else if (peak !== null && peak > 0) add("lastCyclePeak", "Globe motor", `${strains(peak) ? "Works hard" : "Turns easily"}, ${Math.round(peak)}\u00a0mA`, strains(peak));
   const volts = toNumber(get("supplyVoltage"));
   if (volts !== null) {
     const off = volts < 13.5 || volts > 16.5;

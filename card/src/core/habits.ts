@@ -1,25 +1,12 @@
-/** How a cat uses the box, compared with itself: how often, how long, and how its weight goes. Pure, so it can be tested. */
-import type { DayWeight, Diary, Visit } from "./diary.ts";
+/** What the card counts itself about a cat's visits and weight. What is unusual, the integration says (`Habit` in diary.ts). Pure, so it can be tested. */
+import type { DayWeight, Habit, Visit } from "./diary.ts";
 
 const DAY_MS = 86_400_000;
-const HOUR_MS = 3_600_000;
-/** With fewer full days than this nobody knows what is usual. */
-const DAYS_TO_KNOW = 5;
-const DAYS_TO_COMPARE = 28;
-/** A day with more visits than this nobody has a name for says nothing about a single cat. */
-const UNCLEAR_A_DAY = 1;
 
-export type Verdict = "usual" | "more" | "less" | "absent";
-
-export interface Habit {
+export interface Use extends Habit {
   /** Visits in the last 24 hours. */
   count: number;
-  /** On nine days out of ten it is between these. */
-  usual: { low: number; high: number } | null;
-  verdict: Verdict | null;
   last: Visit | null;
-  /** How long a visit of the last week lasted, in seconds: half of them took longer. */
-  stay: number | null;
 }
 
 const median = (values: readonly number[]): number | null => {
@@ -28,39 +15,14 @@ const median = (values: readonly number[]): number | null => {
   return sorted.length ? (sorted[Math.ceil(half) - 1]! + sorted[Math.floor(half)]!) / 2 : null;
 };
 
-/** `unclear`: visits nobody has a name for. They may have been this cat's, so they never make it look as if it went less, and days full of them are not compared with. */
-export function habit(visits: readonly Visit[], unclear: readonly Visit[], since: number | null, now: number): Habit {
-  const within = (all: readonly Visit[], daysAgo: number): number => all.filter(({ at }) => at > now - (daysAgo + 1) * DAY_MS && at <= now - daysAgo * DAY_MS).length;
-  const count = within(visits, 0);
-  const last = visits.at(-1) ?? null;
-  const stay = median(visits.filter(({ at }) => at > now - 7 * DAY_MS).flatMap(({ seconds }) => seconds ?? []));
-  const days = since === null ? 0 : Math.min(DAYS_TO_COMPARE, Math.floor((now - since) / DAY_MS) - 1);
-  const counts: number[] = [];
-  for (let ago = 1; ago <= days; ago++) if (within(unclear, ago) <= UNCLEAR_A_DAY) counts.push(within(visits, ago));
-  if (!last || counts.length < DAYS_TO_KNOW) return { count, usual: null, verdict: null, last, stay };
-
-  counts.sort((a, b) => a - b);
-  const low = counts[Math.floor(counts.length * 0.1)]!;
-  const high = counts[Math.ceil(counts.length * 0.9) - 1]!;
-  const gaps = visits.slice(1).flatMap(({ at }, i) => (unclear.some((other) => other.at > visits[i]!.at && other.at < at) ? [] : at - visits[i]!.at));
-  const longest = gaps.length >= 10 ? Math.max(12 * HOUR_MS, Math.max(...gaps) * 1.2) : Infinity;
-  let verdict: Verdict = "usual";
-  // One visit more or less than on the days before is still a normal day.
-  if (count >= high + Math.max(2, Math.ceil(high * 0.3))) verdict = "more";
-  else if (now - last.at > longest && !unclear.some(({ at }) => at > last.at)) verdict = "absent";
-  else if (count + within(unclear, 0) <= low - Math.max(1, Math.ceil(low * 0.4))) verdict = "less";
-  return { count, usual: { low, high }, verdict, last, stay };
+/** `habit` is missing where no integration compares. */
+export function useOf(visits: readonly Visit[], habit: Habit | undefined, now: number): Use {
+  return { usual: null, verdict: null, alarm: null, ...habit, count: visits.filter(({ at }) => at > now - DAY_MS && at <= now).length, last: visits.at(-1) ?? null };
 }
 
-export interface Habits {
-  cats: Readonly<Record<string, Habit>>;
-  /** Everybody together, named or not. */
-  all: Habit;
-}
-
-export function habitsOf({ cats, visits, since }: Pick<Diary, "cats" | "visits" | "since">, now: number): Habits {
-  const unclear = visits.filter(({ cat }) => cat === null);
-  return { cats: Object.fromEntries(cats.map(({ id }) => [id, habit(visits.filter(({ cat }) => cat === id), unclear, since, now)])), all: habit(visits, [], since, now) };
+/** How long a visit of the last week lasted, in seconds: half of them took longer. */
+export function usualStay(visits: readonly Visit[], now: number): number | null {
+  return median(visits.filter(({ at }) => at > now - 7 * DAY_MS).flatMap(({ seconds }) => seconds ?? []));
 }
 
 export interface WeightTrend {

@@ -16,7 +16,8 @@ export class PoobotClip extends Part {
       img, video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
       video { object-fit: contain; }
       button { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; height: 100%; }
-      button span { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: rgb(0 0 0 / 0.55); color: #fff; --lu-icon: 38px; transition: scale 120ms ease; }
+      button span { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: rgb(0 0 0 / 0.55); color: #fff; transition: scale 120ms ease; }
+      button .icon { --lu-icon: 38px; }
       button:active span { scale: 0.94; }
       .failed { position: absolute; inset: auto 10px 10px auto; max-width: calc(100% - 20px); padding: 5px 12px; border-radius: 14px; background: rgb(0 0 0 / 0.65); color: #fff; font-size: var(--lu-type-label); line-height: 1.35; }
       @media (hover: hover) and (pointer: fine) { button:hover span { background: rgb(0 0 0 / 0.75); } }

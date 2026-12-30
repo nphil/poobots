@@ -98,8 +98,9 @@ Robot states that are `unavailable` or `unknown` are never a visit. After a rest
 counted twice, and a visit that ended while Home Assistant was away is caught up. When a clean
 ends (not one that stopped early), the earlier visits are marked as cleaned.
 
-A new litter box starts with up to 14 days from the recorder, named by weight only (only robots
-with `Last Visit`).
+A new litter box starts with up to 14 days from the recorder: visits, named by weight only (only
+robots with `Last Visit`), cleans and faults. A diary written before cleans were kept takes over
+cleans and faults the same way, once, and leaves its visits alone.
 
 ## Entities, event and action
 
@@ -110,6 +111,9 @@ Each cat is a device with:
 | Last litter box visit | When the cat last left the box. |
 | Litter box visits today | Starts again at local midnight. |
 | Weight | The last believable weight. It is measured in lb; the entity's settings can show kg. |
+| Unusual litter box visits | The cat goes far more often, or not at all: [health.md](health.md). |
+
+Each robot also gets **Recurring fault** on its own device.
 
 Each litter box adds one `event` entity, **Visit**, to the robot's own device. It fires once per
 finished visit, with event type `visit` and these attributes:
@@ -164,10 +168,12 @@ pictures, nor the video address. Removing the integration deletes diary, picture
 
 | File (`custom_components/poobots/`) | Does |
 |---|---|
-| `diary.py` | Owns the visits, stores them, feeds subscribers, sensors and events, imports history. |
+| `diary.py` | Owns visits, cleans and faults, stores them, feeds subscribers, entities and events, imports history. |
 | `watcher.py` | One per box: turns the robot's entities into visits and decides the name. |
 | `recognition.py` | One small class per way of telling, all with the same interface. |
 | `visits.py` | The visit, cat and box records; usual weight and the weight rule. |
+| `habits.py` | What is usual for a cat and when its visits are an alarm. Pure. |
+| `cleans.py` | Clean and fault records, and which fault keeps coming back. |
 | `roles.py` | Which robot entity is which, by translation key, original name or id ending. |
 | `pictures.py` | Camera snapshot and crop; serves pictures and videos. |
 | `shelf.py` | The files of visits: list, save, prune, delete. |
@@ -175,9 +181,12 @@ pictures, nor the video address. Removing the integration deletes diary, picture
 | `media_source.py` | Hands the picture being looked at to the AI entity, from memory. |
 | `subentry_flows.py` | The cat and litter box forms. |
 | `event.py` | The Visit event. |
+| `binary_sensor.py` | Unusual litter box visits and Recurring fault (and the stock robot's sensors). |
 
 Storage is one document, `.storage/poobots.diary`:
-`{box id: {since, visits: [[at, seconds, weight, cat, by, cleaned]]}}`. Whether a visit has a
+`{box id: {since, visits: [[at, seconds, weight, cat, by, cleaned]], cleans: [[at, seconds, result,
+peak]], faults: [[at, kind, seconds]], usable: [since, last]}}`. `usable` is how long the box has
+been in sight. Whether a visit has a
 picture or video is not stored: the files in the media folder say it. A document
 that cannot be read is logged and left as it is; nothing is written over it.
 
@@ -203,12 +212,24 @@ fits). The subscription survives reloads of the integration, which send a new `a
          looks: string|null}],
  visits: [Visit],           // last 35 days, oldest first, without "nobody"
  weights: {cat id: [[ms of local midnight, median lb]]},   // up to 365 days
- inside: {since, cat: id|null}|null}
+ inside: {since, cat: id|null}|null,
+ habits, cleans, trouble, faults}          // as below
+{type: "habits", habits}          // when they change
+{type: "robot", cleans, trouble, faults}   // when a clean ended or a fault began or ended
 {type: "visit", visit: Visit}     // new or changed, also when cleaned or its video is ready
 {type: "gone", id}                // it was nobody
 {type: "inside", inside}
 
 Visit = {id, at, seconds, weight, cat: id|null|"nobody", by, cleaned: ms|null, picture: bool, video: bool}
+
+habits = {cat id: Habit, "": Habit}        // over all boxes; "" is everybody, never an alarm
+Habit = {usual: [low, high]|null, verdict: "usual"|"more"|"less"|"absent"|null,
+         alarm: {reason: "often"|"absent", since: ms, level: 1|2, visits, hours}|null}
+cleans = [{at: ms it ended, seconds|null, result: "Completed"|"Completed after pause"|
+           "Stopped early"|null, peak: mA|null, faults: [kind, one per time]}]   // 35 days, oldest first
+faults = [{at: ms it began, kind, seconds|null}]   // 35 days, also those outside cleans
+trouble = {kind, since: ms, cleans, of, tries, stopped, spot: seconds into the clean|null,
+           level: 1|2}|null
 ```
 
 `all` is sent again when a usual weight changes. To correct a visit:

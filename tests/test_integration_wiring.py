@@ -18,6 +18,8 @@ INTEGRATION_DIR = REPO_ROOT / "custom_components" / "poobots"
 
 ALL_INTEGRATION_MODULES = (
     "custom_components.poobots",
+    "custom_components.poobots.cleans",
+    "custom_components.poobots.habits",
     "custom_components.poobots.const",
     "custom_components.poobots.acme",
     "custom_components.poobots.certs",

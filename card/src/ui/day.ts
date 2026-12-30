@@ -36,6 +36,7 @@ export class PoobotDay extends Part {
       .cat div { min-width: 0; overflow-wrap: anywhere; }
       .cat strong { display: flex; align-items: center; gap: 6px; font-weight: 600; line-height: 1.3; }
       .odd { --lu-icon: 18px; color: var(--lu-warning); }
+      .odd.bad { color: var(--lu-danger); }
       @media (hover: hover) and (pointer: fine) { header button:hover, .cat:hover { background: var(--lu-material-hover-wash); } .cat:hover { background: var(--lu-glass-raised); } }
     `,
   ];
@@ -96,12 +97,13 @@ export class PoobotDay extends Part {
     const told = shown ? this.tell(shown) : c.diary ? "Nobody in the last 24 hours" : "";
     const midnight = new Date(c.now).setHours(0, 0, 0, 0);
     const hours = [-3, -2, -1, 0, 1, 2, 3].map((i) => midnight + i * SIX_HOURS_MS).filter((at) => left(at) > 5 && left(at) < 95);
-    const alert = renderIcon("mdi:alert-circle-outline", "icon odd");
-    const odd = new Map(cats.map((cat) => [cat.id, unusual(c.habits?.cats[cat.id], c.now)]));
+    const alert = (bad = false): unknown => renderIcon("mdi:alert-circle-outline", `icon odd ${bad ? "bad" : ""}`);
+    const uses = new Map(cats.map((cat) => [cat.id, c.use(cat.id)]));
+    const odd = new Map(cats.map((cat) => [cat.id, unusual(uses.get(cat.id), c.now)]));
     // Where nobody knows whose visits they were, all of them together may still be unusual.
-    const together = [...odd.values()].some(Boolean) ? "" : unusual(c.habits?.all, c.now);
+    const together = [...odd.values()].some(Boolean) ? "" : unusual(c.use(), c.now);
     return html`
-      <header><h3>Last 24 hours</h3><button aria-label=${c.diary ? together || nothing : "Visits"} @click=${() => c.openVisits(null)}>${together ? alert : nothing}${c.diary ? plural(visits.length, "visit") : nothing}${renderIcon("mdi:chevron-right")}</button></header>
+      <header><h3>Last 24 hours</h3><button aria-label=${c.diary ? together || nothing : "Visits"} @click=${() => c.openVisits(null)}>${together ? alert() : nothing}${c.diary ? plural(visits.length, "visit") : nothing}${renderIcon("mdi:chevron-right")}</button></header>
       <div class="track ${this._chosen === null ? "" : "looking"}" role="slider" tabindex="0" aria-label="Visits in the last 24 hours" aria-valuemin="0" aria-valuemax=${visits.length} aria-valuenow=${shown ? visits.indexOf(shown) + 1 : 0} aria-valuetext=${told}
         @pointerdown=${this.look} @pointermove=${this.look} @keydown=${this.step}>
         <span class="axis"></span>
@@ -120,7 +122,7 @@ export class PoobotDay extends Part {
               const picture = c.picture(cat);
               return html`<button class="cat" style=${`--cat:${cat.color}`} @click=${() => c.openVisits(cat.id)}>
                 <span class="face">${picture ? html`<img src=${picture} alt="" loading="lazy">` : renderIcon("mdi:cat")}</span>
-                <div><strong>${cat.name}${odd.get(cat.id) ? alert : nothing}</strong><span class="quiet">${odd.get(cat.id) || [c.diary ? plural(count, "visit") : "", c.weighs(cat.weight)].filter(Boolean).join(", ")}</span></div>
+                <div><strong>${cat.name}${odd.get(cat.id) ? alert(uses.get(cat.id)?.alarm != null) : nothing}</strong><span class="quiet">${odd.get(cat.id) || [c.diary ? plural(count, "visit") : "", c.weighs(cat.weight)].filter(Boolean).join(", ")}</span></div>
               </button>`;
             })}
           </div>`
