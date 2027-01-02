@@ -1053,7 +1053,7 @@ static void piles() {
 
 // The mainboard as ScaleZero meets it: says that it zeroes, takes a moment, and answers one question at a time.
 struct Scale {
-  uint16_t factor{1953}, point{1200}, next_point{1200};
+  uint16_t range{80}, point{1200}, next_point{1200};
   uint32_t busy_until{0};
   int asked{0};
 
@@ -1074,7 +1074,7 @@ struct Scale {
       const bool spoiled = garble >= 0 && this->asked++ % 3 == garble;
       if (ask == ScaleZero::Ask::READY)
         zero.on_ready(now >= this->busy_until, now);
-      else if (zero.on_answer(spoiled ? 90 : ask == ScaleZero::Ask::FACTOR ? this->factor : this->point))
+      else if (zero.on_answer(spoiled ? 97 : ask == ScaleZero::Ask::RANGE ? this->range : this->point))
         told++;
     }
     return told;
@@ -1086,7 +1086,7 @@ static void scale_zero() {
   Scale scale;
   uint32_t t = 0xFFFFF000;  // also proves that the clock may wrap
   CHECK(scale.run(zero, t, 10 * SEC) == 1);  // where it stands after a start
-  CHECK(std::fabs(zero.grams() - 1200 * 8.8587f) < 1.0f);
+  CHECK(std::fabs(zero.grams() - 1200 * 8.8614f) < 1.0f);
   const float before = zero.grams();
   CHECK(scale.run(zero, t, 10 * MIN) == 0);  // nothing happened, nothing to tell
 
@@ -1115,7 +1115,7 @@ static void scale_zero() {
     for (uint16_t to = 1201; to < 1230; to++) {
       noisy.zero(other, t, to);
       CHECK(noisy.run(other, t, 20 * SEC, garble) == 1);
-      CHECK(std::fabs(other.grams() - to * 8.8587f) < 1.0f);
+      CHECK(std::fabs(other.grams() - to * 8.8614f) < 1.0f);
     }
   }
 

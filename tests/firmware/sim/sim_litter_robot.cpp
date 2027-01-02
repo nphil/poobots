@@ -98,7 +98,7 @@ struct Board {
   int own_cleans{0};  // started by the module since that visit
   uint32_t dumped{0}, room{pick(28, 46)}, since_full{0};  // what is in the drawer, and what the robot thinks
   // What rests on the scale without a cat, and where it was last zeroed, in counts of its converter.
-  static constexpr uint16_t LB_PER_COUNT = 1953;  // times 100000
+  static constexpr uint16_t RANGE_LB = 80;  // over all 4095 counts
   uint16_t load{1200}, zero{1200};
   bool zeroing{false};
   uint32_t zeroings{0};
@@ -434,7 +434,7 @@ struct Board {
   }
 
   uint16_t calibration_(uint16_t index) const {
-    return index == ScaleZero::POINT_INDEX ? this->zero : index == ScaleZero::FACTOR_INDEX ? LB_PER_COUNT : 0;
+    return index == ScaleZero::POINT_INDEX ? this->zero : index == ScaleZero::RANGE_INDEX ? RANGE_LB : 0;
   }
 
   uint16_t read_(uint8_t reg) const {
@@ -933,7 +933,7 @@ struct Life {
         now - this->board.zeroed_at < (trouble == 0 ? 10 * SEC : 4 * MIN))
       return;
     const auto &told = this->module->scale_zero;
-    if (!(std::abs(told.state - this->board.zero * Board::LB_PER_COUNT * 0.0045359237) < 0.5))
+    if (!(std::abs(told.state - this->board.zero * Board::RANGE_LB * 453.59237 / 4095) < 0.5))
       violation("the module tells another zero point than the scale has");
     const uint32_t zeroings = this->board.zeroings - this->module->zeroings_before;
     if (trouble == 0 && (told.told < zeroings || told.told > zeroings + 1))

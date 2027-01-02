@@ -1053,12 +1053,13 @@ class GlobeTracker {
 // the scale by itself: every few minutes while it is Ready, when a clean begins and when it ends. We only read.
 class ScaleZero {
  public:
-  enum class Ask : uint8_t { NOTHING, READY, FACTOR, POINT };
+  enum class Ask : uint8_t { NOTHING, READY, RANGE, POINT };
   // What REG_SCALE_CALIBRATION answers to these indexes.
+  static constexpr uint16_t RANGE_INDEX = 1;   // what the whole range of the converter weighs, in whole pounds
   static constexpr uint16_t POINT_INDEX = 3;   // the converter's count when the scale was last zeroed
-  static constexpr uint16_t FACTOR_INDEX = 4;  // pounds per count, times 100000
+  // Index 4 would be pounds per count, but the mainboard forgets that one when it restarts.
   static constexpr uint16_t MAX_COUNT = 4095;  // twelve bits
-  static constexpr uint16_t MIN_FACTOR = 500, MAX_FACTOR = 5000;  // 80 lb over the whole range is 1953
+  static constexpr uint16_t MIN_RANGE = 20, MAX_RANGE = 120;  // it refuses a calibration beyond that
 
   static constexpr uint32_t SETTLE_MS = 1500;  // the scale has to lie still for a second first
   static constexpr uint32_t REPEAT_MS = 1000;
@@ -1079,14 +1080,14 @@ class ScaleZero {
   Ask next(uint32_t now) {
     if (this->zeroing_ && now - this->since_ >= PATIENCE_MS)
       this->zeroing_ = false;
-    const bool busy = this->factor_ == 0 || this->point_ == 0 || this->zeroing_ || this->doubt_;
+    const bool busy = this->range_ == 0 || this->point_ == 0 || this->zeroing_ || this->doubt_;
     const uint32_t wait = busy && this->misses_ < GIVE_UP ? REPEAT_MS : RECHECK_MS;
     if (this->asked_ != Ask::NOTHING && now - this->asked_at_ < wait)
       return Ask::NOTHING;
     const bool settling = this->zeroing_ && !this->done_;
-    if (this->factor_ != 0 && settling && now - this->since_ < SETTLE_MS)
+    if (this->range_ != 0 && settling && now - this->since_ < SETTLE_MS)
       return Ask::NOTHING;
-    this->asked_ = this->factor_ == 0 ? Ask::FACTOR : settling ? Ask::READY : Ask::POINT;
+    this->asked_ = this->range_ == 0 ? Ask::RANGE : settling ? Ask::READY : Ask::POINT;
     this->asked_at_ = now;
     if (this->asked_ != Ask::READY && this->misses_ < GIVE_UP)
       this->misses_++;
@@ -1101,12 +1102,12 @@ class ScaleZero {
   // An answer from REG_SCALE_CALIBRATION. Returns true when the scale was zeroed since the last time, also when
   // it stands where it stood before. Everything has to come twice, because answers get mixed up.
   bool on_answer(uint16_t value) {
-    if (this->asked_ == Ask::FACTOR) {
-      if (value < MIN_FACTOR || value > MAX_FACTOR)
+    if (this->asked_ == Ask::RANGE) {
+      if (value < MIN_RANGE || value > MAX_RANGE)
         return false;
       this->misses_ = 0;
-      if (this->sure_factor_.agree(value))
-        this->factor_ = value;
+      if (this->sure_range_.agree(value))
+        this->range_ = value;
       return false;
     }
     if (this->asked_ != Ask::POINT || value == 0 || value > MAX_COUNT)
@@ -1123,15 +1124,15 @@ class ScaleZero {
   }
 
   // Only differences between two of these mean something.
-  float grams() const { return static_cast<float>(this->point_) * this->factor_ * 0.0045359237f; }
+  float grams() const { return static_cast<float>(this->point_) * this->range_ * (453.59237f / MAX_COUNT); }
 
  protected:
   bool zeroing_{false}, done_{false}, doubt_{false};
   Ask asked_{Ask::NOTHING};
   uint8_t misses_{0};
   uint32_t since_{0}, asked_at_{0};
-  uint16_t point_{0}, factor_{0};
-  Twice sure_point_, sure_factor_;
+  uint16_t point_{0}, range_{0};
+  Twice sure_point_, sure_range_;
 };
 
 // ---------------------------------------------------------------------------

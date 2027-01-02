@@ -391,8 +391,11 @@ void PoobotLr4::on_register_(uint8_t reg, uint16_t value) {
         this->scale_ready_->publish_state(value != 0);
       break;
     case REG_SCALE_CALIBRATION:
-      if (this->zero_.on_answer(value) && this->scale_zero_ != nullptr)
-        this->scale_zero_->publish_state(this->zero_.grams());
+      if (this->zero_.on_answer(value)) {
+        ESP_LOGD(TAG, "Scale zeroed at %u", value);
+        if (this->scale_zero_ != nullptr)
+          this->scale_zero_->publish_state(this->zero_.grams());
+      }
       break;
     case REG_USB_POWER:
       if (this->usb_power_ != nullptr)
@@ -590,8 +593,8 @@ bool PoobotLr4::ask_scale_(uint32_t now) {
     case ScaleZero::Ask::READY:
       this->read_(REG_SCALE_READY);
       break;
-    case ScaleZero::Ask::FACTOR:
-      this->read_(REG_SCALE_CALIBRATION, ScaleZero::FACTOR_INDEX);
+    case ScaleZero::Ask::RANGE:
+      this->read_(REG_SCALE_CALIBRATION, ScaleZero::RANGE_INDEX);
       break;
     case ScaleZero::Ask::POINT:
       this->read_(REG_SCALE_CALIBRATION, ScaleZero::POINT_INDEX);
