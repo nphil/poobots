@@ -46,6 +46,10 @@ static void readings() {
   CHECK(!count.agree(1263) && count.agree(1263) && count.agree(1263));
   CHECK(!count.agree(150) && !count.agree(1263) && count.agree(1263));
   CHECK(reading_changed(current, 4, 0));  // stopping is always reported
+  // Of a cat three tenths of a pound are enough, of what it leaves behind every step counts.
+  const auto &scale = *find_reading(REG_LIVE_WEIGHT);
+  CHECK(!reading_changed(scale, 8.0f, 8.1f) && reading_changed(scale, 8.0f, 8.3f));
+  CHECK(reading_changed(scale, 0.1f, 0.2f) && reading_changed(scale, 0.2f, 0.0f) && !reading_changed(scale, 0.1f, 0.1f));
   CHECK(!reading_changed(current, 0, 0));
 }
 
@@ -1047,6 +1051,86 @@ static void piles() {
   CHECK(piles.memory().percent[2] == 3);
 }
 
+// The mainboard as ScaleZero meets it: says that it zeroes, takes a moment, and answers one question at a time.
+struct Scale {
+  uint16_t factor{1953}, point{1200}, next_point{1200};
+  uint32_t busy_until{0};
+  int asked{0};
+
+  void zero(ScaleZero &zero, uint32_t now, uint16_t to, uint32_t takes = 1200) {
+    zero.on_zeroing(now);
+    this->next_point = to;
+    this->busy_until = now + takes;
+  }
+  // Runs for a while and returns how often there was something to tell.
+  int run(ScaleZero &zero, uint32_t &now, uint32_t ms, int garble = -1) {
+    int told = 0;
+    for (const uint32_t end = now + ms; now != end; now += 50) {
+      if (now >= this->busy_until)
+        this->point = this->next_point;
+      const ScaleZero::Ask ask = zero.next(now);
+      if (ask == ScaleZero::Ask::NOTHING)
+        continue;
+      const bool spoiled = garble >= 0 && this->asked++ % 3 == garble;
+      if (ask == ScaleZero::Ask::READY)
+        zero.on_ready(now >= this->busy_until, now);
+      else if (zero.on_answer(spoiled ? 90 : ask == ScaleZero::Ask::FACTOR ? this->factor : this->point))
+        told++;
+    }
+    return told;
+  }
+};
+
+static void scale_zero() {
+  ScaleZero zero;
+  Scale scale;
+  uint32_t t = 0xFFFFF000;  // also proves that the clock may wrap
+  CHECK(scale.run(zero, t, 10 * SEC) == 1);  // where it stands after a start
+  CHECK(std::fabs(zero.grams() - 1200 * 8.8587f) < 1.0f);
+  const float before = zero.grams();
+  CHECK(scale.run(zero, t, 10 * MIN) == 0);  // nothing happened, nothing to tell
+
+  // A cat left 44 g: five counts more at the next zero.
+  scale.zero(zero, t, 1205);
+  CHECK(scale.run(zero, t, 6 * SEC) == 1);
+  CHECK(std::fabs(zero.grams() - before - 44.3f) < 0.1f);
+  // Zeroed again at the same place: that is a measurement too, told once.
+  scale.zero(zero, t, 1205);
+  CHECK(scale.run(zero, t, 5 * MIN) == 1);
+
+  // While a cat sits on it the mainboard waits, and the old zero must not pass for the new one.
+  scale.zero(zero, t, 1210, 40 * SEC);
+  CHECK(scale.run(zero, t, 39 * SEC) == 0);
+  CHECK(scale.run(zero, t, 5 * SEC) == 1);
+
+  // The message got lost: noticed within a minute or so.
+  scale.point = scale.next_point = 1216;
+  CHECK(scale.run(zero, t, 65 * SEC) == 1);
+
+  // One answer in three belongs to another question and never gets through.
+  for (int garble = 0; garble < 3; garble++) {
+    ScaleZero other;
+    Scale noisy;
+    noisy.run(other, t, 30 * SEC, garble);
+    for (uint16_t to = 1201; to < 1230; to++) {
+      noisy.zero(other, t, to);
+      CHECK(noisy.run(other, t, 20 * SEC, garble) == 1);
+      CHECK(std::fabs(other.grams() - to * 8.8587f) < 1.0f);
+    }
+  }
+
+  // A mainboard that does not know the question is asked once a minute, no more.
+  ScaleZero unknown;
+  int asked = 0;
+  for (const uint32_t end = t + 60 * MIN; t != end; t += 50) {
+    if (unknown.next(t) != ScaleZero::Ask::NOTHING) {
+      asked++;
+      CHECK(!unknown.on_answer(0));
+    }
+  }
+  CHECK(asked < 95);
+}
+
 static void recovery() {
   CHECK(!offline_restart_due(29 * MIN, true) && offline_restart_due(30 * MIN, true));
   // The first restart did not help: Home Assistant itself is down, so do not keep restarting.
@@ -1067,6 +1151,7 @@ int main() {
   drawer();
   globe();
   piles();
+  scale_zero();
   commands();
   sleep_schedule();
   recovery();

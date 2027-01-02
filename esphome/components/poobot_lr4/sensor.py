@@ -4,6 +4,7 @@ import esphome.codegen as cg
 from esphome.components import sensor
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_FORCE_UPDATE,
     DEVICE_CLASS_CURRENT,
     DEVICE_CLASS_DISTANCE,
     DEVICE_CLASS_DURATION,
@@ -102,6 +103,16 @@ DERIVED = {
             state_class=STATE_CLASS_MEASUREMENT,
             accuracy_decimals=0,
         ),
+    ),
+    # Each time the scale zeroes itself, also when it lands where it was: that too is a measurement.
+    "scale_zero_point": (
+        "set_scale_zero",
+        _reading(
+            icon="mdi:scale-balance",
+            unit_of_measurement="g",
+            device_class=DEVICE_CLASS_WEIGHT,
+            accuracy_decimals=1,
+        ).extend({cv.Optional(CONF_FORCE_UPDATE, default=True): cv.boolean}),
     ),
     "last_cycle_duration": (
         "set_cycle_duration",

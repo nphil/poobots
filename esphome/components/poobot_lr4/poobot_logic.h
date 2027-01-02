@@ -53,6 +53,7 @@ enum Reg : uint8_t {
   REG_CURTAIN_CENTER = 0x59,
   REG_CURTAIN_RIGHT = 0x5A,
   REG_WASTE_PILE = 0x67,
+  REG_SCALE_CALIBRATION = 0x76,  // indexed, see ScaleZero
   REG_MAINBOARD_VERSION = 0x7F,
 };
 
@@ -148,6 +149,9 @@ inline bool reading_changed(const ReadingSpec &spec, float last_sent, float valu
   if (value == last_sent)
     return false;
   if (value == 0.0f)
+    return true;
+  // What is left on an empty scale is what a cat left behind, so there every step counts.
+  if (spec.reg == REG_LIVE_WEIGHT && std::fabs(value) < 1.0f)
     return true;
   return std::fabs(value - last_sent) + 1e-4f >= spec.min_change;
 }
@@ -1037,6 +1041,97 @@ class GlobeTracker {
   bool turning_back_{false}, over_torque_{false};
   uint16_t sub_status_{0};
   uint8_t phase_{0};
+};
+
+// ---------------------------------------------------------------------------
+// Where the scale stands at zero
+// ---------------------------------------------------------------------------
+
+// The live weight comes cut down to tenths of a pound, more than most cats leave behind. But each time the
+// mainboard zeroes its scale it keeps the converter's count of that moment, and tells it when asked. Two such
+// zero points differ by what was added or taken away in between, in steps of about 9 g. The mainboard zeroes
+// the scale by itself: every few minutes while it is Ready, when a clean begins and when it ends. We only read.
+class ScaleZero {
+ public:
+  enum class Ask : uint8_t { NOTHING, READY, FACTOR, POINT };
+  // What REG_SCALE_CALIBRATION answers to these indexes.
+  static constexpr uint16_t POINT_INDEX = 3;   // the converter's count when the scale was last zeroed
+  static constexpr uint16_t FACTOR_INDEX = 4;  // pounds per count, times 100000
+  static constexpr uint16_t MAX_COUNT = 4095;  // twelve bits
+  static constexpr uint16_t MIN_FACTOR = 500, MAX_FACTOR = 5000;  // 80 lb over the whole range is 1953
+
+  static constexpr uint32_t SETTLE_MS = 1500;  // the scale has to lie still for a second first
+  static constexpr uint32_t REPEAT_MS = 1000;
+  static constexpr uint32_t RECHECK_MS = 60000;  // in case the message that it zeroed got lost
+  static constexpr uint32_t PATIENCE_MS = 10UL * 60UL * 1000UL;
+  static constexpr uint8_t GIVE_UP = 30;  // then it is silent, or does not know the question: ask it seldom
+
+  // The mainboard says that it begins to zero the scale.
+  void on_zeroing(uint32_t now) {
+    this->zeroing_ = true;
+    this->done_ = false;
+    this->since_ = now;
+    this->misses_ = 0;
+  }
+
+  // What to ask the mainboard now. An answer does not say which index it belongs to, so only one question is
+  // open at a time.
+  Ask next(uint32_t now) {
+    if (this->zeroing_ && now - this->since_ >= PATIENCE_MS)
+      this->zeroing_ = false;
+    const bool busy = this->factor_ == 0 || this->point_ == 0 || this->zeroing_ || this->doubt_;
+    const uint32_t wait = busy && this->misses_ < GIVE_UP ? REPEAT_MS : RECHECK_MS;
+    if (this->asked_ != Ask::NOTHING && now - this->asked_at_ < wait)
+      return Ask::NOTHING;
+    const bool settling = this->zeroing_ && !this->done_;
+    if (this->factor_ != 0 && settling && now - this->since_ < SETTLE_MS)
+      return Ask::NOTHING;
+    this->asked_ = this->factor_ == 0 ? Ask::FACTOR : settling ? Ask::READY : Ask::POINT;
+    this->asked_at_ = now;
+    if (this->asked_ != Ask::READY && this->misses_ < GIVE_UP)
+      this->misses_++;
+    return this->asked_;
+  }
+
+  void on_ready(bool ready, uint32_t now) {
+    if (this->zeroing_ && ready && now - this->since_ >= SETTLE_MS)
+      this->done_ = true;
+  }
+
+  // An answer from REG_SCALE_CALIBRATION. Returns true when the scale was zeroed since the last time, also when
+  // it stands where it stood before. Everything has to come twice, because answers get mixed up.
+  bool on_answer(uint16_t value) {
+    if (this->asked_ == Ask::FACTOR) {
+      if (value < MIN_FACTOR || value > MAX_FACTOR)
+        return false;
+      this->misses_ = 0;
+      if (this->sure_factor_.agree(value))
+        this->factor_ = value;
+      return false;
+    }
+    if (this->asked_ != Ask::POINT || value == 0 || value > MAX_COUNT)
+      return false;
+    this->misses_ = 0;
+    this->doubt_ = !this->sure_point_.agree(value);
+    if (this->doubt_)
+      return false;
+    const bool news = this->done_ || value != this->point_;
+    if (this->done_)
+      this->zeroing_ = this->done_ = false;
+    this->point_ = value;
+    return news;
+  }
+
+  // Only differences between two of these mean something.
+  float grams() const { return static_cast<float>(this->point_) * this->factor_ * 0.0045359237f; }
+
+ protected:
+  bool zeroing_{false}, done_{false}, doubt_{false};
+  Ask asked_{Ask::NOTHING};
+  uint8_t misses_{0};
+  uint32_t since_{0}, asked_at_{0};
+  uint16_t point_{0}, factor_{0};
+  Twice sure_point_, sure_factor_;
 };
 
 // ---------------------------------------------------------------------------

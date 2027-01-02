@@ -164,7 +164,11 @@ inline APIServer *global_api_server = &server;
 namespace sensor {
 struct Sensor {
   float state{NAN};
-  void publish_state(float value) { this->state = value; }
+  uint32_t told{0};
+  void publish_state(float value) {
+    this->state = value;
+    this->told++;
+  }
 };
 }  // namespace sensor
 

@@ -294,6 +294,8 @@ sensor:
       name: "Hopper Motor Current"
     live_weight:
       name: "Live Scale Weight"
+    scale_zero_point:
+      name: "Scale Zero Point"
     supply_voltage:
       name: "Supply Voltage"
     ambient_light:

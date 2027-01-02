@@ -382,9 +382,17 @@ void PoobotLr4::on_register_(uint8_t reg, uint16_t value) {
         this->sleeping_known_ = true;
       }
       break;
+    case REG_TARE:  // also repeats our own command back, which comes to the same
+      this->zero_.on_zeroing(now);
+      break;
     case REG_SCALE_READY:
+      this->zero_.on_ready(value == 1, now);
       if (this->scale_ready_ != nullptr)
         this->scale_ready_->publish_state(value != 0);
+      break;
+    case REG_SCALE_CALIBRATION:
+      if (this->zero_.on_answer(value) && this->scale_zero_ != nullptr)
+        this->scale_zero_->publish_state(this->zero_.grams());
       break;
     case REG_USB_POWER:
       if (this->usb_power_ != nullptr)
@@ -548,6 +556,9 @@ void PoobotLr4::poll_(uint32_t now) {
     }
   }
 
+  if (this->ask_scale_(now))
+    return;
+
   if (this->slow_index_ < sizeof(SLOW_REGISTERS)) {
     if (this->slow_index_ == 0) {
       if (now - this->last_slow_ < SLOW_SWEEP_MS)
@@ -570,6 +581,24 @@ void PoobotLr4::poll_(uint32_t now) {
     return;
   }
   this->slow_index_ = 0;
+}
+
+bool PoobotLr4::ask_scale_(uint32_t now) {
+  switch (this->zero_.next(now)) {
+    case ScaleZero::Ask::NOTHING:
+      return false;
+    case ScaleZero::Ask::READY:
+      this->read_(REG_SCALE_READY);
+      break;
+    case ScaleZero::Ask::FACTOR:
+      this->read_(REG_SCALE_CALIBRATION, ScaleZero::FACTOR_INDEX);
+      break;
+    case ScaleZero::Ask::POINT:
+      this->read_(REG_SCALE_CALIBRATION, ScaleZero::POINT_INDEX);
+      break;
+  }
+  this->last_poll_ = now;
+  return true;
 }
 
 void PoobotLr4::tick_(uint32_t now) {

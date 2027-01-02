@@ -97,6 +97,12 @@ struct Board {
   bool owner_wants_cycle{false};  // the next start command is upstream's button, not ours
   int own_cleans{0};  // started by the module since that visit
   uint32_t dumped{0}, room{pick(28, 46)}, since_full{0};  // what is in the drawer, and what the robot thinks
+  // What rests on the scale without a cat, and where it was last zeroed, in counts of its converter.
+  static constexpr uint16_t LB_PER_COUNT = 1953;  // times 100000
+  uint16_t load{1200}, zero{1200};
+  bool zeroing{false};
+  uint32_t zeroings{0};
+  uint64_t zeroed_at{0}, lies_still_since{0}, zeroes_at{5 * MIN};
   uint64_t stopped_until{0};
 
   void tell(uint8_t reg, uint16_t value) {
@@ -140,6 +146,13 @@ struct Board {
     }
   }
   bool stopped() const { return this->since_full > 2; }
+  // It waits until nothing has moved on the scale for a second, however long that takes.
+  void zero_scale(uint16_t why) {
+    this->zeroing = true;
+    this->lies_still_since = sim::now_ms;
+    this->zeroes_at = sim::now_ms + 5 * MIN;
+    this->tell(REG_TARE, why);
+  }
   void weigh_cat() {
     this->said_cat = true;
     this->tell(REG_CAT_WEIGHT, static_cast<uint16_t>(this->cat_lb * 100));
@@ -150,6 +163,7 @@ struct Board {
     this->paused = false;
     this->count++;
     this->set_status(kind);
+    this->zero_scale(1);
     this->tell(litter_robot4::REG_CLEAN_CYCLE_COUNT, this->count);
     this->set_sub(3);
     this->set_phase(2);
@@ -175,6 +189,16 @@ struct Board {
       } else if (!this->cleans_at_power_up) {
         this->set_status(ROBOT_READY);
       }
+    }
+    if (this->status == ROBOT_READY && !this->sleeping && now >= this->zeroes_at)
+      this->zero_scale(2);
+    if (this->at_entrance || this->on_scale)
+      this->lies_still_since = now;
+    if (this->zeroing && now - this->lies_still_since >= 1200) {
+      this->zeroing = false;
+      this->zero = this->load;
+      this->zeroed_at = now;
+      this->zeroings++;
     }
     if (this->hopper_ends != 0 && now >= this->hopper_ends) {
       this->hopper_ends = 0;
@@ -307,7 +331,7 @@ struct Board {
     this->sub = this->phase = 1;
     this->globe = 0;
     this->powered_up = sim::now_ms + 8 * SEC;
-    this->curtain = this->weight = this->sleeping = this->used_asleep = this->paused = false;
+    this->curtain = this->weight = this->sleeping = this->used_asleep = this->paused = this->zeroing = false;
   }
 
   // Returns after how many ms the answer comes, or -1. A lost question never arrives; a lost answer did.
@@ -318,7 +342,7 @@ struct Board {
       this->write_(op.reg, op.value);
       value = op.value;
     } else {
-      value = this->read_(op.reg);
+      value = op.reg == REG_SCALE_CALIBRATION ? this->calibration_(op.value) : this->read_(op.reg);
       if (chance(trouble)) {
         const uint16_t right = value;
         value = this->read_(chance(500) ? op.reg - 1 : static_cast<uint8_t>(pick(0x01, 0x5A)));
@@ -337,6 +361,7 @@ struct Board {
       this->globe = 0;
       this->set_sub(1);
       this->set_phase(1);
+      this->zero_scale(1);
       this->set_status(ROBOT_READY);
       return;
     }
@@ -385,6 +410,8 @@ struct Board {
         this->start_cycle();
     } else if (reg == REG_TARE) {
       this->check_nobody_("the scale was zeroed with a cat near");
+      if (this->status == ROBOT_READY)
+        this->zero_scale(3);
     } else if (reg == REG_HOPPER) {
       this->check_nobody_("litter was dispensed with a cat near");
       this->hopper_ends = sim::now_ms + (value & 0xFF) * SEC;
@@ -406,6 +433,10 @@ struct Board {
     return this->at_entrance || this->turning() ? pick(0, 22) : pick(0, 1);
   }
 
+  uint16_t calibration_(uint16_t index) const {
+    return index == ScaleZero::POINT_INDEX ? this->zero : index == ScaleZero::FACTOR_INDEX ? LB_PER_COUNT : 0;
+  }
+
   uint16_t read_(uint8_t reg) const {
     if (reg >= REG_SLEEP_SUNDAY && reg < REG_SLEEP_SUNDAY + 14)
       return this->times[reg - REG_SLEEP_SUNDAY];
@@ -422,6 +453,7 @@ struct Board {
       case REG_DRAWER_FULL: return this->since_full > 0;
       case REG_CYCLES_SINCE_FULL: return this->since_full;
       case REG_LIVE_WEIGHT: return this->scale_();
+      case REG_SCALE_READY: return !this->zeroing;
       case REG_CURTAIN_LEFT: return this->at_entrance ? 326 : 423;
       case REG_CURTAIN_CENTER: return this->at_entrance ? 300 : 453;
       case REG_CURTAIN_RIGHT: return this->curtain_stuck ? 120 : chance(10) ? 46 : 406;
@@ -502,6 +534,7 @@ struct Cats {
         this->left = true;
         this->board.waste.push_back({now, this->unnoticed});
         this->board.last_visit = now;
+        this->board.load += pick(0, 12);
         note("cat: left the box");
       }
       this->board.at_entrance = false;
@@ -533,7 +566,8 @@ struct Module {
   time::RealTimeClock clock;
   binary_sensor::BinarySensor weight, curtain, sleeping, overdue, needs_cleaning, link;
   text_sensor::TextSensor last_visit;
-  sensor::Sensor visit_weight, globe;
+  sensor::Sensor visit_weight, globe, scale_zero;
+  const uint32_t zeroings_before;
   PoobotSwitch sleep_switch;
   PoobotLr4 poobot;
 
@@ -541,7 +575,7 @@ struct Module {
   bool cat_pending{false}, cat_confirmed{false}, seen_ready{false};
   uint64_t reset_at{0}, pending_ends{0}, cancel_at{0};
 
-  Module(Board &b, switch_::Switch &auto_cycle) : board(b) {
+  Module(Board &b, switch_::Switch &auto_cycle) : board(b), zeroings_before(b.zeroings) {
     b.esp = &this->driver;
     b.auto_cycle = &auto_cycle;
     this->driver.board = [&b](const litter_robot4::Operation &op, uint16_t &value) { return b.answer(op, value); };
@@ -584,6 +618,7 @@ struct Module {
     this->poobot.set_last_visit(&this->last_visit);
     this->poobot.set_visit_weight(&this->visit_weight);
     this->poobot.set_globe_position(&this->globe);
+    this->poobot.set_scale_zero(&this->scale_zero);
     this->sleep_switch.set_parent(&this->poobot);
     this->poobot.set_sleep_switch(&this->sleep_switch);
     this->poobot.add_on_cat_confirmed_callback([this] {  // see esphome/stage2/poobot-base.yaml
@@ -849,6 +884,7 @@ struct Life {
       if (really) {
         this->board.dumped = 0;
         this->board.room = pick(28, 46);
+        this->board.load = pick(1150, 1250);
       }
       this->drawer_seen_to_();
       this->second_press = chance(600) ? soon(2, 60) : NEVER;  // that one is for the scale
@@ -890,8 +926,23 @@ struct Life {
     }
   }
 
+  // What a cat left behind is the difference of two zero points, so none may be wrong, and none may be missed.
+  void check_scale() {
+    const uint64_t now = sim::now_ms;
+    if (this->board.zeroing || this->board.status == ROBOT_POWERING_ON || now - sim::booted_ms < 5 * MIN ||
+        now - this->board.zeroed_at < (trouble == 0 ? 10 * SEC : 4 * MIN))
+      return;
+    const auto &told = this->module->scale_zero;
+    if (!(std::abs(told.state - this->board.zero * Board::LB_PER_COUNT * 0.0045359237) < 0.5))
+      violation("the module tells another zero point than the scale has");
+    const uint32_t zeroings = this->board.zeroings - this->module->zeroings_before;
+    if (trouble == 0 && (told.told < zeroings || told.told > zeroings + 1))
+      violation("a zeroing of the scale was missed, or told twice");
+  }
+
   void check() {
     const uint64_t now = sim::now_ms;
+    this->check_scale();
     if (this->smart_flips != 0 && now >= this->smart_flips) {  // off and on again
       note("owner: Smart Cat Detection off and on");
       this->smart_flips = 0;
